@@ -83,7 +83,7 @@ def main(argv: list[str] | None = None) -> int:
         "files": [plan.summary() for plan in plans],
     }
     json.dump(report, sys.stdout, indent=2, ensure_ascii=False)
-    sys.stdout.write("\\n")
+    sys.stdout.write("\n")
     return 1 if args.strict and diagnostics else 0
 
 

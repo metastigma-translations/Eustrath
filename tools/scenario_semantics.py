@@ -233,7 +233,7 @@ def _set_operation(refs: tuple[ReferenceArgument, ...]) -> SetOperation | None:
 
 
 def _event_trigger(payload: str, refs: tuple[ReferenceArgument, ...]) -> EventTrigger:
-    target_match = re.search(r",\\s*go\\s+([A-Za-z0-9_-]+)\\s*$", payload, re.I)
+    target_match = re.search(r",\s*go\s+([A-Za-z0-9_-]+)\s*$", payload, re.I)
     target = target_match.group(1) if target_match else None
     expression = payload[:target_match.start()].strip() if target_match else payload.strip()
     predicate = ""
@@ -245,7 +245,7 @@ def _event_trigger(payload: str, refs: tuple[ReferenceArgument, ...]) -> EventTr
             second = tail.find("$")
             if second >= 0:
                 tail = tail[:second]
-        match = re.search(r"\\b([A-Za-z][A-Za-z0-9_-]*)\\b", tail)
+        match = re.search(r"\b([A-Za-z][A-Za-z0-9_-]*)\b", tail)
         if match:
             predicate = match.group(1).lower()
     return EventTrigger(refs[0] if refs else None, predicate,

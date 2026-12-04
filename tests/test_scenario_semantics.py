@@ -38,31 +38,31 @@ class ScenarioSemanticsTests(unittest.TestCase):
         self.assertEqual(command.set_operation.items, ("Fire Jewel",))
 
     def test_event_trigger_links_to_observed_collector_method(self):
-        doc = parse_scenario("<begin 1>\\n#when $unit(A) attacked $unit(B), go 2\\n<end 1>\\n<begin 2>\\n<end 2>\\n")
+        doc = parse_scenario("<begin 1>\n#when $unit(A) attacked $unit(B), go 2\n<end 1>\n<begin 2>\n<end 2>\n")
         trigger = build_scenario_plan(doc).commands[0].event_trigger
         self.assertEqual(trigger.predicate, "attacked")
         self.assertEqual(trigger.runtime_handler, "GameStage.collectAttackedWithSubject:object:")
         self.assertEqual(trigger.target_section, "2")
 
     def test_move_variants_are_both_accepted(self):
-        doc = parse_scenario("<begin 1>\\n#move $unit(A) $pos(3 5)\\n#move $unit(A) $unit(B)\\n<end 1>\\n")
+        doc = parse_scenario("<begin 1>\n#move $unit(A) $pos(3 5)\n#move $unit(A) $unit(B)\n<end 1>\n")
         self.assertEqual(build_scenario_plan(doc).diagnostics, [])
 
     def test_bad_shape_is_reported_without_rewriting_source(self):
-        doc = parse_scenario("<begin 1>\\n#mount $pilot(Luke) $unit(Huben)\\n<end 1>\\n")
+        doc = parse_scenario("<begin 1>\n#mount $pilot(Luke) $unit(Huben)\n<end 1>\n")
         plan = build_scenario_plan(doc)
         self.assertEqual(plan.commands[0].payload, "$pilot(Luke) $unit(Huben)")
         self.assertEqual(len(plan.diagnostics), 1)
         self.assertIn("expected $unit $pilot", plan.diagnostics[0])
 
     def test_unresolved_event_target_is_observed_not_auto_fixed(self):
-        doc = parse_scenario("<begin 1>\\n#when $unit(A) isdestroyed, go 2\\n<end 1>\\n")
+        doc = parse_scenario("<begin 1>\n#when $unit(A) isdestroyed, go 2\n<end 1>\n")
         plan = build_scenario_plan(doc)
         self.assertEqual(plan.unresolved_event_targets, ["2"])
         self.assertEqual(plan.diagnostics, [])
 
     def test_misspelled_directive_is_preserved_as_unresolved(self):
-        doc = parse_scenario("<begin 1>\\n#endchaat\\n<end 1>\\n")
+        doc = parse_scenario("<begin 1>\n#endchaat\n<end 1>\n")
         command = build_scenario_plan(doc).commands[0]
         self.assertEqual(command.name, "endchaat")
         self.assertEqual(command.family, "unresolved-token")
