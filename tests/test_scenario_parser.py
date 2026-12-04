@@ -79,6 +79,17 @@ Luke-calm: A synthetic dialogue line.
         self.assertIn("duplicate #else", doc.diagnostics[1])
         self.assertIn("not closed before section boundary", doc.diagnostics[2])
 
+    def test_apostrophe_in_item_name_does_not_hide_trailing_comment(self):
+        doc = parse_scenario("<begin 1>\\n#earn $item(Knight's Ring) ; grant item\\n<end 1>\\n")
+        node = next(n for n in doc.sections[0].nodes if isinstance(n, Directive))
+        refs = [token for token in node.tokens if token.kind == "REFERENCE"]
+        self.assertEqual(refs[0].argument, "Knight's Ring")
+        self.assertEqual(node.comment, "grant item")
+
+    def test_apostrophes_inside_plain_atoms_are_not_quote_delimiters(self):
+        tokens = tokenize_payload("don't re-enter user's-zone")
+        self.assertEqual([token.value for token in tokens], ["don't", "re-enter", "user's-zone"])
+
     def test_unknown_directives_are_preserved(self):
         doc = parse_scenario("<begin 1>\n#endchaat\n<end 1>\n")
         node = next(n for n in doc.sections[0].nodes if isinstance(n, Directive))

@@ -15,7 +15,7 @@ from typing import TypeAlias
 DIRECTIVE_RE = re.compile(r"^\s*#([A-Za-z][A-Za-z0-9_-]*)(:)?(.*)$")
 SECTION_RE = re.compile(r"^\s*<(begin|end)\s+([^>]+)>\s*$", re.IGNORECASE)
 REF_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
-ATOM_STOP = set('(),:="') | {"'"}
+ATOM_STOP = set('(),:="')
 
 
 @dataclass(frozen=True)
@@ -91,7 +91,9 @@ def _split_inline_comment(value: str) -> tuple[str, str | None]:
                 quote = None
             continue
         if char in ("'", '"'):
-            quote = char
+            previous = value[index - 1] if index else ""
+            if not previous or previous.isspace() or previous in "(,:=":
+                quote = char
         elif char == "(":
             depth += 1
         elif char == ")" and depth:
@@ -157,7 +159,9 @@ def tokenize_payload(payload: str) -> tuple[Token, ...]:
                 tokens.append(Token("REFERENCE", payload[index:end], name=name, argument=argument))
                 index = end
                 continue
-        if char in ("'", '"'):
+        if char in ("'", '"') and (
+            index == 0 or payload[index - 1].isspace() or payload[index - 1] in "(,:="
+        ):
             quote = char
             end = index + 1
             escaped = False
