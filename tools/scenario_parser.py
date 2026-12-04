@@ -15,7 +15,7 @@ from typing import TypeAlias
 DIRECTIVE_RE = re.compile(r"^\s*#([A-Za-z][A-Za-z0-9_-]*)(:)?(.*)$")
 SECTION_RE = re.compile(r"^\s*<(begin|end)\s+([^>]+)>\s*$", re.IGNORECASE)
 REF_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
-ATOM_STOP = set("(),:=\\"'")
+ATOM_STOP = set('(),:="') | {"'"}
 
 
 @dataclass(frozen=True)
