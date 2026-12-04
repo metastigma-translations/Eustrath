@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Summarize decoded Eustrath scenario text without emitting story content.
 
-This is a lexical inventory tool, not a parser or executor. It accepts UTF-8
-decoded text exports; encrypted .isn support is not implemented here.
+This is a lexical inventory tool, not a scenario parser or executor. It accepts
+UTF-8 text produced by decrypt_scenarios.py; it does not execute game commands.
 """
 from __future__ import annotations
 
