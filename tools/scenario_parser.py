@@ -127,7 +127,11 @@ def _read_balanced_reference(text: str, start: int) -> tuple[int, str, str] | No
             elif char == quote:
                 quote = None
         elif char in ("'", '"'):
-            quote = char
+            # Apostrophes inside unquoted names (e.g. Knight's Ring) are
+            # literal. Begin quote mode only at a value boundary.
+            previous = text[open_index + 1:index].rstrip()[-1:] or "("
+            if previous in "(,:=":
+                quote = char
         elif char == "(":
             depth += 1
         elif char == ")":
