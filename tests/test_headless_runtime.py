@@ -660,8 +660,6 @@ class HeadlessRuntimeTests(unittest.TestCase):
                 self.assertEqual(unit.power_up, 2)
 
     def test_upgrade_rejects_non_native_id_and_repeat_without_stopping_section(self):
-
-    def test_upgrade_rejects_non_native_id_and_repeat_without_stopping_section(self):
         runtime = HeadlessScenarioRuntime()
         doc = parse_scenario(
             "<begin 1>\n"
