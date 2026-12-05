@@ -102,6 +102,32 @@ class UnitEquipmentTests(unittest.TestCase):
         self.assertTrue(is_useful_item(state, unit.name, 16))
         self.assertFalse(is_useful_item(state, unit.name, 15))
 
+    def test_unequip_item_clears_gear_and_refills_hp_energy_without_changing_upgrades(self):
+        from tools.unit_equipment import unequip_item
+
+        state, unit = make_state_and_unit()
+        pilot = state.pilot("Luke")
+        resolve_pilot_info(pilot)
+        pilot.level = 8
+        unit.pilot_name = pilot.name
+        unit.equipped_item = "Fire Jewel"
+        unit.equipped_item_id = 2
+        unit.current_hp = 100
+        unit.current_energy = 5
+        unit.upgrades.armor = 15
+
+        result = unequip_item(state, unit.name)
+
+        self.assertIsNone(unit.equipped_item)
+        self.assertIsNone(unit.equipped_item_id)
+        self.assertEqual(unit.current_hp, calculate_max_hp(state, unit.name))
+        self.assertEqual(unit.current_energy, calculate_max_energy(state, unit.name))
+        self.assertEqual(unit.upgrades.armor, 15)
+        self.assertEqual(result.armor, 15)
+        event = state.scene_events[-1]
+        self.assertEqual(event["type"], "unit_equipment_removed")
+        self.assertEqual(event["from_item"], "Fire Jewel")
+
     def test_restore_item_sets_equipped_link_without_refilling(self):
         state, unit = self.make_unit("Huben Draknir")
         unit.current_hp = 33
