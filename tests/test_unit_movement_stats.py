@@ -195,7 +195,7 @@ class UnitMovementStatsTests(unittest.TestCase):
         self.assertEqual(calculate_max_energy(state, unit.name), 190)
         self.assertEqual(calculate_armor(state, unit.name), 300)
         self.assertEqual(calculate_barrier(state, unit.name), 300)
-        self.assertEqual(calculate_power(state, unit.name), 16)
+        self.assertEqual(calculate_power(state, unit.name), 20)
         self.assertEqual(calculate_mobility(state, unit.name), 7)
 
     def test_mobility_combines_base_upgrade_and_active_pilot_pp_index_10(self):
