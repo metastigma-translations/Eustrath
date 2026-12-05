@@ -337,3 +337,187 @@ class TurnFinishedWaitHandoffTests(unittest.TestCase):
         self.assertIsNotNone(report)
         self.assertEqual(report.action_gauge_cost, 10000.0)
         self.assertEqual(unit.action_gauge, 5000.0)
+
+
+class UnitBecameActiveTests(unittest.TestCase):
+    def _active_unit(self, *, max_energy=101, current_energy=40, pilot_name=None):
+        state = RuntimeState()
+        unit = state.unit("Scout-1")
+        unit.base_stats.max_energy = max_energy
+        unit.current_energy = current_energy
+        unit.pilot_name = pilot_name
+        state.stage.active_unit = unit.name
+        return state, unit
+
+    def test_became_active_recovers_ceil_one_sixteenth_max_energy(self):
+        from tools.turn_progression import apply_unit_became_active
+
+        state, unit = self._active_unit(max_energy=101, current_energy=40)
+        report = apply_unit_became_active(state, unit.name)
+
+        self.assertEqual(report.max_energy, 101)
+        self.assertEqual(report.energy_recovery, 7)
+        self.assertEqual(report.current_energy_before, 40)
+        self.assertEqual(report.current_energy_after, 47)
+        self.assertEqual(unit.current_energy, 47)
+
+    def test_became_active_clamps_energy_at_maximum(self):
+        from tools.turn_progression import apply_unit_became_active
+
+        state, unit = self._active_unit(max_energy=101, current_energy=99)
+        report = apply_unit_became_active(state, unit.name)
+
+        self.assertEqual(report.energy_recovery, 7)
+        self.assertEqual(report.current_energy_after, 101)
+        self.assertEqual(unit.current_energy, 101)
+
+    def test_became_active_does_not_change_energy_when_already_at_maximum(self):
+        from tools.turn_progression import apply_unit_became_active
+
+        state, unit = self._active_unit(max_energy=96, current_energy=96)
+        report = apply_unit_became_active(state, unit.name)
+
+        self.assertEqual(report.energy_recovery, 6)
+        self.assertEqual(unit.current_energy, 96)
+
+    def test_became_active_fails_closed_when_current_energy_is_unknown(self):
+        from tools.turn_progression import apply_unit_became_active
+
+        state, unit = self._active_unit(current_energy=None)
+        with self.assertRaisesRegex(ValueError, "currentEnergy is unknown"):
+            apply_unit_became_active(state, unit.name)
+        self.assertIsNone(unit.current_energy)
+
+
+class PlayATurnPreparationTests(unittest.TestCase):
+    def _state(self, *, player_controlled=True, is_resuming=False, auto_play_mode=False):
+        state = RuntimeState()
+        unit = state.unit("Scout-1")
+        pilot = state.pilot("Luke")
+        unit.pilot_name = pilot.name
+        unit.base_stats.max_energy = 101
+        unit.current_energy = 90
+        pilot.player_controlled = player_controlled
+        pilot.pp_levels = tuple(range(15))
+        pilot.pp_flags = (1,) * 15
+        state.stage.active_unit = unit.name
+        state.stage.is_resuming = is_resuming
+        state.stage.did_move = True
+        state.stage.did_attack = True
+        state.stage.did_repair = True
+        state.stage.turn_finished_condition_signaled = True
+        return state, unit, pilot, auto_play_mode
+
+    def test_play_aturn_native_order_recovers_energy_clears_turn_pp_resets_flags_and_requests_player(self):
+        from tools.turn_progression import prepare_active_unit_turn
+
+        state, unit, pilot, auto_play = self._state(
+            player_controlled=True, is_resuming=False, auto_play_mode=False
+        )
+        levels_before = pilot.pp_levels
+
+        report = prepare_active_unit_turn(state, auto_play_mode=auto_play)
+
+        self.assertEqual(report.active_unit, "Scout-1")
+        self.assertEqual(report.turn_pp_flags_cleared, (5, 8, 13))
+        self.assertEqual(report.dispatch_selector, "startPlayerTurn")
+        self.assertTrue(report.player_controlled)
+        self.assertEqual(unit.current_energy, 97)
+        self.assertEqual(pilot.pp_flags[5], 0)
+        self.assertEqual(pilot.pp_flags[8], 0)
+        self.assertEqual(pilot.pp_flags[13], 0)
+        self.assertEqual(pilot.pp_levels, levels_before)
+        self.assertFalse(state.stage.did_move)
+        self.assertFalse(state.stage.did_attack)
+        self.assertFalse(state.stage.did_repair)
+        self.assertFalse(state.stage.turn_finished_condition_signaled)
+
+    def test_autoplay_routes_player_controlled_pilot_to_nonplayer_turn(self):
+        from tools.turn_progression import prepare_active_unit_turn
+
+        state, _unit, _pilot, _ = self._state(
+            player_controlled=True, is_resuming=False, auto_play_mode=True
+        )
+        report = prepare_active_unit_turn(state, auto_play_mode=True)
+
+        self.assertEqual(report.dispatch_selector, "runNonPlayerTurn")
+        self.assertTrue(report.player_controlled)
+        self.assertTrue(report.auto_play_mode)
+
+    def test_enemy_pilot_routes_to_nonplayer_turn_without_autoplay_setting(self):
+        from tools.turn_progression import prepare_active_unit_turn
+
+        state, _unit, _pilot, _ = self._state(
+            player_controlled=False, is_resuming=False
+        )
+        report = prepare_active_unit_turn(state)
+
+        self.assertEqual(report.dispatch_selector, "runNonPlayerTurn")
+        self.assertFalse(report.player_controlled)
+        self.assertIsNone(report.auto_play_mode)
+
+    def test_resuming_skips_pilot_turn_pp_cleanup_but_keeps_other_turn_start_steps(self):
+        from tools.turn_progression import prepare_active_unit_turn
+
+        state, unit, pilot, _ = self._state(
+            player_controlled=False, is_resuming=True
+        )
+        flags_before = pilot.pp_flags
+
+        report = prepare_active_unit_turn(state)
+
+        self.assertEqual(report.turn_pp_flags_cleared, ())
+        self.assertEqual(pilot.pp_flags, flags_before)
+        self.assertEqual(unit.current_energy, 97)
+        self.assertFalse(state.stage.did_move)
+        self.assertFalse(state.stage.did_attack)
+        self.assertFalse(state.stage.did_repair)
+        self.assertFalse(state.stage.turn_finished_condition_signaled)
+
+    def test_unpiloted_active_unit_uses_nonplayer_turn(self):
+        from tools.turn_progression import prepare_active_unit_turn
+
+        state, unit = RuntimeState(), None
+        unit = state.unit("Drone")
+        unit.base_stats.max_energy = 80
+        unit.current_energy = 10
+        state.stage.active_unit = unit.name
+        state.stage.is_resuming = False
+
+        report = prepare_active_unit_turn(state)
+
+        self.assertIsNone(report.pilot_name)
+        self.assertEqual(report.dispatch_selector, "runNonPlayerTurn")
+        self.assertEqual(unit.current_energy, 15)
+
+    def test_unknown_autoplay_mode_fails_before_mutating_turn_state(self):
+        from tools.turn_progression import prepare_active_unit_turn
+
+        state, unit, pilot, _ = self._state(
+            player_controlled=True, is_resuming=False
+        )
+        before = (unit.current_energy, pilot.pp_flags, state.stage.did_move,
+                  state.stage.did_attack, state.stage.did_repair,
+                  state.stage.turn_finished_condition_signaled)
+
+        with self.assertRaisesRegex(ValueError, "autoPlayMode"):
+            prepare_active_unit_turn(state)
+
+        after = (unit.current_energy, pilot.pp_flags, state.stage.did_move,
+                 state.stage.did_attack, state.stage.did_repair,
+                 state.stage.turn_finished_condition_signaled)
+        self.assertEqual(after, before)
+
+    def test_unknown_is_resuming_fails_before_mutating_turn_state(self):
+        from tools.turn_progression import prepare_active_unit_turn
+
+        state, unit, pilot, auto_play = self._state(
+            player_controlled=True, is_resuming=False
+        )
+        state.stage.is_resuming = None
+        before = (unit.current_energy, pilot.pp_flags, state.stage.did_move)
+
+        with self.assertRaisesRegex(ValueError, "isResuming"):
+            prepare_active_unit_turn(state, auto_play_mode=auto_play)
+
+        self.assertEqual((unit.current_energy, pilot.pp_flags, state.stage.did_move), before)
