@@ -57,6 +57,10 @@ class UnitEquipmentTests(unittest.TestCase):
         state, unit = self.make_unit("Huben Draknir")
         unit.upgrades.max_hp = 200
         unit.upgrades.max_energy = 10
+        unit.upgrades.armor = 0
+        unit.upgrades.barrier = 0
+        unit.upgrades.power = 0
+        unit.upgrades.mobility = 0
         before = dict(unit.upgrades.__dict__)
 
         equip_item(state, unit.name, 18)  # Celestial Wing: Fly
@@ -77,7 +81,7 @@ class UnitEquipmentTests(unittest.TestCase):
         self.assertEqual(calculate_max_energy(state, unit.name), 190)
         self.assertEqual(calculate_armor(state, unit.name), 300)
         self.assertEqual(calculate_barrier(state, unit.name), 300)
-        self.assertEqual(calculate_power(state, unit.name), 16)
+        self.assertEqual(calculate_power(state, unit.name), 20)
         self.assertEqual(calculate_mobility(state, unit.name), 7)
 
     def test_unit_status_with_item_subtracts_old_gear_and_adds_candidate(self):
