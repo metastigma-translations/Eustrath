@@ -167,6 +167,8 @@ class UnitMovementStatsTests(unittest.TestCase):
     def test_pp_arrays_are_validated_and_missing_active_data_fails_closed(self):
         state = RuntimeState()
         pilot = state.pilot("Luke")
+        pilot.pp_levels = None
+        pilot.pp_flags = None
         pilot.all_pp_used = False
         with self.assertRaisesRegex(ValueError, "no decoded PP"):
             active_pp_level(state, "Luke", 4)
