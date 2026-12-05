@@ -73,6 +73,7 @@ The project-wide progress calculation and persistent handoff instructions live i
 - [ ] Reconstruct remaining map collision/terrain constraints and integrate the complete route builder with gameplay.
 - [x] Reconstruct the verified `Unit.usedWeapon:` ammo/EN/pending-will accounting for the extracted Tianerx Optimus WeaponInfo table; keep the scenario attack pipeline disconnected until its remaining branches are recovered.
 - [x] Reconstruct the positive-damage AttackResult override in `Unit(Battle).adjustAttackResult:againstUnit:toDamage:` as a standalone result-record adjustment; preserve its raw +0x28 input and do not connect it to `#attack` yet.
+- [x] Reconstruct `Unit.adjustedHP:` minHP/maxHP clamping and the standalone Tianerx Optimus critical-ratio / zero-based critical-roll methods; keep them disconnected from the full attack pipeline.
 - [ ] Reconstruct combat resolution, turn order, and battle state transitions.
 - [ ] Add deterministic replay logs and regression tests for known scenario slices.
 

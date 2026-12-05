@@ -4,7 +4,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from tools.runtime_state import AttackResult, RuntimeState
-from tools.unit_movement_stats import calculate_armor
+from tools.unit_movement_stats import calculate_armor, calculate_max_hp
+from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
 
 
 _INT32_MIN = -(1 << 31)
@@ -91,4 +92,143 @@ def adjust_attack_result_to_damage(
         hp_after=final_hp,
         destroyed=destroyed,
         native_word_0x20=native_word_0x20,
+    )
+
+
+def _trunc_div(value: int, divisor: int) -> int:
+    """Signed integer division rounded toward zero, as on ARM."""
+    magnitude = abs(value) // divisor
+    return -magnitude if value < 0 else magnitude
+
+
+def adjusted_hp(state: RuntimeState, unit_name: str, delta: int) -> int:
+    """Mirror Unit.adjustedHP: (ARMv7 0x10650).
+
+    The getter returns min(maxHP, max(minHP, currentHP + delta)); it does not
+    mutate Unit.current_hp. The addition uses native signed 32-bit arithmetic.
+    """
+    unit = state.units.get(unit_name)
+    if unit is None:
+        raise ValueError(f"unit {unit_name!r} is not loaded")
+    current_hp = _require_int32(unit.current_hp, f"{unit_name}.current_hp")
+    minimum_hp = _require_int32(unit.min_hp, f"{unit_name}.min_hp")
+    hp_delta = _require_int32(delta, "HP delta")
+    maximum_hp = _require_int32(calculate_max_hp(state, unit_name), f"{unit_name}.max_hp")
+    adjusted = _signed_int32(current_hp + hp_delta)
+    return min(maximum_hp, max(minimum_hp, adjusted))
+
+
+def _effective_wave_power(state: RuntimeState, unit_name: str) -> int:
+    unit = state.units.get(unit_name)
+    if unit is None:
+        raise ValueError(f"unit {unit_name!r} is not loaded")
+    if unit.pilot_name is None:
+        return 0  # Objective-C nil messaging returns zero for these getters.
+    pilot = state.pilots.get(unit.pilot_name)
+    if pilot is None:
+        raise ValueError(
+            f"unit {unit_name!r} references unloaded pilot {unit.pilot_name!r}"
+        )
+    wave_power = _require_int32(
+        pilot.ability.wave_power, f"{pilot.name}.ability.wave_power"
+    )
+    will_power = _require_int32(pilot.will_power, f"{pilot.name}.will_power")
+    # Pilot.effectiveWavePower = PilotInfo.wavePower + Pilot.willPower.
+    return _signed_int32(wave_power + will_power)
+
+
+def _pilot_min_critical(state: RuntimeState, unit_name: str) -> int:
+    unit = state.units.get(unit_name)
+    if unit is None:
+        raise ValueError(f"unit {unit_name!r} is not loaded")
+    if unit.pilot_name is None:
+        return 0
+    pilot = state.pilots.get(unit.pilot_name)
+    if pilot is None:
+        raise ValueError(
+            f"unit {unit_name!r} references unloaded pilot {unit.pilot_name!r}"
+        )
+    return _require_int32(
+        pilot.ability.min_critical, f"{pilot.name}.ability.min_critical"
+    )
+
+
+def _optimus_weapon(state: RuntimeState, unit_name: str, weapon_index: int):
+    if isinstance(weapon_index, bool) or not isinstance(weapon_index, int):
+        raise ValueError("weapon index must be an integer")
+    unit = state.units.get(unit_name)
+    if unit is None:
+        raise ValueError(f"unit {unit_name!r} is not loaded")
+    if unit.weapon_info_set != "tianerx_optimus":
+        raise ValueError(
+            f"unit {unit_name!r} has no reconstructed weapon table; "
+            "only tianerx_optimus is supported"
+        )
+    if unit.num_weapons != len(OPTIMUS_TIANERX_WEAPONS):
+        raise ValueError(f"unit {unit_name!r} weapon count disagrees with Optimus table")
+    if not 0 <= weapon_index < unit.num_weapons:
+        raise ValueError(
+            f"weapon index {weapon_index} is outside native range 0..{unit.num_weapons - 1}"
+        )
+    return OPTIMUS_TIANERX_WEAPONS[weapon_index]
+
+
+@dataclass(frozen=True)
+class CriticalRoll:
+    attacker_unit_name: str
+    defender_unit_name: str
+    weapon_index: int
+    critical_ratio: int
+    die_roll: int
+    critical: bool
+
+
+def critical_ratio_with_weapon(
+    state: RuntimeState,
+    attacker_unit_name: str,
+    defender_unit_name: str,
+    weapon_index: int,
+) -> int:
+    """Mirror Unit(Battle).criticalRatioWithWeapon:againstUnit: (0x28c38).
+
+    For the only extracted weapon set (Tianerx Optimus), the method reads
+    WeaponInfo +0x14, adds the quartered effective-wave-power difference, then
+    clamps the result to [attacker Pilot.minCritical, 25]. The two successive
+    signed divisions by two in ARM both round toward zero.
+    """
+    weapon = _optimus_weapon(state, attacker_unit_name, weapon_index)
+    attacker_wave = _effective_wave_power(state, attacker_unit_name)
+    defender_wave = _effective_wave_power(state, defender_unit_name)
+    wave_delta = _signed_int32(attacker_wave - defender_wave)
+    half_delta = _trunc_div(wave_delta, 2)
+    quarter_delta = _trunc_div(half_delta, 2)
+    raw_ratio = _signed_int32(weapon.critical_modifier_at_0x14 + quarter_delta)
+    upper_clamped = min(25, raw_ratio)
+    return max(_pilot_min_critical(state, attacker_unit_name), upper_clamped)
+
+
+def roll_critical_with_weapon(
+    state: RuntimeState,
+    attacker_unit_name: str,
+    defender_unit_name: str,
+    weapon_index: int,
+    die_roll: int,
+) -> CriticalRoll:
+    """Deterministic form of Unit(Battle).rollCriticalWithWeapon:againstUnit:.
+
+    Native DLRollDice(100) is arc4random() % 100, hence the injected roll must
+    be in [0, 99]. A critical occurs strictly when criticalRatio > die_roll.
+    """
+    if isinstance(die_roll, bool) or not isinstance(die_roll, int) or not 0 <= die_roll < 100:
+        raise ValueError("native critical die roll must be an integer in 0..99")
+    ratio = critical_ratio_with_weapon(
+        state, attacker_unit_name, defender_unit_name, weapon_index
+    )
+    return CriticalRoll(
+        attacker_unit_name=attacker_unit_name,
+        defender_unit_name=defender_unit_name,
+        weapon_index=weapon_index,
+        critical_ratio=ratio,
+        die_roll=die_roll,
+        critical=ratio > die_roll,
     )

@@ -1,7 +1,15 @@
 import unittest
 
-from tools.attack_result import adjust_attack_result_to_damage
-from tools.runtime_state import AttackResult, RuntimeState, UnitState
+from tools.attack_result import (
+    adjusted_hp,
+    adjust_attack_result_to_damage,
+    critical_ratio_with_weapon,
+    roll_critical_with_weapon,
+)
+from tools.runtime_state import (
+    AttackResult, PilotAbility, PilotState, RuntimeState, UnitState,
+)
+from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
 from tools.unit_movement_stats import resolve_unit_info
 
 
@@ -102,6 +110,126 @@ class AttackResultAdjustmentTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             adjust_attack_result_to_damage(state, "Unknown unit", result, 250)
         self.assertEqual((result.damage, result.hp), (100, 900))
+
+
+
+class AdjustedHpTests(unittest.TestCase):
+    def make_state(self):
+        state = RuntimeState()
+        unit = UnitState(name="Defender")
+        unit.unit_info_name = "Tianerx Optimus"
+        unit.current_hp = 1200
+        unit.min_hp = 1000
+        resolve_unit_info(unit)
+        state.units[unit.name] = unit
+        return state, unit
+
+    def test_adjusted_hp_clamps_damage_at_native_minimum_without_mutating_unit(self):
+        state, unit = self.make_state()
+        result = adjusted_hp(state, unit.name, -5000)
+        self.assertEqual(result, 1000)
+        self.assertEqual(unit.current_hp, 1200)
+
+    def test_adjusted_hp_clamps_healing_at_derived_maximum(self):
+        state, unit = self.make_state()
+        unit.current_hp = 6900
+        result = adjusted_hp(state, unit.name, 1000)
+        self.assertEqual(result, 7000)
+        self.assertEqual(unit.current_hp, 6900)
+
+    def test_adjusted_hp_uses_signed_32_bit_addition(self):
+        state, unit = self.make_state()
+        unit.current_hp = 0x7FFFFFFF
+        self.assertEqual(adjusted_hp(state, unit.name, 1), 1000)
+
+    def test_adjusted_hp_fails_closed_when_minimum_or_current_hp_is_unknown(self):
+        state, unit = self.make_state()
+        unit.min_hp = None
+        with self.assertRaises(ValueError):
+            adjusted_hp(state, unit.name, -1)
+        unit.min_hp = 0
+        unit.current_hp = None
+        with self.assertRaises(ValueError):
+            adjusted_hp(state, unit.name, -1)
+
+
+class CriticalCalculationTests(unittest.TestCase):
+    def make_state(self):
+        state = RuntimeState()
+        attacker = UnitState(name="Tianerx")
+        attacker.unit_info_name = "Tianerx Optimus"
+        attacker.weapon_info_set = "tianerx_optimus"
+        attacker.num_weapons = len(OPTIMUS_TIANERX_WEAPONS)
+        attacker.pilot_name = "Attacker Pilot"
+        resolve_unit_info(attacker)
+        state.units[attacker.name] = attacker
+        defender = UnitState(name="Defender")
+        defender.unit_info_name = "Defender"
+        defender.pilot_name = "Defender Pilot"
+        resolve_unit_info(defender)
+        state.units[defender.name] = defender
+        state.pilots[attacker.pilot_name] = PilotState(
+            name=attacker.pilot_name,
+            ability=PilotAbility(wave_power=20, min_critical=6),
+            will_power=100,
+        )
+        state.pilots[defender.pilot_name] = PilotState(
+            name=defender.pilot_name,
+            ability=PilotAbility(wave_power=10, min_critical=0),
+            will_power=80,
+        )
+        return state, attacker, defender
+
+    def test_critical_ratio_uses_quartered_effective_wave_delta_and_weapon_field(self):
+        state, attacker, defender = self.make_state()
+        self.assertEqual(
+            critical_ratio_with_weapon(state, attacker.name, defender.name, 4),
+            22,
+        )
+
+    def test_critical_ratio_caps_at_25_and_floors_at_pilot_min_critical(self):
+        state, attacker, defender = self.make_state()
+        state.pilots[attacker.pilot_name].ability.wave_power = 1000
+        self.assertEqual(
+            critical_ratio_with_weapon(state, attacker.name, defender.name, 4),
+            25,
+        )
+        state.pilots[attacker.pilot_name].ability.wave_power = -1000
+        state.pilots[attacker.pilot_name].ability.min_critical = 12
+        self.assertEqual(
+            critical_ratio_with_weapon(state, attacker.name, defender.name, 0),
+            12,
+        )
+
+    def test_critical_ratio_handles_nil_pilots_as_zero_getters(self):
+        state, attacker, defender = self.make_state()
+        attacker.pilot_name = None
+        defender.pilot_name = None
+        self.assertEqual(
+            critical_ratio_with_weapon(state, attacker.name, defender.name, 4),
+            15,
+        )
+
+    def test_roll_critical_uses_zero_based_die_and_strict_greater_than(self):
+        state, attacker, defender = self.make_state()
+        critical = roll_critical_with_weapon(
+            state, attacker.name, defender.name, 4, 21
+        )
+        not_critical = roll_critical_with_weapon(
+            state, attacker.name, defender.name, 4, 22
+        )
+        self.assertEqual(critical.critical_ratio, 22)
+        self.assertTrue(critical.critical)
+        self.assertFalse(not_critical.critical)
+
+    def test_critical_inputs_fail_closed_for_unknown_weapon_table_and_die(self):
+        state, attacker, defender = self.make_state()
+        attacker.weapon_info_set = None
+        with self.assertRaises(ValueError):
+            critical_ratio_with_weapon(state, attacker.name, defender.name, 0)
+        attacker.weapon_info_set = "tianerx_optimus"
+        with self.assertRaises(ValueError):
+            roll_critical_with_weapon(state, attacker.name, defender.name, 0, 100)
 
 
 if __name__ == "__main__":

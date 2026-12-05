@@ -173,6 +173,18 @@ The native `eventSet` and `sceneEvents` are `NSMutableSet` collections with unsp
 
 The regular item names resolve through `tools/item_info.py` (IDs 0–28). `Divine Blessing` is the separately encoded special item ID 29 and uses the extracted 32-entry ability vector; it is not incorrectly forced into the ordinary 16-byte `ItemInfo` table. The supplied scenario string `Repair Unit` has no matching embedded Item name, so the headless interpreter mirrors the native `getItem` loop termination at that reference rather than inventing a bag entry; later item references on that same directive are not read. The JSON state summary now exposes the ordered `GameStage.itemBag` contents. The native acquired-item popup (`showItemMessage:` and touch wait) is not rendered, so `#earn` records are marked partial even though the logical inventory update is modeled.
 
+### Adjusted HP and critical-roll calculation
+
+Two more native attack-result leaves are recovered from the ARMv7 executable:
+
+- `Unit.adjustedHP:` at `0x10650` reads `minHP` and `currentHP`, adds the signed delta, clamps upward to `minHP`, and clamps downward to the derived `maxHP`. This is a getter and does not change `currentHP`.
+- `Unit(Battle).criticalRatioWithWeapon:againstUnit:` at `0x28c38` obtains both Units' mounted Pilots, reads their `effectiveWavePower`, adds the quartered difference to the weapon record's raw signed field at `+0x14`, then clamps with the attacker's `Pilot.minCritical` as the lower bound and 25 as the upper bound. `Pilot.effectiveWavePower` is the native `PilotInfo.wavePower + Pilot.willPower` getter. ARM performs the two successive signed divisions by two toward zero.
+- `Unit(Battle).rollCriticalWithWeapon:againstUnit:` at `0x290e0` calls `DLRollDice(100)`; the native helper is `arc4random() % 100`, so the value is 0..99. Critical succeeds strictly when `criticalRatio > dieRoll`.
+
+`tools/attack_result.py` now exposes `adjusted_hp(...)`, `critical_ratio_with_weapon(...)`, and deterministic `roll_critical_with_weapon(..., die_roll)`. All three are standalone, and the critical methods support only the extracted Tianerx Optimus weapon table; unknown weapon sets and incomplete pilot data fail closed. Tests cover both HP clamps, signed arithmetic, weapon modifier and Pilot minimum/25 maximum, nil-Pilot Objective-C behavior, and the zero-based strict critical roll.
+
+**Boundary:** this does not yet reconstruct the full `calculationWithWeapon:againstUnit:counterWeapon:` damage formula, critical-damage multiplier application, counterattacks, elemental modifiers, or the `#attack` call path.
+
 ### Positive-damage override: `Unit(Battle).adjustAttackResult:againstUnit:toDamage:`
 
 The native method begins at ARMv7 address `0x278d0`. It receives an existing 0x30-byte AttackResult, the defending Unit, and a replacement damage integer. The caller at `Unit(Battle).attackResultWithWeapon:againstUnit:damage:` (`0x29104`) invokes this method only when the supplied damage object's `intValue` is greater than zero.

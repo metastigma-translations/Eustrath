@@ -31,6 +31,11 @@ class WeaponInfo:
         return self.values[7]
 
     @property
+    def critical_modifier_at_0x14(self) -> int:
+        """Raw signed field at WeaponInfo +0x14 used by criticalRatioWithWeapon:."""
+        return self.values[4]
+
+    @property
     def ammo_capacity(self) -> int:
         """Native field at WeaponInfo +0x24 copied by Unit.optimusUnit."""
         return self.values[8]
