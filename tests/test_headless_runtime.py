@@ -2490,6 +2490,114 @@ class PrimaryBattleAttackCompositionTests(unittest.TestCase):
             "Unit.usedWeapon:",
         )
 
+    def test_counter_attack_result_is_built_before_defender_unit_used_weapon(self):
+        runtime, attacker, defender, _attacker_pilot = self.make_runtime()
+        defender.unit_info_name = "Tianerx Optimus"
+        resolve_unit_info(defender)
+        defender.weapon_info_set = "tianerx_optimus"
+        defender.num_weapons = 6
+        defender.attack_adjust = 11
+        defender.ammo = (4, 4, 4, 4, 4, -1)
+        defender.current_energy = 300
+        runtime.state.stage.opponent_unit = defender.name
+        runtime.state.stage.opponent_weapon = 0
+        battle = runtime.state.stage.battle
+        battle.attack_result = AttackResult(
+            damage=100, hp=2400, experience=50, level=11,
+            hit=True, critical=False, destroyed=False,
+        )
+        battle.primary_weapon_resources_consumed = True
+        ammo_before = defender.ammo[0]
+        energy_before = defender.current_energy
+
+        report = runtime.resolve_counter_battle_attack(
+            FieldTypeGrid("<counter-test>", 2, 1, (1, 1)),
+            hit_die_roll=0,
+            critical_die_roll=99,
+        )
+
+        self.assertIsNotNone(report)
+        self.assertEqual(report.attacker_unit, defender.name)
+        self.assertEqual(report.opponent_unit, attacker.name)
+        self.assertEqual(report.weapon_index, 0)
+        self.assertIs(report.result, battle.counter_result)
+        self.assertTrue(report.result.hit)
+        self.assertEqual(report.resources.ammo_before, ammo_before)
+        self.assertEqual(report.resources.ammo_after, ammo_before - 1)
+        self.assertEqual(defender.ammo[0], ammo_before - 1)
+        self.assertLess(defender.current_energy, energy_before)
+        self.assertTrue(battle.counter_weapon_resources_consumed)
+
+        event_types = [event["type"] for event in runtime.state.scene_events]
+        result_index = event_types.index("battle_counter_attack_result_built")
+        resource_index = event_types.index("battle_counter_weapon_resources_consumed")
+        self.assertLess(result_index, resource_index)
+
+    def test_counter_is_skipped_when_primary_result_destroyed_target(self):
+        runtime, _attacker, defender, _pilot = self.make_runtime()
+        defender.unit_info_name = "Tianerx Optimus"
+        resolve_unit_info(defender)
+        defender.weapon_info_set = "tianerx_optimus"
+        defender.num_weapons = 6
+        defender.ammo = (4, 4, 4, 4, 4, -1)
+        defender.current_energy = 300
+        runtime.state.stage.opponent_weapon = 0
+        battle = runtime.state.stage.battle
+        battle.primary_weapon_resources_consumed = True
+        battle.attack_result.destroyed = True
+        before = (defender.ammo, defender.current_energy)
+
+        report = runtime.resolve_counter_battle_attack(
+            FieldTypeGrid("<destroyed-counter>", 2, 1, (1, 1)),
+            hit_die_roll=0,
+            critical_die_roll=99,
+        )
+
+        self.assertIsNone(report)
+        self.assertEqual(battle.counter_result.damage, -1)
+        self.assertEqual((defender.ammo, defender.current_energy), before)
+        self.assertFalse(battle.counter_weapon_resources_consumed)
+
+    def test_counter_is_skipped_when_no_opponent_weapon_was_selected(self):
+        runtime, _attacker, defender, _pilot = self.make_runtime()
+        defender.weapon_info_set = "tianerx_optimus"
+        defender.num_weapons = 6
+        defender.ammo = (4, 4, 4, 4, 4, -1)
+        runtime.state.stage.opponent_weapon = -1
+        battle = runtime.state.stage.battle
+        battle.primary_weapon_resources_consumed = True
+        battle.attack_result.destroyed = False
+        before = defender.ammo
+
+        report = runtime.resolve_counter_battle_attack(
+            FieldTypeGrid("<no-counter>", 2, 1, (1, 1)),
+            hit_die_roll=0,
+            critical_die_roll=99,
+        )
+
+        self.assertIsNone(report)
+        self.assertEqual(battle.counter_result.damage, -1)
+        self.assertEqual(defender.ammo, before)
+        self.assertFalse(battle.counter_weapon_resources_consumed)
+
+    def test_counter_attack_fails_closed_for_unextracted_defender_weapon_table(self):
+        runtime, _attacker, defender, _pilot = self.make_runtime()
+        runtime.state.stage.opponent_weapon = 0
+        battle = runtime.state.stage.battle
+        battle.primary_weapon_resources_consumed = True
+        battle.attack_result.destroyed = False
+        before = (battle.counter_result, defender.ammo, defender.current_energy)
+
+        with self.assertRaisesRegex(ValueError, "ordinary primary attack builder"):
+            runtime.resolve_counter_battle_attack(
+                FieldTypeGrid("<unsupported-counter>", 2, 1, (1, 1)),
+                hit_die_roll=0,
+                critical_die_roll=99,
+            )
+
+        self.assertIs(battle.counter_result, before[0])
+        self.assertEqual((defender.ammo, defender.current_energy), before[1:])
+
     def test_primary_attack_builder_rejects_area_weapon_before_mutating_battle(self):
         runtime, attacker, defender, pilot = self.make_runtime()
         runtime.state.stage.battle.attack_weapon = 5
