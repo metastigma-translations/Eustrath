@@ -15,6 +15,8 @@ from tools.pilot_info import (
     pilot_battle_pp_used,
     PILOT_TURN_PP_USED_INDICES,
     pilot_turn_pp_used,
+    PILOT_MOVE_PP_USED_INDICES,
+    pilot_move_pp_used,
     PILOT_ABILITY_COSTS,
     pilot_ability_cost,
     pilot_consume_temp_act_pps_cost,
@@ -187,6 +189,35 @@ class PilotTurnPPUseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "15-entry"):
             pilot_turn_pp_used(pilot)
         self.assertEqual(pilot.pp_levels, before_levels)
+        self.assertEqual(pilot.pp_flags, (1,) * 14)
+
+
+class PilotMovePPUseTests(unittest.TestCase):
+    def make_pilot(self):
+        pilot = PilotState(name="Luke")
+        resolve_pilot_info(pilot)
+        pilot.pp_levels = tuple(range(15))
+        pilot.pp_flags = (1,) * 15
+        return pilot
+
+    def test_move_pp_used_clears_only_native_pp10_flag(self):
+        pilot = self.make_pilot()
+        levels_before = pilot.pp_levels
+
+        cleared = pilot_move_pp_used(pilot)
+
+        self.assertEqual(PILOT_MOVE_PP_USED_INDICES, (10,))
+        self.assertEqual(cleared, (10,))
+        expected = [1] * 15
+        expected[10] = 0
+        self.assertEqual(pilot.pp_flags, tuple(expected))
+        self.assertEqual(pilot.pp_levels, levels_before)
+
+    def test_move_pp_used_fails_closed_for_malformed_flags(self):
+        pilot = self.make_pilot()
+        pilot.pp_flags = (1,) * 14
+        with self.assertRaisesRegex(ValueError, "15-entry"):
+            pilot_move_pp_used(pilot)
         self.assertEqual(pilot.pp_flags, (1,) * 14)
 
 
