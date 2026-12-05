@@ -369,7 +369,7 @@ class HeadlessRuntimeTests(unittest.TestCase):
         hero.cell_position = Position(0, 0)
         hero.equipped_item = "Unknown Equipment"
         runtime.state.stage.map_units = [hero.name]
-        with self.assertRaisesRegex(ValueError, "incrementForAbility:3 is not decoded"):
+        with self.assertRaisesRegex(ValueError, "does not match the decoded native item table"):
             runtime.calculate_unit_mobility_map(
                 hero.name, [1, 1], 2, 1
             )
