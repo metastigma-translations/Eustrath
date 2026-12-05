@@ -18,8 +18,9 @@ try:
     from tools.if_conditions import evaluate_condition
     from tools.movement_path import reconstruct_backpointer_path
     from tools.mobility_map import MobilityMap, build_mobility_map, build_unit_placement_grid
-    from tools.unit_info import UNIT_INFOS, find_unit_info_for_instance_name
+    from tools.unit_info import UNIT_INFOS, OPTIMUS_UNIT_INFO, find_unit_info_for_instance_name
     from tools.item_info import find_item_info
+    from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
     from tools.pilot_info import find_pilot_info, resolve_pilot_info
     from tools.unit_movement_stats import (
         calculate_max_energy, calculate_max_hp, calculate_unit_movement_stats,
@@ -34,8 +35,9 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from if_conditions import evaluate_condition
     from movement_path import reconstruct_backpointer_path
     from mobility_map import MobilityMap, build_mobility_map, build_unit_placement_grid
-    from unit_info import UNIT_INFOS, find_unit_info_for_instance_name
+    from unit_info import UNIT_INFOS, OPTIMUS_UNIT_INFO, find_unit_info_for_instance_name
     from item_info import find_item_info
+    from weapon_info import OPTIMUS_TIANERX_WEAPONS
     from pilot_info import find_pilot_info, resolve_pilot_info
     from unit_movement_stats import (
         calculate_max_energy, calculate_max_hp, calculate_unit_movement_stats,
@@ -157,6 +159,9 @@ def state_summary(state: RuntimeState) -> dict[str, Any]:
                 "raw_attributes": dict(sorted(unit.script_attributes.items())),
                 "stored_item": unit.stored_item,
                 "stored_item_id": unit.stored_item_id,
+                "num_weapons": unit.num_weapons,
+                "weapon_info_set": unit.weapon_info_set,
+                "ammo": unit.ammo,
                 "visible": unit.visible,
                 "reset_calls": unit.reset_invocations,
             }
@@ -210,7 +215,7 @@ class HeadlessScenarioRuntime:
     """
 
     SUPPORTED = {
-        "join", "mount", "set", "upgrade", "enhance", "appear", "ignite", "when", "save", "delete", "endchat",
+        "join", "mount", "set", "upgrade", "enhance", "optimus", "appear", "ignite", "when", "save", "delete", "endchat",
         "if", "elseif", "else", "endif",
     }
 
@@ -362,6 +367,50 @@ class HeadlessScenarioRuntime:
             "energy_refilled": energy_refilled,
         })
         return "reciprocal pilot/unit link set; Unit.reset/fillHP/fillEnergy invoked"
+
+    def _apply_unit_optimus(self, unit_name: str) -> str:
+        """Mirror Unit.optimusUnit using its separate native UnitInfo/weapon table."""
+        unit = self._unit(unit_name)
+        current_info = find_unit_info_for_instance_name(unit.unit_info_name or unit.name)
+        if current_info is None:
+            raise ValueError(f"#optimus requires a native UnitInfo model for {unit.name!r}")
+        current_info = resolve_unit_info(unit)
+
+        # The ARMv7 method checks Unit.unitInfo.unitId <= 1. This is separate
+        # from powerUp: Tianerx may first have passed through #upgrade/#enhance.
+        if current_info.unit_id > 1:
+            return (
+                f"native optimus declined: UnitInfo.unitId {current_info.unit_id} "
+                "must be 0 or 1"
+            )
+
+        previous_model = current_info.model_name
+        unit.unit_info_name = OPTIMUS_UNIT_INFO.model_name
+        resolve_unit_info(unit, refresh_base_stats=True)
+        unit.power_up = 3
+        unit.weapon_info_set = "tianerx_optimus"
+        unit.num_weapons = len(OPTIMUS_TIANERX_WEAPONS)
+        # Native Unit.optimusUnit copies WeaponInfo +0x24 to ammo[i].
+        # Preserve these as the active six-weapon prefix; the seventh inline
+        # ammo slot is not touched by the native loop and is not guessed here.
+        unit.ammo = tuple(weapon.ammo_capacity for weapon in OPTIMUS_TIANERX_WEAPONS)
+
+        self.state.scene_events.append({
+            "type": "unit_optimus_applied",
+            "unit": unit.name,
+            "from_model": previous_model,
+            "to_model": OPTIMUS_UNIT_INFO.model_name,
+            "from_unit_id": current_info.unit_id,
+            "to_unit_id": OPTIMUS_UNIT_INFO.unit_id,
+            "power_up": 3,
+            "num_weapons": unit.num_weapons,
+            "weapon_info_set": unit.weapon_info_set,
+            "ammo": list(unit.ammo),
+        })
+        return (
+            f"UnitInfo advanced to {OPTIMUS_UNIT_INFO.model_name!r}; "
+            f"powerUp=3; native {unit.num_weapons}-weapon table assigned"
+        )
 
     def _apply_unit_transformation(self, command: str, unit_name: str) -> str:
         """Mirror the verified Unit.upgradeUnit: path used by #upgrade/#enhance."""
@@ -1084,6 +1133,8 @@ class HeadlessScenarioRuntime:
                     detail = self._apply_set(node, section_label, document.source)
                 elif name in {"upgrade", "enhance"} and len(refs) == 1 and refs[0].name == "unit":
                     detail = self._apply_unit_transformation(name, refs[0].argument or "")
+                elif name == "optimus" and len(refs) == 1 and refs[0].name == "unit":
+                    detail = self._apply_unit_optimus(refs[0].argument or "")
                 elif name == "appear" and len(refs) == 1 and refs[0].name in {"unit", "pilot"}:
                     if refs[0].name == "pilot":
                         pilot = self._pilot(refs[0].argument or "")
@@ -1137,8 +1188,8 @@ class HeadlessScenarioRuntime:
                 status = "partial" if name == "set" and "unsupported attribute(s) retained raw" in detail else "executed"
                 if name == "mount":
                     status = "partial"  # Visual/resource reset side effects are not rendered.
-                if name in {"upgrade", "enhance"}:
-                    status = "partial"  # Native UnitInfo mutation is modeled; visuals/weapon assets are not reloaded.
+                if name in {"upgrade", "enhance", "optimus"}:
+                    status = "partial"  # Native state mutation is modeled; sprite/weapon presentation is not rendered.
                 if name in {"appear", "disappear"}:
                     status = "partial"  # Map membership changes are mirrored; animations are not rendered.
                 if name in {"ignite", "when"}:

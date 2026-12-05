@@ -102,6 +102,7 @@ class UnitState:
     passenger_name: str | None = None
     num_weapons: int | None = None
     ammo: tuple[int, ...] | None = None
+    weapon_info_set: str | None = None
     attack_adjust: int | None = None
     map_name: str | None = None
     cell_position: Position | None = None
