@@ -1,7 +1,7 @@
 """Derived Unit.mobility and Unit.movementType getters from ARMv7 code."""
 from __future__ import annotations
 
-from tools.item_info import find_item_info, item_increment_for_ability
+from tools.item_info import find_item_id, item_increment_for_ability
 from tools.pilot_info import find_pilot_info, resolve_pilot_info
 from tools.runtime_state import RuntimeState, UnitState
 from tools.unit_info import UnitInfo, find_unit_info_for_instance_name
@@ -83,32 +83,25 @@ def resolve_unit_info(
 
 def _equipped_item_id(unit: UnitState) -> int | None:
     item_id = unit.equipped_item_id
-    info = find_item_info(unit.equipped_item) if unit.equipped_item is not None else None
+    name_id = find_item_id(unit.equipped_item) if unit.equipped_item is not None else None
     if item_id is not None:
-        if isinstance(item_id, bool) or not isinstance(item_id, int) or item_id < 0:
-            raise ValueError(f"unit {unit.name!r} equipped_item_id must be a non-negative integer")
-        if info is not None and info.item_id != item_id:
+        if isinstance(item_id, bool) or not isinstance(item_id, int) or not 0 <= item_id <= 29:
+            raise ValueError(f"unit {unit.name!r} equipped_item_id must be in the native 0..29 range")
+        if unit.equipped_item is not None and name_id != item_id:
             raise ValueError(
                 f"unit {unit.name!r} equipped item name/id disagree: "
                 f"{unit.equipped_item!r} vs {item_id}"
             )
-        if unit.equipped_item is not None and info is None and item_id != 29:
-            raise ValueError(
-                f"unit {unit.name!r} equipped item {unit.equipped_item!r} "
-                "does not match the decoded native item table"
-            )
         return item_id
     if unit.equipped_item is None:
         return None
-    if info is None:
+    if name_id is None:
         raise ValueError(
             f"unit {unit.name!r} equipped item {unit.equipped_item!r} "
             "does not match the decoded native item table"
         )
-    # Do not cache a name-derived ID in UnitState: if the equipped item name
-    # changes later, a cached inferred ID would become stale. Explicit IDs are
-    # still cross-checked against the name above.
-    return info.item_id
+    # Do not cache a name-derived ID: an equipment swap may change the name.
+    return name_id
 
 
 def _equipment_increment(unit: UnitState, ability_id: int) -> int:

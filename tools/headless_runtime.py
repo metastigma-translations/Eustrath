@@ -19,7 +19,7 @@ try:
     from tools.movement_path import reconstruct_backpointer_path
     from tools.mobility_map import MobilityMap, build_mobility_map, build_unit_placement_grid
     from tools.unit_info import UNIT_INFOS, OPTIMUS_UNIT_INFO, find_unit_info_for_instance_name
-    from tools.item_info import find_item_id
+    from tools.item_info import find_item_id, is_equipment_item
     from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
     from tools.pilot_info import find_pilot_info, resolve_pilot_info
     from tools.unit_movement_stats import (
@@ -36,7 +36,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from movement_path import reconstruct_backpointer_path
     from mobility_map import MobilityMap, build_mobility_map, build_unit_placement_grid
     from unit_info import UNIT_INFOS, OPTIMUS_UNIT_INFO, find_unit_info_for_instance_name
-    from item_info import find_item_id
+    from item_info import find_item_id, is_equipment_item
     from weapon_info import OPTIMUS_TIANERX_WEAPONS
     from pilot_info import find_pilot_info, resolve_pilot_info
     from unit_movement_stats import (
@@ -160,6 +160,8 @@ def state_summary(state: RuntimeState) -> dict[str, Any]:
                 "raw_attributes": dict(sorted(unit.script_attributes.items())),
                 "stored_item": unit.stored_item,
                 "stored_item_id": unit.stored_item_id,
+                "equipped_item": unit.equipped_item,
+                "equipped_item_id": unit.equipped_item_id,
                 "num_weapons": unit.num_weapons,
                 "weapon_info_set": unit.weapon_info_set,
                 "ammo": unit.ammo,
@@ -474,8 +476,8 @@ class HeadlessScenarioRuntime:
         """Mirror ScriptInterpreter.earnCommand and GameStage.addItems:/addItem:.
 
         getItem() reads a sequence of $item(...) references until it encounters
-        a non-item or unresolved item. addItem: keeps equipment IDs 15..28
-        unique, while consumable/special non-equipment items may stack.
+        a non-item or unresolved item. addItem: keeps equipment IDs 15..29
+        unique, while consumable items may stack.
         """
         refs = [token for token in directive.tokens if token.kind == "REFERENCE"]
         earned: list[tuple[str, int]] = []
@@ -498,7 +500,7 @@ class HeadlessScenarioRuntime:
         added_item_ids: list[int] = []
         duplicate_equipment: list[str] = []
         for item_name, item_id in earned:
-            is_equipment = 15 <= item_id <= 28
+            is_equipment = is_equipment_item(item_id)
             if is_equipment and item_name in self.state.stage.item_bag:
                 duplicate_equipment.append(item_name)
                 continue

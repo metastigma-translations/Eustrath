@@ -77,6 +77,32 @@ def find_item_id(name: str) -> int | None:
     return ITEM_ID_BY_NAME.get(name)
 
 
+ITEM_NAME_BY_ID: dict[int, str] = {
+    item_id: item_name for item_name, item_id in ITEM_ID_BY_NAME.items()
+}
+
+
+def item_name_for_id(item_id: int) -> str:
+    """Return a known native Item name for IDs 0..29."""
+    if isinstance(item_id, bool) or not isinstance(item_id, int) or item_id not in ITEM_NAME_BY_ID:
+        raise ValueError("item_id must be in the native 0..29 range")
+    return ITEM_NAME_BY_ID[item_id]
+
+
+def is_consumable_item(item_id: int) -> bool:
+    """Mirror Item.isConsumable: itemId <= 14."""
+    if isinstance(item_id, bool) or not isinstance(item_id, int) or not 0 <= item_id <= 29:
+        raise ValueError("item_id must be in the native 0..29 range")
+    return item_id <= 14
+
+
+def is_equipment_item(item_id: int) -> bool:
+    """Mirror Item.isEquipment: IDs 15..29 inclusive, including Divine Blessing."""
+    if isinstance(item_id, bool) or not isinstance(item_id, int) or not 0 <= item_id <= 29:
+        raise ValueError("item_id must be in the native 0..29 range")
+    return 15 <= item_id <= 29
+
+
 def item_increment_for_ability(item_id: int, ability_id: int) -> int:
     """Mirror Item.incrementForAbility: for IDs 0..29."""
     if isinstance(item_id, bool) or not isinstance(item_id, int) or item_id < 0:

@@ -843,17 +843,17 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertEqual(report.diagnostics, [])
         self.assertEqual(
             runtime.state.stage.item_bag,
-            ["Fire Ingot", "Fire Ingot", "Celerity Drive", "Divine Blessing", "Divine Blessing"],
+            ["Fire Ingot", "Fire Ingot", "Celerity Drive", "Divine Blessing"],
         )
         self.assertEqual(report.executed[0].status, "partial")
-        self.assertIn("1 duplicate equipment", report.executed[0].detail)
+        self.assertIn("2 duplicate equipment", report.executed[0].detail)
         self.assertEqual(state_summary(runtime.state)["item_bag"], runtime.state.stage.item_bag)
         event = next(e for e in runtime.state.scene_events if e.get("type") == "items_earned")
         self.assertEqual(
             event["item_ids"],
-            [1, 1, 15, 29, 29],
+            [1, 1, 15, 29],
         )
-        self.assertEqual(event["duplicate_equipment_ignored"], ["Celerity Drive"])
+        self.assertEqual(event["duplicate_equipment_ignored"], ["Celerity Drive", "Divine Blessing"])
 
     def test_earn_unknown_name_terminates_native_getitem_loop_after_valid_prefix(self):
         runtime = HeadlessScenarioRuntime()
