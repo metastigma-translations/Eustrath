@@ -252,7 +252,7 @@ class HeadlessRuntimeTests(unittest.TestCase):
         grid[1 * 4 + 0] = 1
         grid[1 * 4 + 1] = 2
         grid[1 * 4 + 2] = 2
-        grid[2 * 4 + 2] = 4
+        grid[2 * 4 + 2] = 3
 
         applied = runtime.apply_backpointer_movement_path(
             "Hero", grid, 4, 3, Position(2, 2)
