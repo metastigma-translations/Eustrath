@@ -155,6 +155,9 @@ class GameStageState:
     stop_command: int | None = None
     off_stage_units: list[str] = field(default_factory=list)
     live_units: list[str] = field(default_factory=list)
+    # Native Map.unitList is distinct from GameStage.liveUnits. Movement
+    # requests are accepted only for units currently attached to the Map.
+    map_units: list[str] = field(default_factory=list)
     destroyed_units: list[str] = field(default_factory=list)
     ally_units: list[str] = field(default_factory=list)
     ally_pilots: list[str] = field(default_factory=list)
