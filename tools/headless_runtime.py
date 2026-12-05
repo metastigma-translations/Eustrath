@@ -18,6 +18,8 @@ try:
     from tools.if_conditions import evaluate_condition
     from tools.movement_path import reconstruct_backpointer_path
     from tools.mobility_map import MobilityMap, build_mobility_map, build_unit_placement_grid
+    from tools.unit_info import find_unit_info
+    from tools.unit_movement_stats import calculate_unit_movement_stats, calculate_mobility, calculate_movement_type, resolve_unit_info
     from tools.event_dispatch import EVENT_CONDITION_IDS, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from runtime_state import RuntimeState, UnitState, PilotState, Position
@@ -26,6 +28,8 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from if_conditions import evaluate_condition
     from movement_path import reconstruct_backpointer_path
     from mobility_map import MobilityMap, build_mobility_map, build_unit_placement_grid
+    from unit_info import find_unit_info
+    from unit_movement_stats import calculate_unit_movement_stats, calculate_mobility, calculate_movement_type, resolve_unit_info
     from event_dispatch import EVENT_CONDITION_IDS, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
 
 
@@ -285,6 +289,11 @@ class HeadlessScenarioRuntime:
         pilot.unit_name = unit_name
         unit.pilot_name = pilot.name
 
+        # Exact native UnitInfo definitions are available for the original
+        # model names. Custom scenario aliases remain explicit via unit_info_name.
+        if find_unit_info(unit.unit_info_name or unit.name) is not None:
+            resolve_unit_info(unit)
+
         # GameStage.mountPilot:onUnit: calls Unit.reset, fillHP, fillEnergy.
         # The full reset internals are not reproduced here; its invocation is
         # recorded. HP/energy are filled only when source stats are available.
@@ -361,8 +370,10 @@ class HeadlessScenarioRuntime:
         if unit.pilot_name:
             pilot = self.state.pilots.get(unit.pilot_name)
             if pilot is not None:
-                # Pilot.allPPUsed clears the pilot's PP/action availability bits.
+                # Pilot.allPPUsed clears ppFlag[1..14] in the native object.
                 pilot.all_pp_used = True
+                if pilot.pp_flags is not None:
+                    pilot.pp_flags = tuple(0 for _ in pilot.pp_flags)
         self.state.scene_events.append({
             "type": "map_appear_requested", "unit": unit_name,
             "map_add_unit_called": True,
@@ -556,15 +567,16 @@ class HeadlessScenarioRuntime:
         terrain_types: list[int] | tuple[int, ...],
         width: int,
         height: int,
-        mobility: int,
-        movement_type: int,
+        mobility: int | None = None,
+        movement_type: int | None = None,
     ) -> MobilityMap:
-        """Run native mobility propagation using the current Map.unitList.
+        """Run native mobility propagation using current Unit and Map state.
 
-        The caller supplies the resolved terrain grid and Unit.mobility /
-        Unit.movementType values. The native preparePathFindingForUnit: method
-        rebuilds unitPlaced from Map.unitList before searching; this method
-        does the same and refuses missing positions.
+        Omitted mobility and/or movement_type values are calculated from the
+        recovered UnitInfo, upgrades, equipment increment, pilot PP arrays,
+        and boss delegation. Explicit values remain supported for fixtures or
+        partially recovered scenario data. The native preparePathFindingForUnit:
+        method rebuilds unitPlaced from Map.unitList before searching.
         """
         unit = self.state.units.get(unit_name)
         if unit is None:
@@ -584,6 +596,14 @@ class HeadlessScenarioRuntime:
             positions.append(map_unit.cell_position)
 
         unit_placed = build_unit_placement_grid(width, height, positions)
+        if mobility is None or movement_type is None:
+            derived_mobility, derived_movement_type = calculate_unit_movement_stats(
+                self.state, unit_name
+            )
+            if mobility is None:
+                mobility = derived_mobility
+            if movement_type is None:
+                movement_type = derived_movement_type
         return build_mobility_map(
             terrain_types,
             width,
@@ -593,6 +613,16 @@ class HeadlessScenarioRuntime:
             movement_type,
             unit_placed=unit_placed,
         )
+
+    def calculate_unit_movement_stats(self, unit_name: str) -> tuple[int, int]:
+        """Return native (Unit.mobility, Unit.movementType) values."""
+        return calculate_unit_movement_stats(self.state, unit_name)
+
+    def calculate_unit_mobility(self, unit_name: str) -> int:
+        return calculate_mobility(self.state, unit_name)
+
+    def calculate_unit_movement_type(self, unit_name: str) -> int:
+        return calculate_movement_type(self.state, unit_name)
 
     def apply_mobility_map_path(
         self,
