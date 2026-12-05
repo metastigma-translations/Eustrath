@@ -16,12 +16,14 @@ try:
     from tools.scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
     from tools.scenario_semantics import build_scenario_plan, semantic_command
     from tools.if_conditions import evaluate_condition
+    from tools.movement_path import reconstruct_backpointer_path
     from tools.event_dispatch import EVENT_CONDITION_IDS, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from runtime_state import RuntimeState, UnitState, PilotState, Position
     from scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
     from scenario_semantics import build_scenario_plan, semantic_command
     from if_conditions import evaluate_condition
+    from movement_path import reconstruct_backpointer_path
     from event_dispatch import EVENT_CONDITION_IDS, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
 
 
@@ -490,6 +492,31 @@ class HeadlessScenarioRuntime:
                 "visual_animation_simulated": False,
             })
         return resolved
+
+    def apply_backpointer_movement_path(
+        self,
+        unit_name: str,
+        backpointers: list[int] | bytes | bytearray,
+        width: int,
+        height: int,
+        destination: Position | tuple[int, int] | list[int],
+    ) -> list[Position]:
+        """Decode a native predecessor grid, then apply its resolved waypoints.
+
+        The predecessor grid must already have been built by the movement
+        layer. This method does not compute reachability or terrain costs.
+        """
+        unit = self.state.units.get(unit_name)
+        if unit is None:
+            raise ValueError(f"movement unit {unit_name!r} is not loaded")
+        if unit_name not in self.state.stage.live_units:
+            return []
+        if unit.cell_position is None:
+            raise ValueError(f"movement unit {unit_name!r} has no starting cellPosition")
+        waypoints = reconstruct_backpointer_path(
+            backpointers, width, height, unit.cell_position, destination
+        )
+        return self.apply_resolved_movement_path(unit_name, waypoints)
 
     def collect_moved_events_for_active_unit(self) -> list[dict[str, object]]:
         """Mirror the finishTurn moved-collector input for the active Unit.
