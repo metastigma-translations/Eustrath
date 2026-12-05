@@ -235,3 +235,60 @@ def build_unit_placement_grid(
         placed[cell.y * width + cell.x] = 1
 
     return bytes(placed)
+
+
+def empty_cell_near_cell(
+    unit_placed: Sequence[int] | bytes | bytearray,
+    width: int,
+    height: int,
+    target: Position | tuple[int, int],
+    *,
+    max_radius: int = 99,
+) -> Position:
+    """Mirror Map.emptyCellNearCell: using its native Manhattan-ring scan.
+
+    The native method first returns the requested cell when its unitPlaced
+    byte is zero. Otherwise it scans radius 1..99, checking each diamond ring
+    in the original four-edge order (top, right, bottom, left). Each edge is
+    visited from its corner toward the next edge. The first in-bounds empty
+    cell wins; no Euclidean-nearest or row-major fallback is substituted.
+    """
+    if isinstance(width, bool) or not isinstance(width, int) or width <= 0:
+        raise ValueError("width must be a positive integer")
+    if isinstance(height, bool) or not isinstance(height, int) or height <= 0:
+        raise ValueError("height must be a positive integer")
+    if len(unit_placed) != width * height:
+        raise ValueError(
+            f"unit_placed grid has {len(unit_placed)} cells; expected {width * height}"
+        )
+    if isinstance(max_radius, bool) or not isinstance(max_radius, int) or not 1 <= max_radius <= 99:
+        raise ValueError("max_radius must be an integer in the native 1..99 search range")
+
+    point = _position(target, "target")
+    if not (0 <= point.x < width and 0 <= point.y < height):
+        raise ValueError(
+            f"target cell ({point.x}, {point.y}) is outside the {width}x{height} map"
+        )
+
+    def is_empty(x: int, y: int) -> bool:
+        return 0 <= x < width and 0 <= y < height and unit_placed[y * width + x] == 0
+
+    if is_empty(point.x, point.y):
+        return point
+
+    for radius in range(1, max_radius + 1):
+        for offset in range(radius):
+            # These four expressions reproduce the native ARMv7 loop order.
+            candidates = (
+                (point.x + offset, point.y + offset - radius),
+                (point.x + radius - offset, point.y + offset),
+                (point.x - offset, point.y + radius - offset),
+                (point.x + offset - radius, point.y - offset),
+            )
+            for x, y in candidates:
+                if is_empty(x, y):
+                    return Position(x, y)
+
+    raise ValueError(
+        f"no empty map cell found within the native radius-{max_radius} search"
+    )
