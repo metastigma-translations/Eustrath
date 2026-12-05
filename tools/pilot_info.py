@@ -169,3 +169,59 @@ def set_pilot_level(pilot: PilotState, level: int, *, clear_experience: bool) ->
     pilot.pp_levels = tuple(
         pilot_pp_level(pilot.pilot_id, index, pilot.level) for index in range(15)
     )
+
+# Pilot.battlePPUsed passes this exact native index vector to
+# clearPPFlags:count: (ARMv7 0xbc7c). The values are not a contiguous range.
+PILOT_BATTLE_PP_USED_INDICES = (0, 1, 2, 3, 4, 6, 9, 12, 14)
+
+
+def clear_pilot_pp_flags(
+    pilot: PilotState,
+    indices: tuple[int, ...],
+) -> tuple[int, ...]:
+    """Mirror Pilot.clearPPFlags:count: for validated PP slots 0..14.
+
+    The native method receives a pointer to a vector of integer PP indices and
+    a count; it clears ppFlag[index] for each value. It does not alter
+    ppLevel[index]. The observed native call sites pass only in-range indices.
+    """
+    if not isinstance(pilot, PilotState):
+        raise ValueError("pilot must be a PilotState")
+    if not isinstance(indices, tuple):
+        raise ValueError("PP flag indices must be a tuple")
+    flags = pilot.pp_flags
+    if flags is None or len(flags) != 15:
+        raise ValueError(
+            f"Pilot {pilot.name!r} needs a decoded 15-entry PP flag array"
+        )
+    for index, value in enumerate(flags):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or not 0 <= value <= 255
+        ):
+            raise ValueError(f"Pilot {pilot.name!r} pp_flags[{index}] is not an unsigned byte")
+    for slot in indices:
+        if (
+            isinstance(slot, bool)
+            or not isinstance(slot, int)
+            or not 0 <= slot < 15
+        ):
+            raise ValueError("native PP flag indices must be integers in 0..14")
+
+    updated = list(flags)
+    for slot in indices:
+        updated[slot] = 0
+    pilot.pp_flags = tuple(updated)
+    return indices
+
+
+def pilot_battle_pp_used(pilot: PilotState) -> tuple[int, ...]:
+    """Mirror Pilot.battlePPUsed (ARMv7 0xbc7c).
+
+    Native call: clearPPFlags(PILOT_BATTLE_PP_USED_INDICES, 9), which clears
+    [0, 1, 2, 3, 4, 6, 9, 12, 14] and leaves all other PP flags and every
+    ppLevel byte unchanged.
+    """
+    return clear_pilot_pp_flags(pilot, PILOT_BATTLE_PP_USED_INDICES)
+
