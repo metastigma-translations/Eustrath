@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Validate extracted Eustrath .fd grids and print a JSON inventory.
+"""Validate .fd grids and resolve native fieldType identifiers.
 
-This tool does not interpret tile identifiers. It checks that every non-empty
-row is a rectangular sequence of two-character tokens.
+The JSON inventory keeps original short codes intact. parse_field_type_grid()
+is the explicit bridge from those two-character codes to the native map
+fieldType numbers used by movement-cost lookup.
 """
 from __future__ import annotations
 
