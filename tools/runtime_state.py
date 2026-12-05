@@ -44,8 +44,8 @@ class PilotState:
     pilot_id: int | None = None
     ability: PilotAbility = field(default_factory=PilotAbility)
     # Native activePPLevel:index = signed ppLevel[index] * ppFlag[index].
-    pp_levels: tuple[int, ...] | None = None
-    pp_flags: tuple[int, ...] | None = None
+    pp_levels: tuple[int, ...] | None = field(default_factory=lambda: (0,) * 15)
+    pp_flags: tuple[int, ...] | None = field(default_factory=lambda: (0,) * 15)
     level: int | None = None
     experience: int | None = None
     will_power: int | None = None
