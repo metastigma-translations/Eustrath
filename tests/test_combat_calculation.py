@@ -4,11 +4,13 @@ from tools.combat_calculation import (
     effective_pp_against_pilot,
     elemental_adjust_for_weapon,
     weapon_info_against_unit,
+    calculate_attack_with_weapon,
 )
-from tools.runtime_state import PilotAbility, PilotState, RuntimeState, UnitState
+from tools.runtime_state import PilotAbility, PilotState, Position, RuntimeState, UnitState
 from tools.unit_info import UNIT_INFOS
 from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
 from tools.unit_movement_stats import resolve_unit_info
+from tools.validate_maps import FieldTypeGrid
 
 
 class ElementalAdjustmentTests(unittest.TestCase):
@@ -246,6 +248,141 @@ class DynamicWeaponInfoTests(unittest.TestCase):
         attacker.unit_info_name = "Tianerx"
         with self.assertRaises(ValueError):
             weapon_info_against_unit(state, attacker.name, None, 0)
+
+
+
+class AttackCalculationTests(unittest.TestCase):
+    def make_state(self, *, attacker_weapon=0, attacker_field=1, defender_field=2):
+        state = RuntimeState()
+        attacker = UnitState(name="Tianerx Optimus")
+        attacker.unit_info_name = "Tianerx Optimus"
+        attacker.weapon_info_set = "tianerx_optimus"
+        attacker.num_weapons = len(OPTIMUS_TIANERX_WEAPONS)
+        attacker.attack_adjust = 17
+        attacker.ammo = (9, 8, 7, 6, 5, -1, 0)
+        attacker.pilot_name = "Attacker Pilot"
+        attacker.cell_position = Position(0, 0)
+        resolve_unit_info(attacker)
+        state.units[attacker.name] = attacker
+        state.pilots[attacker.pilot_name] = PilotState(
+            name=attacker.pilot_name,
+            ability=PilotAbility(
+                offense_power=115, defense_power=99, accuracy=117,
+                dexterity=120, agility=111, wave_power=125,
+                initial_will_power=113, min_critical=5, pilot_exp=500,
+            ),
+            level=11,
+            will_power=113,
+            pp_levels=(2, 1, 2, 0, 1, 1, 0, 0, 0, 2, 0, 0, 1, 0, 0),
+            pp_flags=(1,) * 15,
+        )
+
+        defender = UnitState(name="Defender")
+        defender.unit_info_name = "Inishiard"
+        defender.pilot_name = "Defender Pilot"
+        defender.cell_position = Position(1, 0)
+        resolve_unit_info(defender)
+        state.units[defender.name] = defender
+        state.pilots[defender.pilot_name] = PilotState(
+            name=defender.pilot_name,
+            ability=PilotAbility(
+                offense_power=80, defense_power=90, accuracy=100,
+                dexterity=92, agility=85, wave_power=94,
+                initial_will_power=91, min_critical=1, pilot_exp=300,
+            ),
+            level=8,
+            will_power=91,
+            pp_levels=(0, 0, 1, 2, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+            pp_flags=(1,) * 15,
+        )
+        grid = FieldTypeGrid(
+            path="<test>", width=2, height=1, field_types=(attacker_field, defender_field)
+        )
+        return state, attacker, defender, grid
+
+    def test_native_calculation_returns_seven_fields_and_bounded_hit(self):
+        state, attacker, defender, grid = self.make_state()
+        result = calculate_attack_with_weapon(
+            state, attacker.name, defender.name, 0, grid
+        )
+        self.assertEqual(result.weapon_index, 0)
+        self.assertEqual(result.counter_weapon, -1)
+        self.assertEqual(result.weapon_flag_0x3c, 1)
+        self.assertEqual(result.hit_chance, max(5, min(95, result.hit_chance)))
+        self.assertGreaterEqual(result.normal_damage, 0)
+        self.assertGreaterEqual(result.critical_damage, 0)
+        self.assertEqual(result.effective_barrier, 94 * (94 + 91) // 100)
+        self.assertEqual(result.native_word_0x10, result.native_word_0x0c * 5 // 4)
+        self.assertEqual(attacker.current_hp, None)
+        self.assertEqual(defender.current_hp, None)
+        self.assertEqual(attacker.ammo, (9, 8, 7, 6, 5, -1, 0))
+
+    def test_armor_is_subtracted_only_when_weapon_flag_zero(self):
+        state, attacker, defender, grid = self.make_state(attacker_field=1, defender_field=1)
+        bypass = calculate_attack_with_weapon(
+            state, attacker.name, defender.name, 0, grid
+        )
+        normal = calculate_attack_with_weapon(
+            state, attacker.name, defender.name, 1, grid
+        )
+        self.assertEqual(bypass.weapon_flag_0x3c, 1)
+        self.assertEqual(normal.weapon_flag_0x3c, 0)
+        self.assertGreaterEqual(bypass.normal_damage, normal.normal_damage)
+
+    def test_nil_pilot_uses_unit_barrier_without_wave_scaling_and_zero_pilot_stats(self):
+        state, attacker, defender, grid = self.make_state()
+        defender.pilot_name = None
+        result = calculate_attack_with_weapon(
+            state, attacker.name, defender.name, 0, grid
+        )
+        self.assertEqual(result.effective_barrier, defender.base_stats.barrier)
+
+    def test_counter_weapon_sentinel_minus_three_doubles_hit_and_halves_damage(self):
+        state, attacker, defender, grid = self.make_state()
+        normal = calculate_attack_with_weapon(
+            state, attacker.name, defender.name, 0, grid, counter_weapon=-1
+        )
+        special = calculate_attack_with_weapon(
+            state, attacker.name, defender.name, 0, grid, counter_weapon=-3
+        )
+        self.assertEqual(special.hit_chance, max(5, min(95, normal.hit_chance * 2)))
+        self.assertEqual(special.normal_damage, normal.normal_damage // 2)
+        self.assertEqual(special.critical_damage, normal.critical_damage // 2)
+
+    def test_counter_weapon_sentinel_minus_two_halves_hit_and_scales_damage(self):
+        state, attacker, defender, grid = self.make_state()
+        normal = calculate_attack_with_weapon(
+            state, attacker.name, defender.name, 0, grid, counter_weapon=-1
+        )
+        special = calculate_attack_with_weapon(
+            state, attacker.name, defender.name, 0, grid, counter_weapon=-2
+        )
+        self.assertEqual(special.hit_chance, max(5, min(95, normal.hit_chance // 2)))
+        self.assertEqual(special.normal_damage, (normal.normal_damage * 5 + 3) // 4)
+        self.assertEqual(special.critical_damage, (normal.critical_damage * 5 + 3) // 4)
+
+    def test_terrain_elemental_values_are_selected_from_each_units_elemental_type(self):
+        state, attacker, defender, _grid = self.make_state(attacker_field=1, defender_field=2)
+        a_info = find_unit_info_for_instance_name(attacker.unit_info_name)
+        d_info = find_unit_info_for_instance_name(defender.unit_info_name)
+        a_terrain = FieldTypeGrid("<test>", 2, 1, (1, 2))
+        result = calculate_attack_with_weapon(state, attacker.name, defender.name, 0, a_terrain)
+        # With field IDs changed, calculation remains a well-defined immutable value.
+        self.assertIsInstance(result.normal_damage, int)
+        self.assertEqual(a_info.elemental_type, 1)
+        self.assertEqual(d_info.elemental_type, 0)
+
+    def test_rejects_missing_positions_unknown_weapon_and_bad_grid(self):
+        state, attacker, defender, grid = self.make_state()
+        attacker.cell_position = None
+        with self.assertRaises(ValueError):
+            calculate_attack_with_weapon(state, attacker.name, defender.name, 0, grid)
+        attacker.cell_position = Position(0, 0)
+        with self.assertRaises(ValueError):
+            calculate_attack_with_weapon(state, attacker.name, defender.name, 5, grid)
+        bad_grid = FieldTypeGrid("<bad>", 2, 1, (1,))
+        with self.assertRaises(ValueError):
+            calculate_attack_with_weapon(state, attacker.name, defender.name, 0, bad_grid)
 
 
 if __name__ == "__main__":

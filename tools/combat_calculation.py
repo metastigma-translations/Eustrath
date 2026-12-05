@@ -327,3 +327,383 @@ def weapon_info_against_unit(
         values=tuple(values),
         flags=flags,
     )
+
+
+# Native Unit(Battle).calculationWithWeapon:againstUnit:counterWeapon:
+# The method returns a seven-field, 0x1c-byte AttackCalculation value.
+from tools.field_info import FIELD_TYPES
+from tools.unit_movement_stats import (
+    calculate_armor,
+    calculate_barrier,
+    calculate_power,
+)
+from tools.validate_maps import FieldTypeGrid
+
+
+_INT32_MIN = -(1 << 31)
+_INT32_MAX = (1 << 31) - 1
+
+
+def _require_int32(value: int | None, label: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{label} must be a known integer")
+    if not _INT32_MIN <= value <= _INT32_MAX:
+        raise ValueError(f"{label} must fit a signed 32-bit native integer")
+    return value
+
+
+def _trunc_div(value: int, divisor: int) -> int:
+    """Signed integer division rounded toward zero, matching the ARM code."""
+    if divisor <= 0:
+        raise ValueError("divisor must be positive")
+    magnitude = abs(value) // divisor
+    return -magnitude if value < 0 else magnitude
+
+
+def _unit_info_and_element(state: RuntimeState, unit_name: str):
+    unit = state.units.get(unit_name)
+    if unit is None:
+        raise ValueError(f"unit {unit_name!r} is not loaded")
+    info = find_unit_info_for_instance_name(unit.unit_info_name or unit.name)
+    if info is None:
+        raise ValueError(f"unit {unit_name!r} has no resolved native UnitInfo")
+    if (
+        isinstance(info.elemental_type, bool)
+        or not isinstance(info.elemental_type, int)
+        or not 0 <= info.elemental_type < 5
+    ):
+        raise ValueError(f"unit {unit_name!r} has an invalid native elemental type")
+    return unit, info, info.elemental_type
+
+
+def _pilot_for_unit(state: RuntimeState, unit_name: str):
+    unit = state.units.get(unit_name)
+    if unit is None:
+        raise ValueError(f"unit {unit_name!r} is not loaded")
+    if unit.pilot_name is None:
+        return None
+    pilot = state.pilots.get(unit.pilot_name)
+    if pilot is None:
+        raise ValueError(
+            f"unit {unit_name!r} references unloaded pilot {unit.pilot_name!r}"
+        )
+    return pilot
+
+
+def _pilot_ability_value(state: RuntimeState, unit_name: str, field_name: str) -> int:
+    pilot = _pilot_for_unit(state, unit_name)
+    if pilot is None:
+        return 0
+    value = getattr(pilot.ability, field_name)
+    return _require_int32(value, f"{pilot.name}.ability.{field_name}")
+
+
+def _effective_will_power(state: RuntimeState, unit_name: str) -> int:
+    pilot = _pilot_for_unit(state, unit_name)
+    if pilot is None:
+        return 0
+    will_power = _require_int32(pilot.will_power, f"{pilot.name}.will_power")
+    pending = _require_int32(
+        pilot.will_power_change, f"{pilot.name}.will_power_change"
+    )
+    return _signed_int32(will_power + pending)
+
+
+def _effective_wave_power(state: RuntimeState, unit_name: str) -> int:
+    pilot = _pilot_for_unit(state, unit_name)
+    if pilot is None:
+        return 0
+    wave_power = _require_int32(
+        pilot.ability.wave_power, f"{pilot.name}.ability.wave_power"
+    )
+    will_power = _require_int32(pilot.will_power, f"{pilot.name}.will_power")
+    return _signed_int32(wave_power + will_power)
+
+
+def _effective_barrier(state: RuntimeState, defender_unit_name: str) -> int:
+    """Mirror Unit.effectiveBarrier (ARMv7 0xf260)."""
+    barrier = _require_int32(
+        calculate_barrier(state, defender_unit_name),
+        f"{defender_unit_name}.barrier",
+    )
+    if _pilot_for_unit(state, defender_unit_name) is None:
+        return barrier
+    wave = _effective_wave_power(state, defender_unit_name)
+    return _trunc_div(_signed_int32(barrier * wave), 100)
+
+
+def _field_type_at(
+    field_grid: FieldTypeGrid,
+    position,
+    label: str,
+) -> int:
+    if position is None:
+        raise ValueError(f"{label} cell position is unknown")
+    x = position.x
+    y = position.y
+    if (
+        isinstance(x, bool) or not isinstance(x, int)
+        or isinstance(y, bool) or not isinstance(y, int)
+    ):
+        raise ValueError(f"{label} cell position must contain integer coordinates")
+    if (
+        isinstance(field_grid.width, bool)
+        or not isinstance(field_grid.width, int)
+        or field_grid.width <= 0
+        or isinstance(field_grid.height, bool)
+        or not isinstance(field_grid.height, int)
+        or field_grid.height <= 0
+        or len(field_grid.field_types) != field_grid.width * field_grid.height
+    ):
+        raise ValueError("field grid dimensions and cell data disagree")
+    if x < 0 or y < 0 or x >= field_grid.width or y >= field_grid.height:
+        raise ValueError(f"{label} position ({x}, {y}) is outside the native field map")
+    field_type = field_grid.field_types[y * field_grid.width + x]
+    if (
+        isinstance(field_type, bool)
+        or not isinstance(field_type, int)
+        or not 0 <= field_type < len(FIELD_TYPES)
+    ):
+        raise ValueError(f"{label} position resolves to an unknown native field type")
+    return field_type
+
+
+@dataclass(frozen=True)
+class AttackCalculation:
+    """Seven native fields returned by calculationWithWeapon:... (0x28cf8).
+
+    Field offsets are preserved by name:
+      +0x00 normal damage after mitigation/terrain/counter adjustment
+      +0x04 critical damage after mitigation/terrain/counter adjustment
+      +0x08 hit chance
+      +0x0c pre-mitigation normal damage word
+      +0x10 pre-mitigation critical damage word
+      +0x14 defender effectiveBarrier
+      +0x18 WeaponInfo byte flag at +0x3c
+    """
+
+    attacker_unit_name: str
+    defender_unit_name: str
+    weapon_index: int
+    counter_weapon: int
+    normal_damage: int
+    critical_damage: int
+    hit_chance: int
+    native_word_0x0c: int
+    native_word_0x10: int
+    effective_barrier: int
+    weapon_flag_0x3c: int
+
+
+def calculate_attack_with_weapon(
+    state: RuntimeState,
+    attacker_unit_name: str,
+    defender_unit_name: str,
+    weapon_index: int,
+    field_grid: FieldTypeGrid,
+    *,
+    counter_weapon: int = -1,
+) -> AttackCalculation:
+    """Mirror ordinary-weapon calculationWithWeapon:againstUnit:counterWeapon:.
+
+    Supported evidence-backed path: Tianerx Optimus weapon entries 0..4.
+    Arch Thunder entry 5 uses a distinct target/aim-point branch in
+    weaponInfo:againstUnit: and is not approximated here.
+
+    The returned record is a pure calculation result; this helper does not
+    mutate Unit HP, ammunition, EN, Pilot will, battle state, or event queues.
+    """
+    counter = _require_int32(counter_weapon, "counter_weapon")
+    attacker, attacker_info, attacker_element = _unit_info_and_element(
+        state, attacker_unit_name
+    )
+    defender, _defender_info, defender_element = _unit_info_and_element(
+        state, defender_unit_name
+    )
+
+    attacker_field_type = _field_type_at(
+        field_grid, attacker.cell_position, "attacker"
+    )
+    defender_field_type = _field_type_at(
+        field_grid, defender.cell_position, "defender"
+    )
+    attacker_field = FIELD_TYPES[attacker_field_type]
+    defender_field = FIELD_TYPES[defender_field_type]
+    # The native routine reads signed short at FieldInfo +0x16, which is
+    # raw_values[9] in the extracted 10-short FieldInfo record.
+    defender_field_accuracy = _require_int32(
+        defender_field.raw_values[9],
+        f"{defender_field.display_name}.raw_values[9]",
+    )
+
+    weapon = weapon_info_against_unit(
+        state, attacker_unit_name, defender_unit_name, weapon_index
+    )
+    elemental = elemental_adjust_for_weapon(
+        state, attacker_unit_name, defender_unit_name, weapon_index
+    ).adjustment
+
+    attacker_offense = _pilot_ability_value(
+        state, attacker_unit_name, "offense_power"
+    )
+    attacker_accuracy = _pilot_ability_value(
+        state, attacker_unit_name, "accuracy"
+    )
+    attacker_will = _effective_will_power(state, attacker_unit_name)
+    attacker_wave = _effective_wave_power(state, attacker_unit_name)
+    defender_defense = _pilot_ability_value(
+        state, defender_unit_name, "defense_power"
+    )
+    defender_dexterity = _pilot_ability_value(
+        state, defender_unit_name, "dexterity"
+    )
+    defender_will = _effective_will_power(state, defender_unit_name)
+    defender_wave = _effective_wave_power(state, defender_unit_name)
+
+    # Native damage base: (attacker offense + effective will
+    # - defender field property + attacker effective wave
+    # + 10 * elemental adjustment - defender defense
+    # - defender effective will) * adjusted WeaponInfo power / 100.
+    damage_term = _signed_int32(attacker_offense + attacker_will)
+    damage_term = _signed_int32(damage_term - defender_field_accuracy)
+    damage_term = _signed_int32(damage_term + attacker_wave)
+    damage_term = _signed_int32(
+        damage_term + _signed_int32(10 * elemental)
+    )
+    damage_term = _signed_int32(damage_term - defender_defense)
+    damage_term = _signed_int32(damage_term - defender_will)
+    base_damage = _trunc_div(
+        _signed_int32(damage_term * weapon.attack_power), 100
+    )
+
+    attack_pp2 = effective_pp_against_pilot(
+        state, attacker.pilot_name, defender.pilot_name, 2
+    )
+    defense_pp3 = effective_pp_against_pilot(
+        state, defender.pilot_name, attacker.pilot_name, 3
+    )
+    damage_pp_delta = _signed_int32(attack_pp2 - defense_pp3)
+    damage_factor = _signed_int32(
+        100 + _signed_int32(20 * damage_pp_delta)
+    )
+    normal_pre = _trunc_div(
+        _signed_int32(base_damage * damage_factor), 100
+    )
+    # Native ARM sequence computes signed (normal_pre * 5) / 4 with
+    # truncation toward zero, using a sign correction before ASR.
+    critical_pre = _trunc_div(_signed_int32(normal_pre * 5), 4)
+
+    # WeaponInfo flag +0x3c bypasses Unit.armor when nonzero.
+    normal_after_armor = normal_pre
+    critical_after_armor = critical_pre
+    if weapon.flags[0] == 0:
+        defender_armor = _require_int32(
+            calculate_armor(state, defender_unit_name),
+            f"{defender_unit_name}.armor",
+        )
+        normal_after_armor = _signed_int32(normal_after_armor - defender_armor)
+        critical_after_armor = _signed_int32(
+            critical_after_armor - defender_armor
+        )
+
+    effective_barrier = _effective_barrier(state, defender_unit_name)
+    normal_after_barrier = _signed_int32(
+        normal_after_armor - effective_barrier
+    )
+    critical_after_barrier = _signed_int32(
+        critical_after_armor - effective_barrier
+    )
+
+    attacker_terrain_value = _require_int32(
+        attacker_field.raw_values[1 + attacker_element],
+        f"{attacker_field.display_name}.raw_values[{1 + attacker_element}]",
+    )
+    defender_terrain_value = _require_int32(
+        defender_field.raw_values[1 + defender_element],
+        f"{defender_field.display_name}.raw_values[{1 + defender_element}]",
+    )
+    terrain_delta = _signed_int32(
+        attacker_terrain_value - defender_terrain_value
+    )
+    normal_terrain_delta = _trunc_div(
+        _signed_int32(normal_after_barrier * terrain_delta), 5
+    )
+    critical_terrain_delta = _trunc_div(
+        _signed_int32(critical_after_barrier * terrain_delta), 5
+    )
+    normal_after_terrain = _signed_int32(
+        normal_after_barrier + normal_terrain_delta
+    )
+    critical_after_terrain = _signed_int32(
+        critical_after_barrier + critical_terrain_delta
+    )
+    # ARM BIC with the sign mask clamps negative post-mitigation damage to 0.
+    normal_final = max(0, normal_after_terrain)
+    critical_final = max(0, critical_after_terrain)
+
+    # Hit chance uses the defender's final field value at +0x16, pilot
+    # accuracy/dexterity, Unit.power x effectiveWavePower, effective will,
+    # and effective PP indices 0/1.
+    attacker_power = _require_int32(
+        calculate_power(state, attacker_unit_name),
+        f"{attacker_unit_name}.power",
+    )
+    defender_power = _require_int32(
+        calculate_power(state, defender_unit_name),
+        f"{defender_unit_name}.power",
+    )
+    attacker_stat_product = _signed_int32(attacker_power * attacker_wave)
+    attacker_hit_stat = _trunc_div(
+        _signed_int32(
+            _trunc_div(attacker_stat_product, 100) + attacker_will
+        ),
+        3,
+    )
+    defender_stat_product = _signed_int32(defender_power * defender_wave)
+    defender_hit_stat = _trunc_div(
+        _signed_int32(
+            _trunc_div(defender_stat_product, 100) + defender_will
+        ),
+        3,
+    )
+
+    pp0 = effective_pp_against_pilot(
+        state, attacker.pilot_name, defender.pilot_name, 0
+    )
+    pp1 = effective_pp_against_pilot(
+        state, attacker.pilot_name, defender.pilot_name, 1
+    )
+    hit_pp_delta = _signed_int32(pp0 - pp1)
+    hit_base = _signed_int32(weapon.values[3] + 75)
+    hit_base = _signed_int32(hit_base - defender_field_accuracy)
+    hit_base = _signed_int32(hit_base + attacker_accuracy)
+    hit_base = _signed_int32(hit_base - defender_dexterity)
+    hit_chance = _signed_int32(hit_base + attacker_hit_stat)
+    hit_chance = _signed_int32(hit_chance - defender_hit_stat)
+    hit_chance = _signed_int32(
+        hit_chance + _signed_int32(hit_pp_delta * 20)
+    )
+
+    if counter == -3:
+        hit_chance = _signed_int32(hit_chance * 2)
+        normal_final = _trunc_div(normal_final, 2)
+        critical_final = _trunc_div(critical_final, 2)
+    elif counter == -2:
+        hit_chance = _trunc_div(hit_chance, 2)
+        normal_final = (normal_final * 5 + 3) // 4
+        critical_final = (critical_final * 5 + 3) // 4
+
+    hit_chance = max(5, min(95, hit_chance))
+    return AttackCalculation(
+        attacker_unit_name=attacker_unit_name,
+        defender_unit_name=defender_unit_name,
+        weapon_index=weapon_index,
+        counter_weapon=counter,
+        normal_damage=normal_final,
+        critical_damage=critical_final,
+        hit_chance=hit_chance,
+        native_word_0x0c=normal_pre,
+        native_word_0x10=critical_pre,
+        effective_barrier=effective_barrier,
+        weapon_flag_0x3c=weapon.flags[0],
+    )
