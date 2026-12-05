@@ -1925,6 +1925,21 @@ class BattleFinishOrchestrationTests(unittest.TestCase):
         # Primary normal hit and counter destruction apply their respective triggers.
         self.assertEqual(attacker.will_power_change, 1)
 
+    def test_finish_battle_report_respects_equipment_duplicate_suppression(self):
+        runtime, doc, _attacker, _opponent = self.make_runtime(
+            primary=self.result(damage=300, destroyed=True, experience=120, level=5),
+            counter=self.result(damage=-1, destroyed=False),
+            opponent_item="Celerity Drive",
+            opponent_item_id=15,
+        )
+        runtime.state.stage.temp_item_bag.append("Celerity Drive")
+
+        report = runtime.finish_battle(doc)
+
+        self.assertEqual(report.temporary_item_name, "Celerity Drive")
+        self.assertFalse(report.temporary_item_added)
+        self.assertEqual(runtime.state.stage.temp_item_bag, ["Celerity Drive"])
+
     def test_finish_battle_counter_kill_does_not_award_counter_stored_item_to_nonplayer_attacker(self):
         runtime, doc, _attacker, _opponent = self.make_runtime(
             primary=self.result(damage=100, hit=True, critical=False, experience=80, level=6),
