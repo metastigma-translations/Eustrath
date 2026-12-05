@@ -53,7 +53,7 @@ class MobilityMapTests(unittest.TestCase):
             with self.subTest(start=start, destination=destination):
                 result = build_mobility_map(
                     [1] * 9, 3, 3, start, mobility=1, movement_type=0,
-                    terrain_costs=self.costs(1),
+                    terrain_costs={1: (1, 1, 1)},
                 )
                 destination_index = destination[1] * 3 + destination[0]
                 self.assertEqual(result.backpointers[destination_index], expected_code)
@@ -112,7 +112,7 @@ class MobilityMapTests(unittest.TestCase):
     def test_requires_exact_cost_rows_and_valid_dimensions(self):
         with self.assertRaisesRegex(ValueError, "missing terrain cost row"):
             build_mobility_map([7, 7], 2, 1, (0, 0), 1, 0, self.costs(1))
-        with self.assertRaisesRegex(ValueError, "3 entries"):
+        with self.assertRaisesRegex(ValueError, "expected 3"):
             build_mobility_map([0, 0], 2, 1, (0, 0), 1, 0, {0: [1]})
         with self.assertRaisesRegex(ValueError, "movement_type"):
             build_mobility_map([0], 1, 1, (0, 0), 1, 3, self.costs(1))
