@@ -117,7 +117,7 @@ class UnitAttributeTests(unittest.TestCase):
         self.assertEqual(pilot.experience, 0)
         self.assertEqual(pilot.pp_levels[10], 1)
 
-    def test_attack_preferences_types_side_and_control_mapping(self):
+    def test_attack_preferences_types_and_control_mapping(self):
         state, unit = self.make_unit()
         pilot = state.pilot("Luke")
         resolve_pilot_info(pilot)
@@ -130,8 +130,6 @@ class UnitAttributeTests(unittest.TestCase):
             ("attacktype", "coward", "attack_type", 1),
             ("attacktype", "reasonable", "attack_type", 2),
             ("attacktype", "fearless", "attack_type", 3),
-            ("side", "ally", "faction", 0),
-            ("side", "enemy", "faction", 1),
         ]
         for attribute, value, field, expected in cases:
             self.assertTrue(apply_unit_attribute(state, unit, attribute, value))
@@ -140,6 +138,26 @@ class UnitAttributeTests(unittest.TestCase):
         self.assertTrue(pilot.player_controlled)
         self.assertTrue(apply_unit_attribute(state, unit, "control", "ai"))
         self.assertFalse(pilot.player_controlled)
+
+    def test_side_attribute_updates_mounted_pilot_faction(self):
+        state, unit = self.make_unit()
+        pilot = state.pilot("Luke")
+        unit.pilot_name = pilot.name
+
+        self.assertTrue(apply_unit_attribute(state, unit, "side", "ALLY"))
+        self.assertEqual(pilot.faction, 0)
+        self.assertIsNone(unit.faction)
+
+        self.assertTrue(apply_unit_attribute(state, unit, "side", "ENEMY"))
+        self.assertEqual(pilot.faction, 1)
+        # Native code ignores unrecognized side values rather than changing
+        # the mounted pilot's faction.
+        self.assertTrue(apply_unit_attribute(state, unit, "side", "neutral"))
+        self.assertEqual(pilot.faction, 1)
+
+        unpiloted_state, unpiloted = self.make_unit("No Pilot")
+        self.assertTrue(apply_unit_attribute(unpiloted_state, unpiloted, "side", "enemy"))
+        self.assertIsNone(unpiloted.faction)
 
     def test_move_patterns_encode_native_enum_and_targets(self):
         state, unit = self.make_unit()
