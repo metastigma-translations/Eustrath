@@ -349,13 +349,15 @@ class HeadlessRuntimeTests(unittest.TestCase):
         runtime.state.stage.map_units = [hero.name]
         levels = [0] * 15
         flags = [0] * 15
-        levels[4] = 1
-        flags[4] = 1
+        levels[10] = 2
+        flags[10] = 1
         pilot.pp_levels = tuple(levels)
         pilot.pp_flags = tuple(flags)
         pilot.all_pp_used = False
+        hero.equipped_item = "Celestial Wing"
 
-        # Cliff costs 128 for Walk and Hover, but 1 for Fly.
+        # Mobility includes pilot PP ability 10; movementType comes from
+        # equipment ability 4. Cliff costs 128 for Walk/Hover but 1 for Fly.
         result = runtime.calculate_unit_mobility_map(
             hero.name, [1, 29], 2, 1
         )
