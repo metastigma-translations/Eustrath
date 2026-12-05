@@ -175,6 +175,8 @@ def set_pilot_level(pilot: PilotState, level: int, *, clear_experience: bool) ->
 PILOT_BATTLE_PP_USED_INDICES = (0, 1, 2, 3, 4, 6, 9, 12, 14)
 # Pilot.turnPPUsed clears these three temporary action PP slots (ARMv7 0xbc98).
 PILOT_TURN_PP_USED_INDICES = (5, 8, 13)
+# Pilot.movePPUsed clears the movement-only temporary action PP slot (ARMv7 0xbc44).
+PILOT_MOVE_PP_USED_INDICES = (10,)
 
 
 def clear_pilot_pp_flags(
@@ -216,6 +218,15 @@ def clear_pilot_pp_flags(
         updated[slot] = 0
     pilot.pp_flags = tuple(updated)
     return indices
+
+
+def pilot_move_pp_used(pilot: PilotState) -> tuple[int, ...]:
+    """Mirror Pilot.movePPUsed (ARMv7 0xbc44).
+
+    Native call: clearPPFlags:count: with the one-element data vector at
+    0x905ac, whose only slot is PP index 10. PP levels remain unchanged.
+    """
+    return clear_pilot_pp_flags(pilot, PILOT_MOVE_PP_USED_INDICES)
 
 
 def pilot_turn_pp_used(pilot: PilotState) -> tuple[int, ...]:
