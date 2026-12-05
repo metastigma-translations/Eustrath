@@ -7,6 +7,7 @@ from tools.runtime_state import Position, RuntimeState, AttackResult, BattleStat
 from tools.pilot_info import resolve_pilot_info
 from tools.scenario_parser import parse_scenario
 from tools.unit_movement_stats import calculate_max_energy, calculate_max_hp, resolve_unit_info
+from tools.validate_maps import FieldTypeGrid
 
 
 class HeadlessRuntimeTests(unittest.TestCase):
@@ -2399,6 +2400,114 @@ class BattleResourceAndFinishTurnIntegrationTests(unittest.TestCase):
             before,
         )
 
+
+
+class PrimaryBattleAttackCompositionTests(unittest.TestCase):
+    def make_runtime(self):
+        runtime = HeadlessScenarioRuntime()
+        attacker = runtime.state.unit("Tianerx Optimus")
+        attacker.unit_info_name = "Tianerx Optimus"
+        resolve_unit_info(attacker)
+        attacker.weapon_info_set = "tianerx_optimus"
+        attacker.num_weapons = 6
+        attacker.attack_adjust = 17
+        attacker.ammo = (9, 8, 7, 6, 5, -1)
+        attacker.current_energy = 300
+        attacker.cell_position = Position(0, 0)
+        attacker_pilot = runtime.state.pilot("Tiana")
+        resolve_pilot_info(attacker_pilot)
+        attacker_pilot.level = 11
+        attacker_pilot.experience = 850
+        attacker_pilot.will_power = 113
+        attacker_pilot.will_power_change = 0
+        attacker_pilot.unit_name = attacker.name
+        attacker.pilot_name = attacker_pilot.name
+
+        defender = runtime.state.unit("Inishiard")
+        defender.unit_info_name = "Inishiard"
+        resolve_unit_info(defender)
+        defender.current_hp = 2500
+        defender.min_hp = 0
+        defender.cell_position = Position(1, 0)
+        defender_pilot = runtime.state.pilot("Luke")
+        resolve_pilot_info(defender_pilot)
+        defender_pilot.level = 8
+        defender_pilot.experience = 700
+        defender_pilot.will_power = 91
+        defender_pilot.will_power_change = 0
+        defender_pilot.unit_name = defender.name
+        defender.pilot_name = defender_pilot.name
+
+        runtime.state.stage.active_unit = attacker.name
+        runtime.state.stage.battle = BattleState(
+            attack_unit=attacker.name,
+            attack_weapon=0,
+            opponent_unit=defender.name,
+            counter_weapon=-1,
+            attack_result=AttackResult(),
+            counter_result=AttackResult(damage=-1),
+            is_event=False,
+        )
+        return runtime, attacker, defender, attacker_pilot
+
+    def test_primary_attack_builder_commits_result_then_unit_used_weapon_resources(self):
+        runtime, attacker, defender, pilot = self.make_runtime()
+        field_grid = FieldTypeGrid("<primary-test>", 2, 1, (1, 1))
+        energy_before = attacker.current_energy
+        ammo_before = attacker.ammo
+        will_before = pilot.will_power_change
+
+        report = runtime.resolve_primary_battle_attack(
+            field_grid,
+            hit_die_roll=0,
+            critical_die_roll=99,
+            counter_weapon=-1,
+        )
+
+        self.assertIs(report.result, runtime.state.stage.battle.attack_result)
+        self.assertEqual(report.attacker_unit, attacker.name)
+        self.assertEqual(report.opponent_unit, defender.name)
+        self.assertTrue(report.result.hit)
+        self.assertFalse(report.result.critical)
+        self.assertEqual(report.resources.weapon_index, 0)
+        self.assertEqual(report.resources.ammo_before, ammo_before[0])
+        self.assertEqual(report.resources.ammo_after, ammo_before[0] - 1)
+        self.assertEqual(attacker.ammo[0], ammo_before[0] - 1)
+        self.assertLess(attacker.current_energy, energy_before)
+        self.assertNotEqual(pilot.will_power_change, will_before)
+        self.assertTrue(runtime.state.stage.battle.primary_weapon_resources_consumed)
+
+        event_types = [event["type"] for event in runtime.state.scene_events]
+        result_index = event_types.index("battle_primary_attack_result_built")
+        resource_index = event_types.index("battle_primary_weapon_resources_consumed")
+        self.assertLess(result_index, resource_index)
+        self.assertEqual(
+            runtime.state.scene_events[resource_index]["method"],
+            "Unit.usedWeapon:",
+        )
+
+    def test_primary_attack_builder_rejects_area_weapon_before_mutating_battle(self):
+        runtime, attacker, defender, pilot = self.make_runtime()
+        runtime.state.stage.battle.attack_weapon = 5
+        before = (
+            runtime.state.stage.battle.attack_result,
+            attacker.ammo,
+            attacker.current_energy,
+            pilot.will_power_change,
+        )
+
+        with self.assertRaisesRegex(ValueError, "weapons 0..4"):
+            runtime.resolve_primary_battle_attack(
+                FieldTypeGrid("<primary-area>", 2, 1, (1, 1)),
+                hit_die_roll=0,
+                critical_die_roll=99,
+            )
+
+        self.assertIs(runtime.state.stage.battle.attack_result, before[0])
+        self.assertEqual(
+            (attacker.ammo, attacker.current_energy, pilot.will_power_change),
+            before[1:],
+        )
 
 
 if __name__ == "__main__":
