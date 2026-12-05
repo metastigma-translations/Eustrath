@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from tools.item_info import find_item_info, item_increment_for_ability
 from tools.runtime_state import RuntimeState, UnitState
-from tools.unit_info import UnitInfo, find_unit_info
+from tools.unit_info import UnitInfo, find_unit_info_for_instance_name
 
 
 def active_pp_level(state: RuntimeState, pilot_name: str, index: int) -> int:
@@ -34,7 +34,7 @@ def active_pp_level(state: RuntimeState, pilot_name: str, index: int) -> int:
 def resolve_unit_info(unit: UnitState) -> UnitInfo:
     """Attach an exact static UnitInfo definition and seed verified base fields."""
     key = unit.unit_info_name or unit.name
-    info = find_unit_info(key)
+    info = find_unit_info_for_instance_name(key)
     if info is None:
         raise ValueError(
             f"unit {unit.name!r} has no exact native UnitInfo match; "
