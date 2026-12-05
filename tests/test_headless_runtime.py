@@ -6,6 +6,93 @@ from tools.scenario_parser import parse_scenario
 
 
 class HeadlessRuntimeTests(unittest.TestCase):
+    def test_full_stage01_opening_resolves_native_unit_and_pilot_definitions(self):
+        source = """<begin 1>
+#join $pilot(Luke)
+#join $pilot(Tiana)
+#mount $unit(Huben Draknir) $pilot(Luke)
+#mount $unit(PyroKnight) $pilot(Officer A)
+#mount $unit(Scout-1) $pilot(Scout)
+#mount $unit(Scout-2) $pilot(Scout)
+#mount $unit(Scout-3) $pilot(Scout)
+#mount $unit(Scout-4) $pilot(Scout)
+#mount $unit(Defender) $pilot(Defender)
+#mount $unit(Swordsman) $pilot(Swordsman)
+#set $unit(PyroKnight) $pos(23 10) $attr(attackpreference=passive) $attr(movepattern=specificregion 6 25 2 2) $attr(ablevel=10) $item(Fire Jewel)
+#set $unit(Scout-1) $pos(22 7) $attr(ablevel=8) $attr(bossunit=PyroKnight)
+#set $unit(Scout-2) $pos(26 13) $attr(ablevel=8)
+#set $unit(Scout-3) $pos(20 7) $attr(ablevel=8)
+#set $unit(Scout-4) $pos(26 11) $attr(ablevel=8) $attr(bossunit=PyroKnight)
+#set $unit(Defender) $pos(18 17) $attr(attackpreference=passive) $attr(movepattern=specificregion 6 25 2 2) $attr(ablevel=9)
+#set $unit(Swordsman) $pos(16 15) $attr(ablevel=9)
+#set $unit(Huben Draknir) $pos(11 22) $attr(ablevel=8)
+#appear $unit(PyroKnight)
+#appear $unit(Scout-1)
+#appear $unit(Scout-2)
+#appear $unit(Scout-3)
+#appear $unit(Scout-4)
+#appear $unit(Defender)
+#appear $unit(Swordsman)
+#endchat
+#appear $unit(Huben Draknir)
+#set $unit(Huben Draknir) $attr(actcount=7000)
+#endchat
+#ignite $unit(Huben Draknir)
+#set $unit(Huben Draknir) $attr(will=10)
+#when $unit(any-enemy) isdestroyed, go 2
+#when $unit(Huben Draknir) attacked $unit(PyroKnight), go 3
+#when $unit(Huben Draknir) killing $unit(PyroKnight), go 4
+#when $unit(any-enemy) moved $region(6 25 2 2), go 5
+#when $time(100) timeelapsed, go 7
+#when $unit(all-enemies) isdestroyed, go 100
+<end 1>
+"""
+        runtime = HeadlessScenarioRuntime()
+        report = runtime.execute_section(parse_scenario(source, "Stage01.txt"), "1")
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        self.assertEqual(len(report.executed), 37)
+        self.assertEqual(len(runtime.state.stage.live_units), 8)
+        self.assertEqual(len(runtime.state.stage.map_units), 8)
+        self.assertEqual(runtime.state.stage.off_stage_units, [])
+        self.assertEqual(len(runtime.state.stage.event_set), 6)
+
+        expected_models = {
+            "Huben Draknir": "Huben Draknir",
+            "PyroKnight": "PyroKnight",
+            "Scout-1": "Scout",
+            "Scout-2": "Scout",
+            "Scout-3": "Scout",
+            "Scout-4": "Scout",
+            "Defender": "Defender",
+            "Swordsman": "Swordsman",
+        }
+        for instance_name, model_name in expected_models.items():
+            unit = runtime.state.units[instance_name]
+            self.assertFalse(unit.is_placeholder, instance_name)
+            self.assertEqual(unit.model_name, model_name)
+            self.assertIsNotNone(unit.base_stats.max_hp)
+            self.assertIsNotNone(unit.base_stats.mobility)
+            self.assertIsNotNone(unit.base_movement_type)
+
+        huben = runtime.state.units["Huben Draknir"]
+        self.assertEqual(huben.current_hp, huben.base_stats.max_hp)
+        self.assertEqual(huben.current_energy, huben.base_stats.max_energy)
+        self.assertEqual(huben.action_gauge, 7000.0)
+        self.assertEqual(huben.pilot_name, "Luke")
+        self.assertEqual(runtime.state.pilots["Luke"].will_power, 125)
+        self.assertEqual(runtime.state.pilots["Luke"].level, 8)
+        self.assertEqual(runtime.state.units["PyroKnight"].stored_item, "Fire Jewel")
+        self.assertEqual(runtime.state.units["Scout-1"].boss_unit_name, "PyroKnight")
+        self.assertEqual(runtime.state.units["Scout-4"].boss_unit_name, "PyroKnight")
+
+        for pilot in runtime.state.pilots.values():
+            self.assertFalse(pilot.is_placeholder, pilot.name)
+            self.assertIsNotNone(pilot.pilot_id)
+            self.assertIsNotNone(pilot.ability.offense_power)
+            self.assertEqual(len(pilot.pp_levels), 15)
+            self.assertEqual(len(pilot.pp_flags), 15)
+
     def test_setup_commands_execute_verified_subset_without_faking_state(self):
         source = """<begin header>
 #stage: Synthetic Opening
