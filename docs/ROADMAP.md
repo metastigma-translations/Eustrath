@@ -39,13 +39,14 @@
 - [x] Implement the verified paired-event, destruction, moved-event, and timeelapsed registration collectors with queue de-duplication.
 - [x] Reconstruct `sceneEvents` flush ordering, `go N` / `save $flag(...)` actions, and `sys_preserveevent` retention.
 - [x] Connect the verified `processKillWithSubject:object:` / `killedUnit:` callback order to pair and destruction event collection.
-- [ ] Integrate a real time source and connect native movement callbacks.
+- [x] Apply externally resolved movement steps to `Unit.cellPosition` and connect the finish-turn active-unit moved collector.
+- [ ] Integrate a real time source and model the remaining finish-turn branch gates.
 - [ ] Model map cells, equipment definitions, teams, and verified initial stage state.
 - [ ] Reconstruct movement/pathfinding and terrain constraints.
 - [ ] Reconstruct combat resolution, turn order, and battle state transitions.
 - [ ] Add deterministic replay logs and regression tests for known scenario slices.
 
-**Current checkpoint:** the Stage01 opening setup section processes 37 commands, constructs 8 live units, and registers 6 event descriptors. The headless interpreter also evaluates verified unit/pilot/flag presence conditions and selects nested conditional branches, including native short-circuit behavior. Event registration collectors cover pair predicates, destruction, supported movement targets, and the time countdown step. The native flush/action/target-section path is reconstructed with `sys_preserveevent` handling. The kill callback updates stage collections and queues native `killing` / `killed` / `isdestroyed` events, but hit/damage calculation, movement callbacks, pathfinding, and a real clock remain outside the runtime. Attribute predicates, AI, visuals, and turn progression remain unimplemented; this is not yet a playable mission.
+**Current checkpoint:** the Stage01 opening setup section processes 37 commands, constructs 8 live units, and registers 6 event descriptors. The headless interpreter also evaluates verified unit/pilot/flag presence conditions and selects nested conditional branches, including native short-circuit behavior. Event registration collectors cover pair predicates, destruction, supported movement targets, and the time countdown step. The native flush/action/target-section path is reconstructed with `sys_preserveevent` handling. The kill callback updates stage collections and queues native `killing` / `killed` / `isdestroyed` events. Resolved movement waypoints now update `Unit.cellPosition`, and the finish-turn moved collector evaluates the active Unit's final position. Hit/damage calculation, route finding, map constraints, remaining turn progression, and a real clock remain outside the runtime. Attribute predicates, AI, and visuals remain unimplemented; this is not yet a playable mission.
 
 **Exit condition:** at least one complete early mission runs headlessly with deterministic state transitions and regression coverage.
 
