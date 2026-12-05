@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from functools import cmp_to_key
 
 from tools.battle_finish import pilot_will_delta
+from tools.combat_resources import AreaWeaponClassification, unit_is_area_weapon
 from tools.event_dispatch import collect_moved_events
 from tools.pilot_info import (
     PilotWillPowerFlushReport,
@@ -458,6 +459,73 @@ class ActiveUnitSelectionReport:
     stage_time: float | None
     game_over: bool
     stage_over: bool
+
+
+@dataclass(frozen=True)
+class FinishTurnCombatBranchReport:
+    did_attack: bool
+    active_unit: str | None
+    weapon_index: int | None
+    weapon_classification: AreaWeaponClassification | None
+    dispatch_selector: str | None
+    supported_here: bool
+    unsupported_reason: str | None = None
+
+
+def select_finish_turn_combat_branch(
+    state: RuntimeState,
+) -> FinishTurnCombatBranchReport:
+    """Mirror the combat branch at the start of GameStage.finishTurn (0x1da60).
+
+    When didAttack is false, GameStage skips its battle-finalization branch.
+    Otherwise it sends activeUnit.isAreaWeapon:activeWeapon: area weapons go
+    to finishAreaAttack; all other weapons send finishBattle to the active
+    Battle object. Only the Tianerx Optimus isAreaWeapon table is reconstructed.
+    """
+    did_attack = state.stage.did_attack
+    if type(did_attack) is not bool:
+        raise ValueError("GameStage.didAttack state is unknown")
+    if not did_attack:
+        return FinishTurnCombatBranchReport(
+            did_attack=False,
+            active_unit=state.stage.active_unit,
+            weapon_index=state.stage.active_weapon,
+            weapon_classification=None,
+            dispatch_selector=None,
+            supported_here=True,
+        )
+
+    active_name = state.stage.active_unit
+    if not isinstance(active_name, str) or not active_name:
+        raise ValueError("GameStage.activeUnit is required when didAttack is true")
+    weapon_index = state.stage.active_weapon
+    if isinstance(weapon_index, bool) or not isinstance(weapon_index, int):
+        raise ValueError("GameStage.activeWeapon is unknown for an attack turn")
+
+    classification = unit_is_area_weapon(state, active_name, weapon_index)
+    if classification.is_area_weapon:
+        return FinishTurnCombatBranchReport(
+            did_attack=True,
+            active_unit=active_name,
+            weapon_index=weapon_index,
+            weapon_classification=classification,
+            dispatch_selector="finishAreaAttack",
+            supported_here=False,
+            unsupported_reason=(
+                "finishAreaAttack requires the per-target native 0x30-byte "
+                "area-result dictionary; that result builder/consumer is not "
+                "yet connected to the headless runtime"
+            ),
+        )
+
+    return FinishTurnCombatBranchReport(
+        did_attack=True,
+        active_unit=active_name,
+        weapon_index=weapon_index,
+        weapon_classification=classification,
+        dispatch_selector="finishBattle",
+        supported_here=True,
+    )
 
 
 def _float32_ieee(value: float) -> float:
