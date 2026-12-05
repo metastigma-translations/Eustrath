@@ -1,4 +1,6 @@
 import unittest
+import tempfile
+from pathlib import Path
 
 from tools.headless_runtime import HeadlessScenarioRuntime, state_summary
 from tools.runtime_state import Position, RuntimeState
@@ -738,6 +740,92 @@ class HeadlessRuntimeTests(unittest.TestCase):
             [event["type"] for event in runtime.state.scene_events if event.get("type") == "unit_model_transformed"],
             ["unit_model_transformed"],
         )
+
+    def test_move_to_position_uses_native_map_path_and_updates_logical_cell_positions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "StageTest.fd").write_text(
+                ("pl pl pl pl pl pl pl\n" * 5), encoding="utf-8"
+            )
+            runtime = HeadlessScenarioRuntime(map_directory=Path(directory))
+            doc = parse_scenario(
+                "<begin header>\n#mapfield: StageTest\n<end header>\n"
+                "<begin 1>\n"
+                "#set $unit(Tianerx) $pos(1 2)\n"
+                "#appear $unit(Tianerx)\n"
+                "#move $unit(Tianerx) $pos(5 2)\n"
+                "<end 1>\n",
+                "move-position.txt",
+            )
+            report = runtime.execute_section(doc, "1")
+
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        self.assertEqual(runtime.state.units["Tianerx"].cell_position, Position(5, 2))
+        move_record = next(
+            event for event in runtime.state.scene_events
+            if event.get("type") == "unit_move_processed"
+        )
+        self.assertEqual(move_record["method"], "GameStage.unit:moveToCell:")
+        self.assertEqual(move_record["requested_cell"], {"x": 5, "y": 2})
+        self.assertEqual(move_record["resolved_empty_cell"], {"x": 5, "y": 2})
+        self.assertTrue(move_record["movement_applied"])
+        self.assertFalse(move_record["visual_animation_simulated"])
+        move_execution = next(record for record in report.executed if record.command == "move")
+        self.assertEqual(move_execution.status, "partial")
+
+    def test_move_to_unit_resolves_first_native_empty_cell_near_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "StageTest.fd").write_text(
+                ("pl pl pl pl pl pl pl\n" * 5), encoding="utf-8"
+            )
+            runtime = HeadlessScenarioRuntime(map_directory=Path(directory))
+            doc = parse_scenario(
+                "<begin header>\n#mapfield: StageTest\n<end header>\n"
+                "<begin 1>\n"
+                "#set $unit(Tianerx) $pos(1 2)\n"
+                "#set $unit(Huben Draknir) $pos(4 2)\n"
+                "#appear $unit(Tianerx)\n"
+                "#appear $unit(Huben Draknir)\n"
+                "#move $unit(Tianerx) $unit(Huben Draknir)\n"
+                "<end 1>\n",
+                "move-unit.txt",
+            )
+            report = runtime.execute_section(doc, "1")
+
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        # The target cell is occupied, so Map.emptyCellNearCell: chooses the
+        # first empty radius-1 candidate (top, then right, bottom, left).
+        self.assertEqual(runtime.state.units["Tianerx"].cell_position, Position(4, 1))
+        move_record = next(
+            event for event in runtime.state.scene_events
+            if event.get("type") == "unit_move_processed"
+        )
+        self.assertEqual(move_record["method"], "GameStage.unit:moveToUnit:")
+        self.assertEqual(move_record["requested_cell"], {"x": 4, "y": 2})
+        self.assertEqual(move_record["resolved_empty_cell"], {"x": 4, "y": 1})
+        self.assertTrue(move_record["movement_applied"])
+
+    def test_move_obeys_native_map_unit_list_gate_before_loading_map_data(self):
+        runtime = HeadlessScenarioRuntime()
+        unit = runtime.state.unit("Tianerx")
+        unit.cell_position = Position(1, 1)
+        runtime.state.stage.live_units.append("Tianerx")
+        doc = parse_scenario(
+            "<begin header>\n#mapfield: MissingMap\n<end header>\n"
+            "<begin 1>\n#move $unit(Tianerx) $pos(3 3)\n<end 1>\n",
+            "move-map-gate.txt",
+        )
+        report = runtime.execute_section(doc, "1")
+
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        self.assertEqual(unit.cell_position, Position(1, 1))
+        ignored = next(
+            event for event in runtime.state.scene_events
+            if event.get("type") == "unit_move_ignored"
+        )
+        self.assertTrue(ignored["native_map_membership_gate"])
 
     def test_require_definitions_accepts_embedded_native_unit_and_pilot_records(self):
         runtime = HeadlessScenarioRuntime(allow_placeholders=False)
