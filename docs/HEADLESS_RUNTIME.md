@@ -85,6 +85,10 @@ The script handler resolves a host Unit and passenger Pilot, then dispatches to 
 
 `GameStage.unitDisappear:` acts only for a Unit in `liveUnits`. It calls `Map.disappearUnit:`, removes the Unit from `liveUnits`, and adds it to `offStageUnits`. `Map.disappearUnit:` calls `Unit.disappear` and `Map.removeUnit:`; the latter clears `Unit.map` when it points to this Map and removes the Unit from `unitList`. The headless runner mirrors these collection changes and records, but does not render, the disappearance animation.
 
+### `#bluewing $pos(x y)` / `#movebluewing $pos(x y)`
+
+Both ScriptInterpreter handlers require one `$pos(x y)` reference. `#bluewing` calls `GameStage.showBlueWingAt:`, which converts the DLPoint to CGPoint and sends `setBlueWingPosition:` followed by `showBlueWing` to `WorldMapScreen`. `#movebluewing` calls `GameStage.moveBlueWingTo:`, which sends `moveBlueWingTo:` and then `showBlueWing`; the screen's `moveBlueWingTo:` method performs the animation and calls the native `_DLWaitTime` helper. These are world-map presentation operations, not Unit movement. The headless runner validates and records the requested coordinates and selector sequence; it does not change Unit positions, render the Blue Wing, animate it, or wait. Both commands are marked partial.
+
 ### `#ignite $unit(name)` / `#ignite $pilot(name)`
 
 `ScriptInterpreter.igniteCommand` resolves a unit and calls `GameStage.unitIgnite:`. The stage method asks its internal effect executor whether the operation can proceed before calling `Unit.doIgnite`. The native `Unit.doIgnite` method calls `makeVisible`, sets effect `19` with `setEffect:`, and invokes the game's wait-time helper.
@@ -210,10 +214,9 @@ The section completes without structural/runtime diagnostics. It leaves 8 units 
 
 ## Deliberately not executed yet
 
-- wildcard unit nouns in `#if`;
 - real clock production and native generation of combat/destruction/movement callbacks;
-- `#attack`, boarding/dismounting UI and animation effects, `#win`, and `#lose` gameplay effects;
+- `#attack`, `#win`, and `#lose` gameplay effects; `#bluewing` / `#movebluewing` requests are retained, but world-map UI and animation are not rendered;
 - still-unsupported `#set` attributes and unrecognized `#if` qualifiers such as `hpinsbelow`;
 - dialogue layout, image/audio playback, map collision, pathfinding, AI, damage, turn progression, and victory/defeat evaluation.
 
-Paired, destruction, movement, and time collectors plus the verified `sceneEvents` flush, `go N` dispatch, `save $flag(...)`, and `sys_preserveevent` handling are implemented. Event-producing gameplay callbacks, real clock integration, combat, movement/pathfinding, and stage progression still require additional reconstruction. Wildcard unit nouns, unrecognized `#if` qualifiers such as `hpinsbelow`, the remaining unsupported `#set` attributes, and other unverified commands remain fail-closed so later state cannot be mistaken for a faithful simulation.
+Paired, destruction, movement, and time collectors plus the verified `sceneEvents` flush, `go N` dispatch, `save $flag(...)`, and `sys_preserveevent` handling are implemented. Event-producing gameplay callbacks, real clock integration, combat, movement/pathfinding, and stage progression still require additional reconstruction. Unrecognized `#if` qualifiers such as `hpinsbelow`, unsupported `#when` noun matches, the remaining unsupported `#set` attributes, and other unverified commands remain fail-closed so later state cannot be mistaken for a faithful simulation.
