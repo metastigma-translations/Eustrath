@@ -832,11 +832,11 @@ class HeadlessRuntimeTests(unittest.TestCase):
     def test_earn_stacks_consumables_and_divine_blessing_but_deduplicates_equipment(self):
         runtime = HeadlessScenarioRuntime()
         doc = parse_scenario(
-            "<begin 1>\\n"
+            "<begin 1>\n"
             "#earn $item(Fire Ingot) $item(Fire Ingot) "
             "$item(Celerity Drive) $item(Celerity Drive) "
-            "$item(Divine Blessing) $item(Divine Blessing)\\n"
-            "<end 1>\\n"
+            "$item(Divine Blessing) $item(Divine Blessing)\n"
+            "<end 1>\n"
         )
         report = runtime.execute_section(doc, "1")
         self.assertIsNone(report.stopped_at)
@@ -858,10 +858,10 @@ class HeadlessRuntimeTests(unittest.TestCase):
     def test_earn_unknown_name_terminates_native_getitem_loop_after_valid_prefix(self):
         runtime = HeadlessScenarioRuntime()
         doc = parse_scenario(
-            "<begin 1>\\n"
-            "#earn $item(Fire Ingot) $item(Repair Unit) $item(Earth Ingot)\\n"
-            "#save $flag(after_earn)\\n"
-            "<end 1>\\n"
+            "<begin 1>\n"
+            "#earn $item(Fire Ingot) $item(Repair Unit) $item(Earth Ingot)\n"
+            "#save $flag(after_earn)\n"
+            "<end 1>\n"
         )
         report = runtime.execute_section(doc, "1")
         self.assertIsNone(report.stopped_at)
@@ -878,10 +878,10 @@ class HeadlessRuntimeTests(unittest.TestCase):
     def test_earn_without_recognized_items_is_a_nonfatal_noop(self):
         runtime = HeadlessScenarioRuntime()
         doc = parse_scenario(
-            "<begin 1>\\n"
-            "#earn $item(Repair Unit)\\n"
-            "#save $flag(after_noop)\\n"
-            "<end 1>\\n"
+            "<begin 1>\n"
+            "#earn $item(Repair Unit)\n"
+            "#save $flag(after_noop)\n"
+            "<end 1>\n"
         )
         report = runtime.execute_section(doc, "1")
         self.assertIsNone(report.stopped_at)
@@ -897,9 +897,9 @@ class HeadlessRuntimeTests(unittest.TestCase):
     def test_set_stored_item_resolves_the_special_divine_blessing_id_without_equipping(self):
         runtime = HeadlessScenarioRuntime()
         doc = parse_scenario(
-            "<begin 1>\\n"
-            "#set $unit(Tianerx) $item(Divine Blessing)\\n"
-            "<end 1>\\n"
+            "<begin 1>\n"
+            "#set $unit(Tianerx) $item(Divine Blessing)\n"
+            "<end 1>\n"
         )
         report = runtime.execute_section(doc, "1")
         self.assertIsNone(report.stopped_at)

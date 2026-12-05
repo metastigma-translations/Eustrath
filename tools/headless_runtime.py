@@ -495,6 +495,7 @@ class HeadlessScenarioRuntime:
             earned.append((token.argument, item_id))
 
         added: list[str] = []
+        added_item_ids: list[int] = []
         duplicate_equipment: list[str] = []
         for item_name, item_id in earned:
             is_equipment = 15 <= item_id <= 28
@@ -503,12 +504,13 @@ class HeadlessScenarioRuntime:
                 continue
             self.state.stage.item_bag.append(item_name)
             added.append(item_name)
+            added_item_ids.append(item_id)
 
         if earned:
             self.state.scene_events.append({
                 "type": "items_earned",
                 "items": list(added),
-                "item_ids": [item_id for name, item_id in earned if name in added],
+                "item_ids": list(added_item_ids),
                 "duplicate_equipment_ignored": list(duplicate_equipment),
                 "unresolved_terminator": unresolved_name,
             })
