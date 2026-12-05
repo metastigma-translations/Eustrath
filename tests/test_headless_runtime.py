@@ -1960,5 +1960,118 @@ class BattleFinishOrchestrationTests(unittest.TestCase):
 
 
 
+class BattleSceneFinishTransitionTests(unittest.TestCase):
+    def make_runtime(self, *, is_event=False):
+        runtime = HeadlessScenarioRuntime()
+        attacker = runtime._unit("Huben Draknir")
+        opponent = runtime._unit("PyroKnight")
+        attacker_pilot = runtime._pilot("Tiana")
+        opponent_pilot = runtime._pilot("Luke")
+        attacker.pilot_name = attacker_pilot.name
+        attacker_pilot.unit_name = attacker.name
+        opponent.pilot_name = opponent_pilot.name
+        opponent_pilot.unit_name = opponent.name
+        attacker.current_hp = calculate_max_hp(runtime.state, attacker.name)
+        attacker.current_energy = calculate_max_energy(runtime.state, attacker.name)
+        attacker.min_hp = 0
+        opponent.current_hp = calculate_max_hp(runtime.state, opponent.name)
+        opponent.current_energy = calculate_max_energy(runtime.state, opponent.name)
+        opponent.min_hp = 0
+        runtime.state.stage.live_units = [attacker.name, opponent.name]
+        runtime.state.stage.did_attack = False
+        runtime.state.stage.turn_finished_condition_signaled = False
+        runtime.state.stage.battle = BattleState(
+            attack_unit=attacker.name,
+            opponent_unit=opponent.name,
+            is_event=is_event,
+            attack_result=AttackResult(
+                damage=50, hp=opponent.current_hp - 50, experience=0, level=0,
+                hit=True, critical=False, destroyed=False,
+            ),
+            counter_result=AttackResult(
+                damage=-1, hp=0, experience=0, level=0,
+                hit=False, critical=False, destroyed=False,
+            ),
+        )
+        return runtime, attacker, opponent
+
+    def test_normal_battle_sets_did_attack_then_signals_turn_finished(self):
+        runtime, attacker, opponent = self.make_runtime(is_event=False)
+        hp_before = opponent.current_hp
+
+        report = runtime.finish_battle_scene()
+
+        self.assertFalse(report.is_event_battle)
+        self.assertFalse(report.did_attack_before)
+        self.assertTrue(report.did_attack_after)
+        self.assertTrue(runtime.state.stage.did_attack)
+        self.assertEqual(opponent.current_hp, hp_before - 50)
+        self.assertTrue(report.turn_finished_condition_signaled)
+        self.assertTrue(runtime.state.stage.turn_finished_condition_signaled)
+        signal = runtime.state.scene_events[-1]
+        self.assertEqual(signal["type"], "native_condition_signaled")
+        self.assertEqual(signal["method"], "signalTurnFinished")
+        self.assertEqual(signal["condition"], "turnFinishedCondition")
+
+    def test_event_battle_skips_did_attack_setter_but_still_signals(self):
+        runtime, _attacker, _opponent = self.make_runtime(is_event=True)
+        runtime.state.stage.did_attack = False
+
+        report = runtime.finish_battle_scene()
+
+        self.assertTrue(report.is_event_battle)
+        self.assertFalse(runtime.state.stage.did_attack)
+        self.assertTrue(runtime.state.stage.turn_finished_condition_signaled)
+        self.assertEqual(
+            [e["method"] for e in runtime.state.scene_events if e.get("type") == "native_condition_signaled"],
+            ["signalTurnFinished"],
+        )
+
+    def test_scene_finish_applies_reverse_counter_before_did_attack_and_signal(self):
+        runtime, attacker, opponent = self.make_runtime(is_event=False)
+        runtime.state.stage.battle.counter_result = AttackResult(
+            damage=25, hp=attacker.current_hp - 25, experience=0, level=0,
+            hit=True, critical=False, destroyed=False,
+        )
+
+        report = runtime.finish_battle_scene()
+
+        self.assertTrue(report.results.opponent_countered)
+        self.assertIsNotNone(report.results.counter_application)
+        self.assertEqual(opponent.current_hp, calculate_max_hp(runtime.state, opponent.name) - 50)
+        self.assertEqual(attacker.current_hp, calculate_max_hp(runtime.state, attacker.name) - 25)
+        self.assertTrue(runtime.state.stage.did_attack)
+        self.assertTrue(runtime.state.stage.turn_finished_condition_signaled)
+
+    def test_prepare_waiting_resets_turn_finished_condition_before_next_signal(self):
+        runtime, _attacker, _opponent = self.make_runtime(is_event=False)
+        runtime.state.stage.turn_finished_condition_signaled = True
+
+        runtime.prepare_waiting_turn_finished()
+
+        self.assertFalse(runtime.state.stage.turn_finished_condition_signaled)
+        self.assertEqual(
+            runtime.state.scene_events[-1],
+            {
+                "type": "native_condition_reset",
+                "method": "prepareWaitingTurnFinished",
+                "condition": "turnFinishedCondition",
+                "predicate": False,
+            },
+        )
+
+    def test_unknown_event_flag_fails_before_hp_or_turn_state_changes(self):
+        runtime, _attacker, opponent = self.make_runtime(is_event=False)
+        runtime.state.stage.battle.is_event = None
+        hp_before = opponent.current_hp
+
+        with self.assertRaisesRegex(ValueError, "isEvent"):
+            runtime.finish_battle_scene()
+
+        self.assertEqual(opponent.current_hp, hp_before)
+        self.assertFalse(runtime.state.stage.did_attack)
+        self.assertFalse(runtime.state.stage.turn_finished_condition_signaled)
+
+
 if __name__ == "__main__":
     unittest.main()
