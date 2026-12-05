@@ -21,9 +21,9 @@ The overall percentage measures progress toward a portable, playable game on the
 
 Formula: sum(`stage weight × stage completion`). Round the final result to the nearest whole percentage point. Keep the stage weights fixed unless the project scope itself is deliberately revised; record any such change here and explain it.
 
-### Why Stage 2 is 59.5%, not the raw checklist ratio
+### Why Stage 2 is 60%, not the raw checklist ratio
 
-The roadmap currently has 45 of 51 Stage 2 checkboxes complete (about 88.2%). That is useful task tracking, but it overstates completion of the game core because checklist entries are not equal in size and do not prove that the systems work together as a playable mission.
+The roadmap currently has 46 of 52 Stage 2 checkboxes complete (about 88.5%). That is useful task tracking, but it overstates completion of the game core because checklist entries are not equal in size and do not prove that the systems work together as a playable mission.
 
 The Stage 2 estimate uses these functional work areas:
 
