@@ -173,6 +173,24 @@ The native `eventSet` and `sceneEvents` are `NSMutableSet` collections with unsp
 
 The regular item names resolve through `tools/item_info.py` (IDs 0–28). `Divine Blessing` is the separately encoded special item ID 29 and uses the extracted 32-entry ability vector; it is not incorrectly forced into the ordinary 16-byte `ItemInfo` table. The supplied scenario string `Repair Unit` has no matching embedded Item name, so the headless interpreter mirrors the native `getItem` loop termination at that reference rather than inventing a bag entry; later item references on that same directive are not read. The JSON state summary now exposes the ordered `GameStage.itemBag` contents. The native acquired-item popup (`showItemMessage:` and touch wait) is not rendered, so `#earn` records are marked partial even though the logical inventory update is modeled.
 
+### Positive-damage override: `Unit(Battle).adjustAttackResult:againstUnit:toDamage:`
+
+The native method begins at ARMv7 address `0x278d0`. It receives an existing 0x30-byte AttackResult, the defending Unit, and a replacement damage integer. The caller at `Unit(Battle).attackResultWithWeapon:againstUnit:damage:` (`0x29104`) invokes this method only when the supplied damage object's `intValue` is greater than zero.
+
+The method performs these confirmed mutations:
+
+1. Compute `delta = replacementDamage - currentResult.damage`.
+2. Replace `AttackResult.damage` at offset `+0x00`.
+3. Write the raw word at `+0x20` as `replacementDamage + AttackResult[+0x28] + defender.armor`. The two trailing words remain explicitly named by offset; their broader semantic meaning is not assumed.
+4. Subtract the same damage delta from the already-calculated result HP at `+0x04`.
+5. If the adjusted HP is not positive, set the destroyed byte at `+0x12` and clamp result HP to zero; otherwise clear the destroyed byte.
+
+This is an adjustment of the result record, not a second application of damage to the Unit's live `current_hp`. The current HP is applied by a later battle/result path. The armor term uses the same derived `Unit.armor` getter already reconstructed in `tools/unit_movement_stats.py`.
+
+`tools/attack_result.py` exposes this exact positive-damage result adjustment as `adjust_attack_result_to_damage(...)`. It preserves signed 32-bit ARM arithmetic, requires the raw `+0x28` word rather than inventing a default, and commits only after every input is known. Tests cover damage increases/decreases, HP adjustment, destruction/clamping, unchanged hit/critical/experience fields, and fail-closed missing inputs.
+
+**Boundary:** this does not calculate the initial damage, hit chance, critical chance, counterattack, elemental effect, area attack, or live Unit HP update. It is not connected to scenario `#attack` and does not make the combat subsystem complete.
+
 ### Native weapon-use resource accounting: `Unit.usedWeapon:`
 
 The ARMv7 `Unit.usedWeapon:` method at `0xec50` validates the weapon index against `numWeapons`. If the selected ammo slot is positive, it decrements it by one; zero and negative values (including the extracted `-1` unlimited-ammo marker) are left unchanged. It then asks `Unit.energyConsumption:` for the weapon's EN cost and calls `Unit.adjustEnergy:` with the negative cost. The native adjustment clamps current EN to `0..maxEnergy`.

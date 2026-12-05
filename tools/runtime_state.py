@@ -143,6 +143,10 @@ class AttackResult:
     hit: bool | None = None
     critical: bool | None = None
     destroyed: bool | None = None
+    # Raw trailing words from the native 0x30-byte AttackResult record.
+    # adjustAttackResult:againstUnit:toDamage: reads +0x28 and writes +0x20.
+    native_word_0x20: int | None = None
+    native_word_0x28: int | None = None
 
 
 @dataclass
