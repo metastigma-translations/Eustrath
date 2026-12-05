@@ -9,7 +9,7 @@ from tools.field_info import (
     MOVEMENT_TYPES,
     field_type_id,
 )
-from tools.mobility_map import build_mobility_map
+from tools.mobility_map import build_mobility_map, build_unit_placement_grid
 from tools.movement_path import reconstruct_backpointer_path
 from tools.runtime_state import Position
 
@@ -108,6 +108,21 @@ class MobilityMapTests(unittest.TestCase):
                 result.backpointers, 2, 2, (0, 0), destination
             )
             self.assertTrue(path)
+
+    def test_unit_placement_grid_mirrors_map_unit_list(self):
+        placed = build_unit_placement_grid(
+            3, 2, [Position(0, 0), (2, 1), Position(0, 0)]
+        )
+        self.assertEqual(placed, bytes([
+            1, 0, 0,
+            0, 0, 1,
+        ]))
+
+    def test_unit_placement_grid_rejects_missing_or_out_of_bounds_cells(self):
+        with self.assertRaisesRegex(ValueError, "missing or malformed"):
+            build_unit_placement_grid(2, 2, [None])
+        with self.assertRaisesRegex(ValueError, "outside"):
+            build_unit_placement_grid(2, 2, [(2, 0)])
 
     def test_requires_exact_cost_rows_and_valid_dimensions(self):
         with self.assertRaisesRegex(ValueError, "missing terrain cost row"):
