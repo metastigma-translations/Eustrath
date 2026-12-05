@@ -1,0 +1,199 @@
+"""Platform-neutral state schema recovered from Objective-C runtime metadata.
+
+This is a data model, not a simulator. Optional values are intentionally None
+until a scenario command or recovered game rule provides them; no assumed
+initial gameplay values are invented here.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Literal
+
+
+@dataclass(frozen=True)
+class Position:
+    x: int
+    y: int
+
+
+@dataclass(frozen=True)
+class Region:
+    x: int
+    y: int
+    width: int
+    height: int
+
+
+@dataclass
+class PilotAbility:
+    offense_power: int | None = None
+    defense_power: int | None = None
+    accuracy: int | None = None
+    dexterity: int | None = None
+    agility: int | None = None
+    wave_power: int | None = None
+    initial_will_power: int | None = None
+    min_critical: int | None = None
+    pilot_exp: int | None = None
+
+
+@dataclass
+class PilotState:
+    name: str
+    template_name: str | None = None
+    pilot_id: int | None = None
+    ability: PilotAbility = field(default_factory=PilotAbility)
+    level: int | None = None
+    experience: int | None = None
+    will_power: int | None = None
+    faction: int | None = None
+    player_controlled: bool | None = None
+    unit_name: str | None = None
+    script_attributes: dict[str, str] = field(default_factory=dict)
+    outburst: bool | None = None
+    kill_count: int | None = None
+    all_pp_used: bool | None = None
+    is_placeholder: bool = False
+
+
+@dataclass
+class UnitStats:
+    max_hp: int | None = None
+    max_energy: int | None = None
+    armor: int | None = None
+    barrier: int | None = None
+    power: int | None = None
+    mobility: int | None = None
+
+
+@dataclass
+class UnitTarget:
+    kind: Literal["unit", "position", "region"] | None = None
+    unit_name: str | None = None
+    position: Position | None = None
+    region: Region | None = None
+
+
+@dataclass
+class UnitState:
+    name: str
+    base_stats: UnitStats = field(default_factory=UnitStats)
+    upgrades: UnitStats = field(default_factory=UnitStats)
+    power_up: int | None = None
+    current_hp: int | None = None
+    current_energy: int | None = None
+    min_hp: int | None = None
+    repair_module: int | None = None
+    pilot_name: str | None = None
+    # Derived from the original UnitInfo through Unit.isSameModel:; unknown
+    # until a unit definition/data source supplies it.
+    model_name: str | None = None
+    passenger_name: str | None = None
+    num_weapons: int | None = None
+    ammo: tuple[int, ...] | None = None
+    attack_adjust: int | None = None
+    map_name: str | None = None
+    cell_position: Position | None = None
+    stay_until_time: float | None = None
+    equipped_item: str | None = None
+    stored_item: str | None = None
+    action_gauge: float | None = None
+    attack_type: int | None = None
+    attack_preference: int | None = None
+    move_pattern: int | None = None
+    target: UnitTarget = field(default_factory=UnitTarget)
+    animating: bool | None = None
+    movement_type_as_boss: int | None = None
+    boss_unit_name: str | None = None
+    relative_position_to_boss: Position | None = None
+    visible: bool | None = None
+    # Raw scenario assignments are retained until each attribute's runtime
+    # type and side effects have been verified against the original.
+    script_attributes: dict[str, str] = field(default_factory=dict)
+    script_item_refs: list[str] = field(default_factory=list)
+    is_placeholder: bool = False
+    reset_invocations: int = 0
+    appear_invocations: int = 0
+
+
+@dataclass
+class AttackResult:
+    damage: int | None = None
+    hp: int | None = None
+    experience: int | None = None
+    level: int | None = None
+    hit: bool | None = None
+    critical: bool | None = None
+    destroyed: bool | None = None
+
+
+@dataclass
+class BattleState:
+    attack_unit: str | None = None
+    attack_weapon: int | None = None
+    opponent_unit: str | None = None
+    counter_weapon: int | None = None
+    attack_result: AttackResult = field(default_factory=AttackResult)
+    counter_result: AttackResult = field(default_factory=AttackResult)
+
+
+@dataclass
+class GameStageState:
+    scenario_name: str | None = None
+    stage_title: str | None = None
+    map_image_filename: str | None = None
+    map_data_filename: str | None = None
+    bgm_name: str | None = None
+    win_condition: str | None = None
+    lose_condition: str | None = None
+    phase: int | None = None
+    next_scenario_name: str | None = None
+    ending_name: str | None = None
+    is_game_over: bool | None = None
+    is_resuming: bool | None = None
+    is_final_stage: bool | None = None
+    stop_command: int | None = None
+    off_stage_units: list[str] = field(default_factory=list)
+    live_units: list[str] = field(default_factory=list)
+    destroyed_units: list[str] = field(default_factory=list)
+    ally_units: list[str] = field(default_factory=list)
+    ally_pilots: list[str] = field(default_factory=list)
+    departed_units: list[str] = field(default_factory=list)
+    departed_pilots: list[str] = field(default_factory=list)
+    # Event descriptors added by the scenario interpreter. The headless core
+    # stores these records but does not evaluate/flush them yet.
+    event_set: list[dict[str, object]] = field(default_factory=list)
+    # Native sceneEvents is a set-like queue; keep event registrations separate
+    # from pending matches so a queued event can be flushed later.
+    scene_event_queue: list[dict[str, object]] = field(default_factory=list)
+    item_bag: list[str] = field(default_factory=list)
+    active_unit: str | None = None
+    active_weapon: int | None = None
+    opponent_unit: str | None = None
+    opponent_weapon: int | None = None
+    attack_area: Region | None = None
+    did_move: bool | None = None
+    did_attack: bool | None = None
+    did_repair: bool | None = None
+    battle: BattleState | None = None
+
+
+@dataclass
+class RuntimeState:
+    stage: GameStageState = field(default_factory=GameStageState)
+    units: dict[str, UnitState] = field(default_factory=dict)
+    pilots: dict[str, PilotState] = field(default_factory=dict)
+    flags: set[str] = field(default_factory=set)
+    scene_events: list[dict[str, object]] = field(default_factory=list)
+
+    def unit(self, name: str) -> UnitState:
+        """Return/create a named unit record without imposing game defaults."""
+        if name not in self.units:
+            self.units[name] = UnitState(name=name)
+        return self.units[name]
+
+    def pilot(self, name: str) -> PilotState:
+        """Return/create a named pilot record without imposing game defaults."""
+        if name not in self.pilots:
+            self.pilots[name] = PilotState(name=name)
+        return self.pilots[name]

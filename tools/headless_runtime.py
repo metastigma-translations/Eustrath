@@ -1,0 +1,535 @@
+"""Conservative headless executor for the verified Eustrath setup commands.
+
+This executes only operations whose structural shape and native side effects
+have been confirmed from the original ARMv7 binary. Unknown attributes are
+retained as raw script data; unsupported commands stop the section rather than
+being silently ignored or guessed.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+try:
+    from tools.runtime_state import RuntimeState, UnitState, PilotState, Position
+    from tools.scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
+    from tools.scenario_semantics import build_scenario_plan, semantic_command
+    from tools.if_conditions import evaluate_condition
+    from tools.event_dispatch import EVENT_CONDITION_IDS, collect_pair_events
+except ModuleNotFoundError:  # pragma: no cover - direct script execution
+    from runtime_state import RuntimeState, UnitState, PilotState, Position
+    from scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
+    from scenario_semantics import build_scenario_plan, semantic_command
+    from if_conditions import evaluate_condition
+    from event_dispatch import EVENT_CONDITION_IDS, collect_pair_events
+
+
+@dataclass
+class _ConditionalFrame:
+    parent_active: bool
+    branch_taken: bool
+    active: bool
+    else_seen: bool = False
+
+
+@dataclass(frozen=True)
+class ExecutionRecord:
+    section: str
+    line: int
+    command: str
+    status: str
+    detail: str = ""
+
+
+@dataclass
+class ExecutionReport:
+    source: str
+    section: str
+    executed: list[ExecutionRecord] = field(default_factory=list)
+    diagnostics: list[str] = field(default_factory=list)
+    stopped_at: ExecutionRecord | None = None
+
+    @property
+    def completed(self) -> bool:
+        return self.stopped_at is None and not self.diagnostics
+
+    def summary(self, state: RuntimeState) -> dict[str, Any]:
+        return {
+            "source": self.source,
+            "section": self.section,
+            "processed_command_count": len(self.executed),
+            "processed_by_command": _count_records(self.executed),
+            "status_counts": _count_status(self.executed),
+            "stopped_at": None if self.stopped_at is None else {
+                "line": self.stopped_at.line,
+                "command": self.stopped_at.command,
+                "status": self.stopped_at.status,
+                "detail": self.stopped_at.detail,
+            },
+            "diagnostics": self.diagnostics,
+            "state": state_summary(state),
+        }
+
+
+def _count_records(records: list[ExecutionRecord]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for record in records:
+        counts[record.command] = counts.get(record.command, 0) + 1
+    return dict(sorted(counts.items()))
+
+
+def _count_status(records: list[ExecutionRecord]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for record in records:
+        counts[record.status] = counts.get(record.status, 0) + 1
+    return dict(sorted(counts.items()))
+
+
+def _append_unique(values: list[str], value: str) -> None:
+    if value not in values:
+        values.append(value)
+
+
+def _remove(values: list[str], value: str) -> None:
+    while value in values:
+        values.remove(value)
+
+
+def state_summary(state: RuntimeState) -> dict[str, Any]:
+    return {
+        "stage_title": state.stage.stage_title,
+        "map_image": state.stage.map_image_filename,
+        "map_data": state.stage.map_data_filename,
+        "bgm": state.stage.bgm_name,
+        "units": {
+            name: {
+                "placeholder": unit.is_placeholder,
+                "pilot": unit.pilot_name,
+                "position": None if unit.cell_position is None else {
+                    "x": unit.cell_position.x, "y": unit.cell_position.y,
+                },
+                "raw_attributes": dict(sorted(unit.script_attributes.items())),
+                "stored_item": unit.stored_item,
+                "visible": unit.visible,
+                "reset_calls": unit.reset_invocations,
+            }
+            for name, unit in sorted(state.units.items())
+        },
+        "pilots": {
+            name: {
+                "placeholder": pilot.is_placeholder,
+                "template_name": pilot.template_name or pilot.name,
+                "unit": pilot.unit_name,
+                "faction": pilot.faction,
+                "player_controlled": pilot.player_controlled,
+                "all_pp_used": pilot.all_pp_used,
+            }
+            for name, pilot in sorted(state.pilots.items())
+        },
+        "collections": {
+            "off_stage_units": sorted(state.stage.off_stage_units),
+            "live_units": sorted(state.stage.live_units),
+            "ally_units": sorted(state.stage.ally_units),
+            "ally_pilots": sorted(state.stage.ally_pilots),
+            "departed_units": sorted(state.stage.departed_units),
+            "departed_pilots": sorted(state.stage.departed_pilots),
+            "registered_event_count": len(state.stage.event_set),
+            "event_registrations": list(state.stage.event_set),
+            "queued_scene_event_count": len(state.stage.scene_event_queue),
+        },
+        "scene_event_count": len(state.scene_events),
+    }
+
+
+class HeadlessScenarioRuntime:
+    """Executes the confirmed stage-setup subset without rendering/audio.
+
+    Entity records created from names alone are explicitly marked as
+    placeholders because the supplied archive has no separate unit/pilot data
+    tables. This runner does not infer their combat stats or AI behavior.
+    """
+
+    SUPPORTED = {
+        "join", "mount", "set", "appear", "ignite", "when", "endchat",
+        "if", "elseif", "else", "endif",
+    }
+
+    def __init__(self, state: RuntimeState | None = None, *, allow_placeholders: bool = True):
+        self.state = state or RuntimeState()
+        self.allow_placeholders = allow_placeholders
+
+    def _unit(self, name: str, *, newly_created: list[bool] | None = None) -> UnitState:
+        existed = name in self.state.units
+        if not existed and not self.allow_placeholders:
+            raise ValueError(f"unit {name!r} has no loaded definition")
+        unit = self.state.unit(name)
+        if not existed:
+            unit.is_placeholder = True
+            _append_unique(self.state.stage.off_stage_units, name)
+            if newly_created is not None:
+                newly_created.append(True)
+        elif newly_created is not None:
+            newly_created.append(False)
+        return unit
+
+    def _pilot(self, name: str) -> PilotState:
+        existed = name in self.state.pilots
+        if not existed and not self.allow_placeholders:
+            raise ValueError(f"pilot {name!r} has no loaded definition")
+        pilot = self.state.pilot(name)
+        if not existed:
+            pilot.is_placeholder = True
+        if pilot.template_name is None:
+            pilot.template_name = name
+        return pilot
+
+    def _apply_join(self, pilot_name: str) -> str:
+        pilot = self._pilot(pilot_name)
+        # GameStage.pilotJoin: sets faction=0 and playerControlled=YES.
+        pilot.faction = 0
+        pilot.player_controlled = True
+        _append_unique(self.state.stage.ally_pilots, pilot_name)
+        _remove(self.state.stage.departed_pilots, pilot_name)
+        # The original method also moves an already-mounted unit into allyUnits.
+        if pilot.unit_name:
+            _append_unique(self.state.stage.ally_units, pilot.unit_name)
+            _remove(self.state.stage.departed_units, pilot.unit_name)
+        self.state.scene_events.append({"type": "pilot_join", "pilot": pilot_name})
+        return "faction=0, playerControlled=true; ally/departed roster updated"
+
+    def _pilot_for_mount(self, template_name: str) -> PilotState:
+        # GameStage.createPilot: allocates and initWithName: when mountCommand
+        # receives a template-style pilot noun. Preserve duplicate instances
+        # when the same template is mounted on multiple units (e.g. Scout-1..4).
+        # A pilot already joined as a normal named actor (Luke in Stage01) is
+        # reused rather than cloned.
+        if template_name in self.state.stage.ally_pilots and template_name in self.state.pilots:
+            return self.state.pilots[template_name]
+        existing = [
+            pilot for pilot in self.state.pilots.values()
+            if (pilot.template_name or pilot.name) == template_name
+        ]
+        if not existing:
+            return self._pilot(template_name)
+        suffix = 2
+        key = f"{template_name}#{suffix}"
+        while key in self.state.pilots:
+            suffix += 1
+            key = f"{template_name}#{suffix}"
+        if not self.allow_placeholders:
+            raise ValueError(f"pilot template {template_name!r} has no loaded instance")
+        pilot = PilotState(name=key, template_name=template_name, is_placeholder=True)
+        self.state.pilots[key] = pilot
+        return pilot
+
+    def _apply_mount(self, unit_name: str, pilot_name: str) -> str:
+        unit = self._unit(unit_name)
+        pilot = self._pilot_for_mount(pilot_name)
+
+        # Pilot.mountOnUnit: detaches an existing pairing before assigning the
+        # reciprocal Pilot.unit / Unit.pilot references.
+        old_unit_name = pilot.unit_name
+        if old_unit_name and old_unit_name != unit_name:
+            old_unit = self.state.units.get(old_unit_name)
+            if old_unit is not None and old_unit.pilot_name == pilot.name:
+                old_unit.pilot_name = None
+        old_pilot_name = unit.pilot_name
+        if old_pilot_name and old_pilot_name != pilot_name:
+            old_pilot = self.state.pilots.get(old_pilot_name)
+            if old_pilot is not None and old_pilot.unit_name == unit_name:
+                old_pilot.unit_name = None
+        pilot.unit_name = unit_name
+        unit.pilot_name = pilot.name
+
+        # GameStage.mountPilot:onUnit: calls Unit.reset, fillHP, fillEnergy.
+        # The full reset internals are not reproduced here; its invocation is
+        # recorded. HP/energy are filled only when source stats are available.
+        unit.reset_invocations += 1
+        if unit.base_stats.max_hp is not None:
+            unit.current_hp = unit.base_stats.max_hp
+        if unit.base_stats.max_energy is not None:
+            unit.current_energy = unit.base_stats.max_energy
+
+        # The native method updates these sets only for a pilot already in the
+        # ally roster: add unit to allyUnits and remove it from departedUnits.
+        if pilot_name in self.state.stage.ally_pilots:
+            _append_unique(self.state.stage.ally_units, unit_name)
+            _remove(self.state.stage.departed_units, unit_name)
+        self.state.scene_events.append({
+            "type": "mount", "unit": unit_name, "pilot": pilot.name,
+            "pilot_template": pilot_name,
+            "unit_reset_invoked": True,
+            "hp_refilled": unit.base_stats.max_hp is not None,
+            "energy_refilled": unit.base_stats.max_energy is not None,
+        })
+        return "reciprocal pilot/unit link set; Unit.reset/fillHP/fillEnergy invoked"
+
+    def _apply_set(self, directive: Directive, section: str, source: str) -> str:
+        semantic = semantic_command(source, section, directive)
+        operation = semantic.set_operation
+        if operation is None:
+            raise ValueError("#set target is not a supported $unit(...) or mounted $pilot(...)")
+
+        target = operation.target
+        if target.kind == "unit":
+            unit = self._unit(target.value)
+        else:
+            pilot = self._pilot(target.value)
+            if not pilot.unit_name:
+                raise ValueError(f"pilot {pilot.name!r} has no mounted unit for #set")
+            unit = self._unit(pilot.unit_name)
+
+        applied: list[str] = []
+        if operation.position is not None:
+            unit.cell_position = Position(operation.position.x, operation.position.y)
+            applied.append("cellPosition")
+        for attribute in operation.attributes:
+            # Attribute setter types/side effects are still being reconstructed.
+            # Preserve the exact raw value without pretending it was applied.
+            unit.script_attributes[attribute.name] = attribute.raw_value
+        if operation.attributes:
+            applied.append(f"{len(operation.attributes)} raw attribute(s) retained")
+        for item_name in operation.items:
+            # Unit.storeItem: is a single-object property setter.
+            unit.stored_item = item_name
+            unit.script_item_refs.append(item_name)
+        if operation.items:
+            applied.append(f"{len(operation.items)} item reference(s) stored")
+        self.state.scene_events.append({
+            "type": "set", "unit": unit.name,
+            "position_applied": operation.position is not None,
+            "raw_attributes": {a.name: a.raw_value for a in operation.attributes},
+            "items_stored": list(operation.items),
+        })
+        return "; ".join(applied) if applied else "empty #set"
+
+    def _apply_appear(self, unit_name: str) -> str:
+        unit = self._unit(unit_name)
+        if unit_name in self.state.stage.live_units:
+            raise ValueError(f"unit {unit_name!r} is already in GameStage.liveUnits")
+        _append_unique(self.state.stage.live_units, unit_name)
+        _remove(self.state.stage.off_stage_units, unit_name)
+        unit.visible = True
+        unit.appear_invocations += 1
+        if unit.pilot_name:
+            pilot = self.state.pilots.get(unit.pilot_name)
+            if pilot is not None:
+                # Pilot.allPPUsed clears the pilot's PP/action availability bits.
+                pilot.all_pp_used = True
+        self.state.scene_events.append({
+            "type": "map_appear_requested", "unit": unit_name,
+            "pilot_all_pp_used": bool(unit.pilot_name),
+        })
+        return "added to liveUnits, removed from offStageUnits, Map.appearUnit requested"
+
+
+    def _apply_ignite(self, reference_kind: str, reference_name: str) -> str:
+        # ScriptInterpreter resolves #ignite to a normal Unit and calls
+        # GameStage.unitIgnite:. The stage method checks its internal effect
+        # executor before invoking Unit.doIgnite. Unit.doIgnite makes the unit
+        # visible, sets effect 19, and waits for the effect timing. The gate,
+        # renderer, and timing are not simulated here; keep this as a request.
+        if reference_kind == "unit":
+            unit_name = reference_name
+        elif reference_kind == "pilot":
+            pilot = self._pilot(reference_name)
+            if not pilot.unit_name:
+                raise ValueError(f"pilot {pilot.name!r} has no mounted unit for #ignite")
+            unit_name = pilot.unit_name
+        else:
+            raise ValueError(f"#ignite requires $unit(...) or mounted $pilot(...), got ${reference_kind}")
+
+        self._unit(unit_name)
+        self.state.scene_events.append({
+            "type": "unit_ignite_requested",
+            "unit": unit_name,
+            "effect_id": 19,
+            "native_execution_gate_simulated": False,
+            "effect_rendered": False,
+            "effect_wait_simulated": False,
+        })
+        return "Unit.doIgnite effect 19 recorded; native execution gate, rendering, and wait are not simulated"
+
+    def _register_when(self, directive: Directive, section: str, source: str) -> str:
+        semantic = semantic_command(source, section, directive)
+        trigger = semantic.event_trigger
+        if trigger is None:
+            raise ValueError("#when expression could not be represented")
+
+        def reference_value(reference: Any) -> dict[str, str] | None:
+            if reference is None:
+                return None
+            return {"kind": reference.kind, "value": reference.value}
+
+        registration = {
+            "source_line": directive.line,
+            "condition_id": EVENT_CONDITION_IDS.get((trigger.predicate or "").lower()),
+            "subject": reference_value(trigger.subject),
+            "predicate": trigger.predicate or None,
+            "object": reference_value(trigger.object),
+            "target_section": trigger.target_section,
+            "runtime_handler": trigger.runtime_handler,
+            "raw_expression": trigger.raw_expression,
+            "condition_evaluated": False,
+        }
+        # The original GameStage owns eventSet and exposes addEvent:. Keep
+        # registrations in source order; pair-event matching is exposed
+        # separately and does not flush or execute target sections.
+        self.state.stage.event_set.append(registration)
+        self.state.scene_events.append({"type": "event_registration_added", **registration})
+        detail = "event descriptor retained in GameStage.eventSet"
+        if registration["condition_id"] is None:
+            detail += "; predicate spelling has no verified native condition ID"
+        return detail + "; pair matching is a separate injected callback"
+
+    def collect_pair_event(
+        self, predicate: str, subject_unit_name: str, object_unit_name: str
+    ) -> list[dict[str, object]]:
+        """Queue matching paired #when registrations for one native callback."""
+        return collect_pair_events(
+            self.state, predicate, subject_unit_name, object_unit_name
+        )
+
+    def execute_section(self, document: ScenarioDocument, section_label: str) -> ExecutionReport:
+        report = ExecutionReport(document.source, section_label)
+        plan = build_scenario_plan(document)
+        if document.diagnostics:
+            report.diagnostics.extend(document.diagnostics)
+            return report
+        section = next((s for s in document.sections if s.label == section_label), None)
+        if section is None:
+            report.diagnostics.append(f"{document.source}: section {section_label!r} not found")
+            return report
+        # Do not reject semantic warnings in branches that the native
+        # conditional interpreter will skip. Active commands are validated at
+        # their own dispatch point below.
+
+        # GameStage metadata is set from the header before event block execution.
+        meta = plan.metadata
+        self.state.stage.scenario_name = Path(document.source).stem
+        self.state.stage.stage_title = meta.title
+        self.state.stage.map_image_filename = meta.map_image
+        self.state.stage.map_data_filename = meta.map_data
+        self.state.stage.bgm_name = meta.bgm
+        self.state.stage.win_condition = meta.win_condition
+        self.state.stage.lose_condition = meta.lose_condition
+
+        conditional_stack: list[_ConditionalFrame] = []
+
+        def branch_is_active() -> bool:
+            return all(frame.active for frame in conditional_stack)
+
+        def record_control(node: Directive, detail: str) -> None:
+            report.executed.append(
+                ExecutionRecord(section_label, node.line, node.name, "executed", detail)
+            )
+
+        for node in section.nodes:
+            if not isinstance(node, Directive):
+                # Dialogue and comment lines belong to the UI layer and are
+                # preserved by the parser, but are not executed in this runner.
+                continue
+            name = node.name
+            try:
+                if name == "if":
+                    parent_active = branch_is_active()
+                    condition = evaluate_condition(node.payload, self.state) if parent_active else False
+                    conditional_stack.append(_ConditionalFrame(
+                        parent_active=parent_active,
+                        branch_taken=condition,
+                        active=parent_active and condition,
+                    ))
+                    record_control(node, f"#if evaluated to {condition}" if parent_active
+                                   else "#if nested in an inactive parent; expression not evaluated")
+                    continue
+
+                if name == "elseif":
+                    if not conditional_stack:
+                        raise ValueError("#elseif without an open #if")
+                    frame = conditional_stack[-1]
+                    if frame.else_seen:
+                        raise ValueError("#elseif after #else")
+                    should_evaluate = frame.parent_active and not frame.branch_taken
+                    condition = evaluate_condition(node.payload, self.state) if should_evaluate else False
+                    frame.active = should_evaluate and condition
+                    frame.branch_taken = frame.branch_taken or condition
+                    record_control(node, f"#elseif evaluated to {condition}" if should_evaluate
+                                   else "#elseif skipped because a prior branch was selected or parent is inactive")
+                    continue
+
+                if name == "else":
+                    if not conditional_stack:
+                        raise ValueError("#else without an open #if")
+                    frame = conditional_stack[-1]
+                    if frame.else_seen:
+                        raise ValueError("duplicate #else")
+                    frame.else_seen = True
+                    frame.active = frame.parent_active and not frame.branch_taken
+                    frame.branch_taken = True
+                    record_control(node, f"#else active={frame.active}")
+                    continue
+
+                if name == "endif":
+                    if not conditional_stack:
+                        raise ValueError("#endif without an open #if")
+                    conditional_stack.pop()
+                    record_control(node, "conditional block closed")
+                    continue
+
+                if not branch_is_active():
+                    continue
+
+                refs = [t for t in node.tokens if t.kind == "REFERENCE"]
+                if name == "join" and len(refs) == 1 and refs[0].name == "pilot":
+                    detail = self._apply_join(refs[0].argument or "")
+                elif name == "mount" and len(refs) == 2 and refs[0].name == "unit" and refs[1].name == "pilot":
+                    detail = self._apply_mount(refs[0].argument or "", refs[1].argument or "")
+                elif name == "set":
+                    detail = self._apply_set(node, section_label, document.source)
+                elif name == "appear" and len(refs) == 1 and refs[0].name in {"unit", "pilot"}:
+                    if refs[0].name == "pilot":
+                        pilot = self._pilot(refs[0].argument or "")
+                        if not pilot.unit_name:
+                            raise ValueError(f"pilot {pilot.name!r} has no mounted unit for #appear")
+                        unit_name = pilot.unit_name
+                    else:
+                        unit_name = refs[0].argument or ""
+                    detail = self._apply_appear(unit_name)
+                elif name == "ignite" and len(refs) == 1 and refs[0].name in {"unit", "pilot"}:
+                    detail = self._apply_ignite(refs[0].name or "", refs[0].argument or "")
+                elif name == "when":
+                    detail = self._register_when(node, section_label, document.source)
+                elif name == "endchat":
+                    # No chat UI is present in headless mode; this is a known
+                    # control marker, not a game-state mutation.
+                    detail = "chat UI marker consumed (no UI in headless mode)"
+                else:
+                    record = ExecutionRecord(section_label, node.line, name, "unsupported",
+                                             "runtime semantics are not implemented; execution halted")
+                    report.stopped_at = record
+                    break
+                status = "partial" if name == "set" and "raw attribute(s) retained" in detail else "executed"
+                if name == "mount":
+                    status = "partial"  # Unit.reset internals / resource stats are not reconstructed.
+                if name == "appear":
+                    status = "partial"  # Map appearance is recorded, not rendered.
+                if name in {"ignite", "when"}:
+                    status = "partial"  # Effect gate / event evaluation are not simulated.
+                report.executed.append(ExecutionRecord(section_label, node.line, name, status, detail))
+            except (ValueError, KeyError) as exc:
+                report.diagnostics.append(f"{document.source}:{node.line}: #{name}: {exc}")
+                report.stopped_at = ExecutionRecord(section_label, node.line, name, "error", str(exc))
+                break
+
+        if report.stopped_at is None and conditional_stack:
+            report.diagnostics.append(
+                f"{document.source}: section {section_label!r} ended with {len(conditional_stack)} open conditional block(s)"
+            )
+        return report
+
+
+def execute_file(path: Path, section_label: str = "1", *, allow_placeholders: bool = True) -> tuple[RuntimeState, ExecutionReport]:
+    runtime = HeadlessScenarioRuntime(allow_placeholders=allow_placeholders)
+    report = runtime.execute_section(parse_file(path), section_label)
+    return runtime.state, report

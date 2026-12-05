@@ -1,1 +1,70 @@
-# Eustrath
+# The War of Eustrath — portable runtime reconstruction
+
+This repository is for reconstructing a portable runtime for **The War of Eustrath HD (iOS, v1.2)**. The first targets are Windows and Linux; Android follows once the shared game core is stable.
+
+This is not a source-level recompilation. The supplied archive contains a 32-bit ARMv7 Mach-O iOS executable and structured game data, but no original Objective-C source tree or Xcode project. The work therefore combines binary analysis, reproducible data tools, and a new platform-neutral runtime.
+
+## Verified source material
+
+- 57 encrypted `.isn` scenarios; all 57 are reproducibly decoded by the repository toolchain.
+- 55 `.fd` field maps: 58,850 cells and 33 distinct two-character tile codes.
+- 42 `.nib` UIKit / Interface Builder archives exposing view structure, outlets, and references to external art assets.
+- Retained Objective-C runtime metadata for systems including `ScriptInterpreter`, `GameStage`, `Map`, `Unit`, `Pilot`, `Battle`, `ImageManager`, and `SoundManager`.
+- No original `.m`, `.h`, or `.xcodeproj` files in the supplied archive. The PNG and audio payloads referenced by the app are not present in this archive.
+
+The original executable is used as a behavioral reference. It is not itself portable to Windows, Linux, or Android.
+
+## Current implementation
+
+### Data tools
+
+- `tools/eustrath_des.py` and `tools/decrypt_scenarios.py` — dependency-free DES decryption matching the original `.isn` loader, including the unchanged partial-block tail.
+- `tools/validate_maps.py` — validates and summarizes `.fd` map grids.
+- `tools/analyze_scenarios.py` — lexical command/reference inventory without printing dialogue.
+- `tools/scenario_parser.py` and `tools/parse_scenarios.py` — source-positioned structural parser and dialogue-free structural report.
+- `tools/scenario_semantics.py` and `tools/inspect_semantics.py` — evidence-backed command shapes, event predicates, and metadata extraction.
+
+### Headless runtime foundation
+
+- `tools/runtime_state.py` — platform-neutral `GameStage`, `Unit`, `Pilot`, and `Battle` records. Unknown values remain `None`.
+- `tools/headless_runtime.py`, `tools/if_conditions.py`, and `tools/run_headless.py` — conservative executor for verified opening setup operations and a limited native `#if` condition subset.
+- `docs/HEADLESS_RUNTIME.md` — native evidence, supported behavior, and current limitations.
+
+The headless runner handles `#join`, `#mount`, `#set` position/item storage (attribute payloads are preserved raw), `#appear`, `#ignite` effect requests, `#when` event registration, `#endchat`, and conditional branch selection. The verified condition subset is `$unit(...)` live-unit membership, `$pilot(...)` ally-roster membership, `$flag(...)` flag membership, comma/colon AND/OR with native short-circuiting, and postfix `not`. Attribute-qualified conditions and wildcard unit nouns remain unsupported and fail closed. Event registrations are not yet matched or dispatched. The runner does not render effects, calculate combat, simulate AI, or advance turns.
+
+Against the supplied Stage01 opening section, the setup pass processes 37 commands: 2 joins, 8 mounts, 10 sets, 8 appearances, 1 ignition request, 6 event registrations, and 2 chat markers. It leaves 8 units in the live collection and records 6 pending event descriptors. This is a deterministic setup-state pass, not a playable mission.
+
+## Run locally
+
+Python 3.10+ is required. No third-party Python packages are needed.
+
+```bash
+python -m unittest discover -s tests -v
+python tools/decrypt_scenarios.py path/to/extracted/isn/files -o path/to/decoded
+python tools/validate_maps.py path/to/extracted/maps
+python tools/analyze_scenarios.py path/to/decoded
+python tools/parse_scenarios.py path/to/decoded --strict
+python tools/inspect_semantics.py path/to/decoded --strict
+python tools/run_headless.py path/to/decoded/Stage01.txt --section 1
+```
+
+The headless CLI accepts decoded UTF-8 scenario text. Its JSON summary omits dialogue and command payloads.
+
+## Development rules
+
+1. Preserve original data and observed behavior; never normalize unknown directives or tile identifiers silently.
+2. Separate game logic from rendering, audio, input, and platform lifecycle.
+3. Keep the game core platform-neutral; put OS integration behind narrow adapters.
+4. Add tests and record binary/runtime evidence before enabling a new state transition.
+5. Do not commit the original executable, extracted media, or full scenario dialogue.
+
+## Roadmap
+
+1. Evidence inventory and reproducible format tools — in place.
+2. Structural parser, command registry, and initial runtime data model — in place as a first pass.
+3. Headless setup execution and simple conditional branches — limited verified subset in place; attribute predicates and event dispatch remain ongoing.
+4. Deterministic simulation of one early mission — not yet achieved.
+5. Windows/Linux renderer and input/audio adapters.
+6. Android platform adapter reusing the same core.
+
+See `docs/PORTABILITY_AUDIT.md`, `docs/SCENARIO_FORMAT.md`, `docs/SCRIPT_SEMANTICS.md`, `docs/HEADLESS_RUNTIME.md`, and `docs/ROADMAP.md`.
