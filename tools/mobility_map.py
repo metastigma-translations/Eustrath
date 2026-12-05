@@ -15,6 +15,7 @@ class MobilityMap:
     height: int
     cell_mobility: tuple[int, ...]
     backpointers: bytes
+    start: Position
 
     def index(self, cell: Position | tuple[int, int]) -> int:
         if isinstance(cell, Position):
@@ -193,7 +194,7 @@ def build_mobility_map(
                 backpointers[next_index] = direction_code
                 enqueue(next_index, candidate)
 
-    return MobilityMap(width, height, tuple(remaining), bytes(backpointers))
+    return MobilityMap(width, height, tuple(remaining), bytes(backpointers), origin)
 
 
 def build_unit_placement_grid(
