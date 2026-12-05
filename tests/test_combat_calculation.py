@@ -7,7 +7,7 @@ from tools.combat_calculation import (
     calculate_attack_with_weapon,
 )
 from tools.runtime_state import PilotAbility, PilotState, Position, RuntimeState, UnitState
-from tools.unit_info import UNIT_INFOS
+from tools.unit_info import UNIT_INFOS, find_unit_info_for_instance_name
 from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
 from tools.unit_movement_stats import resolve_unit_info
 from tools.validate_maps import FieldTypeGrid
@@ -311,7 +311,7 @@ class AttackCalculationTests(unittest.TestCase):
         self.assertEqual(result.hit_chance, max(5, min(95, result.hit_chance)))
         self.assertGreaterEqual(result.normal_damage, 0)
         self.assertGreaterEqual(result.critical_damage, 0)
-        self.assertEqual(result.effective_barrier, 94 * (94 + 91) // 100)
+        self.assertEqual(result.effective_barrier, (300 + 8 * 5) * (94 + 91) // 100)
         self.assertEqual(result.native_word_0x10, result.native_word_0x0c * 5 // 4)
         self.assertEqual(attacker.current_hp, None)
         self.assertEqual(defender.current_hp, None)
@@ -319,15 +319,25 @@ class AttackCalculationTests(unittest.TestCase):
 
     def test_armor_is_subtracted_only_when_weapon_flag_zero(self):
         state, attacker, defender, grid = self.make_state(attacker_field=1, defender_field=1)
-        bypass = calculate_attack_with_weapon(
+        bypass_before = calculate_attack_with_weapon(
             state, attacker.name, defender.name, 0, grid
         )
-        normal = calculate_attack_with_weapon(
+        normal_before = calculate_attack_with_weapon(
             state, attacker.name, defender.name, 1, grid
         )
-        self.assertEqual(bypass.weapon_flag_0x3c, 1)
-        self.assertEqual(normal.weapon_flag_0x3c, 0)
-        self.assertGreaterEqual(bypass.normal_damage, normal.normal_damage)
+        defender.upgrades.armor += 100
+        bypass_after = calculate_attack_with_weapon(
+            state, attacker.name, defender.name, 0, grid
+        )
+        normal_after = calculate_attack_with_weapon(
+            state, attacker.name, defender.name, 1, grid
+        )
+        self.assertEqual(bypass_before.weapon_flag_0x3c, 1)
+        self.assertEqual(normal_before.weapon_flag_0x3c, 0)
+        self.assertEqual(bypass_after.normal_damage, bypass_before.normal_damage)
+        self.assertEqual(bypass_after.critical_damage, bypass_before.critical_damage)
+        self.assertEqual(normal_after.normal_damage, normal_before.normal_damage - 100)
+        self.assertEqual(normal_after.critical_damage, normal_before.critical_damage - 100)
 
     def test_nil_pilot_uses_unit_barrier_without_wave_scaling_and_zero_pilot_stats(self):
         state, attacker, defender, grid = self.make_state()
@@ -351,12 +361,14 @@ class AttackCalculationTests(unittest.TestCase):
 
     def test_counter_weapon_sentinel_minus_two_halves_hit_and_scales_damage(self):
         state, attacker, defender, grid = self.make_state()
+        state.pilots[attacker.pilot_name].ability.accuracy = 60
         normal = calculate_attack_with_weapon(
             state, attacker.name, defender.name, 0, grid, counter_weapon=-1
         )
         special = calculate_attack_with_weapon(
             state, attacker.name, defender.name, 0, grid, counter_weapon=-2
         )
+        self.assertLess(normal.hit_chance, 95)
         self.assertEqual(special.hit_chance, max(5, min(95, normal.hit_chance // 2)))
         self.assertEqual(special.normal_damage, (normal.normal_damage * 5 + 3) // 4)
         self.assertEqual(special.critical_damage, (normal.critical_damage * 5 + 3) // 4)
@@ -365,12 +377,19 @@ class AttackCalculationTests(unittest.TestCase):
         state, attacker, defender, _grid = self.make_state(attacker_field=1, defender_field=2)
         a_info = find_unit_info_for_instance_name(attacker.unit_info_name)
         d_info = find_unit_info_for_instance_name(defender.unit_info_name)
-        a_terrain = FieldTypeGrid("<test>", 2, 1, (1, 2))
-        result = calculate_attack_with_weapon(state, attacker.name, defender.name, 0, a_terrain)
-        # With field IDs changed, calculation remains a well-defined immutable value.
-        self.assertIsInstance(result.normal_damage, int)
+        same_terrain = FieldTypeGrid("<same>", 2, 1, (1, 1))
+        mixed_terrain = FieldTypeGrid("<mixed>", 2, 1, (1, 4))
+        same = calculate_attack_with_weapon(
+            state, attacker.name, defender.name, 0, same_terrain
+        )
+        mixed = calculate_attack_with_weapon(
+            state, attacker.name, defender.name, 0, mixed_terrain
+        )
         self.assertEqual(a_info.elemental_type, 1)
         self.assertEqual(d_info.elemental_type, 0)
+        # Plain vs Forest changes the elemental-indexed FieldInfo adjustment
+        # (Plain raw[2]-raw[1] == 0; Forest raw[2]-raw[1] == -1).
+        self.assertNotEqual(same.normal_damage, mixed.normal_damage)
 
     def test_rejects_missing_positions_unknown_weapon_and_bad_grid(self):
         state, attacker, defender, grid = self.make_state()

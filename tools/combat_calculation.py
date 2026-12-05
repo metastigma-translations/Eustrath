@@ -683,6 +683,11 @@ def calculate_attack_with_weapon(
     hit_chance = _signed_int32(
         hit_chance + _signed_int32(hit_pp_delta * 20)
     )
+    # The native routine retains attacker effectivePP(2) from the damage
+    # calculation and adds another 10 points per active level to hit chance.
+    hit_chance = _signed_int32(
+        hit_chance + _signed_int32(attack_pp2 * 10)
+    )
 
     if counter == -3:
         hit_chance = _signed_int32(hit_chance * 2)
