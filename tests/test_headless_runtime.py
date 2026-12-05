@@ -319,11 +319,13 @@ class HeadlessRuntimeTests(unittest.TestCase):
         mobility = runtime.calculate_unit_mobility_map(
             "Hero", [1, 1, 1], 3, 1, mobility=1, movement_type=0
         )
+        blocked = runtime.apply_mobility_map_path("Hero", mobility, (2, 0))
+        self.assertEqual(blocked, [])
         moved = runtime.apply_mobility_map_path("Hero", mobility, (1, 0))
         self.assertEqual(moved, [Position(1, 0)])
         self.assertEqual(hero.cell_position, Position(1, 0))
-        blocked = runtime.apply_mobility_map_path("Hero", mobility, (2, 0))
-        self.assertEqual(blocked, [])
+        with self.assertRaisesRegex(ValueError, "different starting cell"):
+            runtime.apply_mobility_map_path("Hero", mobility, (2, 0))
 
     def test_resolved_movement_is_ignored_for_units_outside_map_unit_list(self):
         runtime = HeadlessScenarioRuntime()
