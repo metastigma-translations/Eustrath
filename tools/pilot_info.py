@@ -131,6 +131,14 @@ def resolve_pilot_info(pilot: PilotState) -> PilotInfo:
         if pilot.pilot_id != info.pilot_id:
             raise ValueError(f"pilot {pilot.name!r} template and pilotId disagree")
         pilot.is_placeholder = False
+        if pilot.is_doom_pilot is None:
+            pilot.is_doom_pilot = info.pilot_id == 9
+        if pilot.is_mad_elemental is None:
+            pilot.is_mad_elemental = info.pilot_id == 33
+    if pilot.outburst is None:
+        pilot.outburst = False
+        if pilot.outburst is None:
+            pilot.outburst = False
         return info
     pilot.is_placeholder = False
     pilot.pilot_id = info.pilot_id
@@ -436,3 +444,95 @@ def apply_battle_pilot_pp_usage(
         opponent_temp_consumption=opponent_temp,
     )
 
+
+
+@dataclass(frozen=True)
+class PilotWillPowerFlushReport:
+    pilot_name: str
+    will_power_before: int
+    pending_will_change: int
+    will_power_after: int
+    displayed_change: int
+    ignored_special_pilot: bool
+
+
+def _signed_i32(value: int) -> int:
+    value &= 0xFFFFFFFF
+    return value - 0x100000000 if value & 0x80000000 else value
+
+
+def adjust_pilot_will_power(pilot: PilotState, delta: int) -> int:
+    """Mirror Pilot.adjustWillPower: (ARMv7 0xcca4).
+
+    Doom Pilot and Mad Elemental ignore Will adjustment. Normal Pilots clamp
+    to 20..180; an Outburst Pilot clamps to 150..300. Addition is native int32.
+    """
+    if not isinstance(pilot, PilotState):
+        raise ValueError("pilot must be a PilotState")
+    if pilot.pilot_id is None:
+        if find_pilot_info(pilot.template_name or pilot.name) is not None:
+            resolve_pilot_info(pilot)
+    if (
+        isinstance(delta, bool)
+        or not isinstance(delta, int)
+        or not -(1 << 31) <= delta < (1 << 31)
+    ):
+        raise ValueError("Will adjustment must be a signed 32-bit integer")
+    current = pilot.will_power
+    if isinstance(current, bool) or not isinstance(current, int):
+        raise ValueError(f"Pilot {pilot.name!r} Will power is unknown")
+    if not -(1 << 31) <= current < (1 << 31):
+        raise ValueError(f"Pilot {pilot.name!r} Will power is outside int32")
+
+    if type(pilot.is_doom_pilot) is not bool or type(pilot.is_mad_elemental) is not bool:
+        raise ValueError(f"Pilot {pilot.name!r} special Will immunity state is unknown")
+    if pilot.is_doom_pilot or pilot.is_mad_elemental:
+        return current
+
+    if pilot.outburst is None:
+        # Native Pilot objects are zero-initialized; absent scenario assignment
+        # means the Outburst flag is false.
+        pilot.outburst = False
+    if type(pilot.outburst) is not bool:
+        raise ValueError(f"Pilot {pilot.name!r} Outburst state is unknown")
+
+    candidate = _signed_i32(current + delta)
+    minimum, maximum = (150, 300) if pilot.outburst else (20, 180)
+    return min(max(candidate, minimum), maximum)
+
+
+def flush_pilot_will_power_change(pilot: PilotState) -> PilotWillPowerFlushReport:
+    """Mirror Pilot.flushWillPowerChange (ARMv7 0xba5c).
+
+    Apply pending Will through adjustWillPower:, clear willPowerChange, and
+    return the actual post-clamp delta displayed by UnitSprite.
+    """
+    if not isinstance(pilot, PilotState):
+        raise ValueError("pilot must be a PilotState")
+    pending = pilot.will_power_change
+    if (
+        isinstance(pending, bool)
+        or not isinstance(pending, int)
+        or not -(1 << 31) <= pending < (1 << 31)
+    ):
+        raise ValueError(
+            f"Pilot {pilot.name!r}.willPowerChange must be a signed 32-bit integer"
+        )
+    before = pilot.will_power
+    if isinstance(before, bool) or not isinstance(before, int):
+        raise ValueError(f"Pilot {pilot.name!r} Will power is unknown")
+    if not -(1 << 31) <= before < (1 << 31):
+        raise ValueError(f"Pilot {pilot.name!r} Will power is outside int32")
+
+    after = adjust_pilot_will_power(pilot, pending)
+    displayed = _signed_i32(after - before)
+    pilot.will_power = after
+    pilot.will_power_change = 0
+    return PilotWillPowerFlushReport(
+        pilot_name=pilot.name,
+        will_power_before=before,
+        pending_will_change=pending,
+        will_power_after=after,
+        displayed_change=displayed,
+        ignored_special_pilot=pilot.is_doom_pilot or pilot.is_mad_elemental,
+    )
