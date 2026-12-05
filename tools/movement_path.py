@@ -71,10 +71,10 @@ def reconstruct_backpointer_path(
     reverse_waypoints: list[Position] = []
     visited = {target_index}
     predecessor_delta = {
-        2: (-1, 0),
-        3: (1, 0),
-        4: (0, -1),
-        5: (0, 1),
+        2: (-1, 0),  # predecessor is x-1
+        3: (0, -1),  # predecessor is y-1
+        4: (1, 0),   # predecessor is x+1
+        5: (0, 1),   # predecessor is y+1
     }
 
     while current != origin:
