@@ -32,7 +32,7 @@ try:
     from tools.unit_equipment import unequip_item
     from tools.validate_maps import parse_field_type_grid
     from tools.event_dispatch import EVENT_CONDITION_IDS, UnsupportedEventMatch, _unit_is_enemy, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
-    from tools.turn_progression import ActiveUnitSelectionReport, FinishTurnUnitEffects, TurnStartReport, prepare_active_unit_turn, select_next_active_unit, wait_for_turn_finished_signal, apply_signaled_finish_turn_effects
+    from tools.turn_progression import (ActiveUnitSelectionReport, FinishTurnUnitEffects, TurnStartReport, TurnResultsFlushReport, prepare_active_unit_turn, select_next_active_unit, wait_for_turn_finished_signal, apply_signaled_finish_turn_effects, flush_live_unit_will_power_changes, prepare_waiting_user_touch, mark_turn_results_shown, signal_user_touch, wait_for_user_touch_signal)
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from runtime_state import RuntimeState, UnitState, PilotState, Position, AttackResult, BattleState
     from attack_result import apply_battle_scene_results, BattleSceneResultsApplication
@@ -54,7 +54,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from unit_equipment import unequip_item
     from validate_maps import parse_field_type_grid
     from event_dispatch import EVENT_CONDITION_IDS, UnsupportedEventMatch, _unit_is_enemy, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
-    from turn_progression import ActiveUnitSelectionReport, FinishTurnUnitEffects, TurnStartReport, prepare_active_unit_turn, select_next_active_unit, wait_for_turn_finished_signal, apply_signaled_finish_turn_effects
+    from turn_progression import (ActiveUnitSelectionReport, FinishTurnUnitEffects, TurnStartReport, TurnResultsFlushReport, prepare_active_unit_turn, select_next_active_unit, wait_for_turn_finished_signal, apply_signaled_finish_turn_effects, flush_live_unit_will_power_changes, prepare_waiting_user_touch, mark_turn_results_shown, signal_user_touch, wait_for_user_touch_signal)
 
 
 @dataclass
@@ -102,6 +102,14 @@ class ExecutionReport:
             "diagnostics": self.diagnostics,
             "state": state_summary(state),
         }
+
+
+@dataclass(frozen=True)
+class FinishTurnPresentationReport:
+    hidden_units: tuple[str, ...]
+    battle_screen_cleared: bool
+    battle_music_stop_requested: bool
+    event_flush: EventFlushReport
 
 
 @dataclass
@@ -1904,6 +1912,117 @@ class HeadlessScenarioRuntime:
             "stage_over": report.stage_over,
         })
         return report
+
+    def prepare_waiting_user_touch(self) -> None:
+        """Mirror GameStage.prepareWaitingUserTouch without a blocking OS wait."""
+        prepare_waiting_user_touch(self.state)
+        self.state.scene_events.append({
+            "type": "native_condition_reset",
+            "method": "prepareWaitingUserTouch",
+            "condition": "userTouchCondition",
+            "predicate": False,
+        })
+
+    def show_turn_results(self) -> TurnResultsFlushReport:
+        """Apply Pilot.flushWillPowerChange and record the screen display request."""
+        if self.state.stage.user_touch_wait_prepared is not True:
+            raise ValueError("prepareWaitingUserTouch must precede showTurnResults")
+        if self.state.stage.turn_results_shown:
+            raise ValueError("showTurnResults has already run for this turn")
+        report = flush_live_unit_will_power_changes(self.state)
+        for item in report.flushed:
+            self.state.scene_events.append({
+                "type": "pilot_will_power_flushed",
+                "unit": item.unit_name,
+                "pilot": item.pilot_name,
+                "will_before": item.report.will_power_before,
+                "pending_change": item.report.pending_will_change,
+                "will_after": item.report.will_power_after,
+                "displayed_change": item.report.displayed_change,
+                "ignored_special_pilot": item.report.ignored_special_pilot,
+            })
+        for unit_name in report.display_requests:
+            self.state.scene_events.append({
+                "type": "unit_will_power_display_requested",
+                "unit": unit_name,
+            })
+        mark_turn_results_shown(self.state)
+        self.state.scene_events.append({
+            "type": "turn_results_screen_show_requested",
+            "method": "showTurnResults",
+            "units": list(self.state.stage.live_units),
+        })
+        return report
+
+    def signal_user_touch(self) -> None:
+        """Mirror GameStage.signalUserTouch; this is the external UI callback."""
+        signal_user_touch(self.state)
+        self.state.scene_events.append({
+            "type": "native_condition_signaled",
+            "method": "signalUserTouch",
+            "condition": "userTouchCondition",
+            "predicate": True,
+        })
+
+    def wait_for_user_touch(self) -> bool:
+        """Nonblocking readiness check for native GameStage.waitForUserTouch."""
+        return wait_for_user_touch_signal(self.state)
+
+    def finish_turn_presentation(
+        self,
+        document: ScenarioDocument,
+        *,
+        max_dispatch_cycles: int = 256,
+    ) -> FinishTurnPresentationReport | None:
+        """Finish the native hide/music/event tail after the user-touch signal.
+
+        The original order is hideTurnResults, stopBattleMusic, flushSceneEvents.
+        The headless runtime records the UI/audio requests and executes the
+        existing deterministic scene-event dispatcher; it never blocks for UI.
+        """
+        stage = self.state.stage
+        if not wait_for_user_touch_signal(self.state):
+            return None
+        if stage.turn_results_shown is not True:
+            raise ValueError("showTurnResults must run before finishTurn presentation")
+        if stage.turn_presentation_completed:
+            raise ValueError("finishTurn presentation has already completed")
+
+        hidden_units = tuple(stage.live_units)
+        self.state.scene_events.append({
+            "type": "turn_result_screen_hide_requested",
+            "method": "hideTurnResults",
+        })
+        for unit_name in hidden_units:
+            self.state.scene_events.append({
+                "type": "unit_will_power_hide_requested",
+                "method": "hideWillPowerChange",
+                "unit": unit_name,
+            })
+        self.state.scene_events.append({
+            "type": "turn_result_battle_reference_clear_requested",
+            "method": "setBattle:nil",
+        })
+        self.state.scene_events.append({
+            "type": "battle_music_stop_requested",
+            "method": "stopBattleMusic",
+        })
+        flush_report = self.flush_scene_events(
+            document,
+            max_dispatch_cycles=max_dispatch_cycles,
+        )
+        stage.turn_presentation_completed = True
+        self.state.scene_events.append({
+            "type": "turn_presentation_completed",
+            "event_flush_completed": flush_report.completed,
+            "event_flush_stopped_reason": flush_report.stopped_reason,
+        })
+        return FinishTurnPresentationReport(
+            hidden_units=hidden_units,
+            battle_screen_cleared=True,
+            battle_music_stop_requested=True,
+            event_flush=flush_report,
+        )
 
     def finish_battle_scene(self) -> BattleSceneFinishReport:
         """Mirror Battle.battleSceneFinished (ARMv7 0x27ccc) and its GameStage tail.
