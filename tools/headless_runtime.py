@@ -16,7 +16,7 @@ try:
     from tools.scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
     from tools.scenario_semantics import build_scenario_plan, semantic_command
     from tools.if_conditions import evaluate_condition
-    from tools.event_dispatch import EVENT_CONDITION_IDS, collect_pair_events, collect_destroyed_events, collect_moved_events
+    from tools.event_dispatch import EVENT_CONDITION_IDS, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from runtime_state import RuntimeState, UnitState, PilotState, Position
     from scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
@@ -399,6 +399,10 @@ class HeadlessScenarioRuntime:
     ) -> list[dict[str, object]]:
         """Queue moved registrations for an externally resolved destination cell."""
         return collect_moved_events(self.state, unit_name, to_cell)
+
+    def collect_timeelapsed_events(self, time_tick: float) -> list[dict[str, object]]:
+        """Apply one externally measured native timeTick to #when $time events."""
+        return collect_timeelapsed_events(self.state, time_tick)
 
     def execute_section(self, document: ScenarioDocument, section_label: str) -> ExecutionReport:
         report = ExecutionReport(document.source, section_label)
