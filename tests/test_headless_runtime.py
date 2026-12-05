@@ -584,12 +584,37 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertIn("triggered", runtime.state.flags)
         self.assertEqual(runtime.state.stage.event_set, [])
 
-    def test_missing_definitions_can_be_required(self):
+    def test_require_definitions_accepts_embedded_native_unit_and_pilot_records(self):
         runtime = HeadlessScenarioRuntime(allow_placeholders=False)
-        doc = parse_scenario("<begin 1>\n#join $pilot(Luke)\n<end 1>\n")
+        doc = parse_scenario(
+            "<begin 1>\n"
+            "#join $pilot(Luke)\n"
+            "#mount $unit(Scout-1) $pilot(Scout)\n"
+            "#mount $unit(Scout-2) $pilot(Scout)\n"
+            "<end 1>\n"
+        )
+        report = runtime.execute_section(doc, "1")
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        for name in ("Scout-1", "Scout-2"):
+            unit = runtime.state.units[name]
+            self.assertFalse(unit.is_placeholder)
+            self.assertEqual(unit.model_name, "Scout")
+            self.assertTrue(unit.pilot_name)
+            pilot = runtime.state.pilots[unit.pilot_name]
+            self.assertFalse(pilot.is_placeholder)
+            self.assertEqual(pilot.pilot_id, 32)
+        self.assertNotEqual(
+            runtime.state.units["Scout-1"].pilot_name,
+            runtime.state.units["Scout-2"].pilot_name,
+        )
+
+    def test_require_definitions_still_rejects_unknown_names(self):
+        runtime = HeadlessScenarioRuntime(allow_placeholders=False)
+        doc = parse_scenario("<begin 1>\n#mount $unit(UnknownUnit) $pilot(UnknownPilot)\n<end 1>\n")
         report = runtime.execute_section(doc, "1")
         self.assertEqual(report.executed, [])
-        self.assertIn("has no loaded definition", report.diagnostics[0])
+        self.assertIn("no loaded or native definition", report.diagnostics[0])
 
     def test_dialogue_is_not_printed_or_executed_by_headless_runner(self):
         runtime = HeadlessScenarioRuntime()

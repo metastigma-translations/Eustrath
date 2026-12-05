@@ -215,11 +215,18 @@ class HeadlessScenarioRuntime:
 
     def _unit(self, name: str, *, newly_created: list[bool] | None = None) -> UnitState:
         existed = name in self.state.units
-        if not existed and not self.allow_placeholders:
-            raise ValueError(f"unit {name!r} has no loaded definition")
+        definition_name = (
+            self.state.units[name].unit_info_name or name
+            if existed else name
+        )
+        has_native_definition = (
+            find_unit_info_for_instance_name(definition_name) is not None
+        )
+        if not existed and not self.allow_placeholders and not has_native_definition:
+            raise ValueError(f"unit {name!r} has no loaded or native definition")
         unit = self.state.unit(name)
         if not existed:
-            unit.is_placeholder = True
+            unit.is_placeholder = not has_native_definition
             _append_unique(self.state.stage.off_stage_units, name)
             if newly_created is not None:
                 newly_created.append(True)
@@ -230,17 +237,18 @@ class HeadlessScenarioRuntime:
         # modelName + "-" instance prefix (e.g. Scout-1). Do this when the
         # instance is first materialized, not only later during mount/getters.
         definition_name = unit.unit_info_name or unit.name
-        if find_unit_info_for_instance_name(definition_name) is not None:
+        if has_native_definition:
             resolve_unit_info(unit)
         return unit
 
     def _pilot(self, name: str) -> PilotState:
         existed = name in self.state.pilots
-        if not existed and not self.allow_placeholders:
-            raise ValueError(f"pilot {name!r} has no loaded definition")
+        native_info = find_pilot_info(name)
+        if not existed and not self.allow_placeholders and native_info is None:
+            raise ValueError(f"pilot {name!r} has no loaded or native definition")
         pilot = self.state.pilot(name)
         if not existed:
-            pilot.is_placeholder = True
+            pilot.is_placeholder = native_info is None
         if pilot.template_name is None:
             pilot.template_name = name
         if pilot.pilot_id is None and find_pilot_info(pilot.template_name) is not None:
@@ -280,9 +288,13 @@ class HeadlessScenarioRuntime:
         while key in self.state.pilots:
             suffix += 1
             key = f"{template_name}#{suffix}"
-        if not self.allow_placeholders:
-            raise ValueError(f"pilot template {template_name!r} has no loaded instance")
-        pilot = PilotState(name=key, template_name=template_name, is_placeholder=True)
+        native_info = find_pilot_info(template_name)
+        if not self.allow_placeholders and native_info is None:
+            raise ValueError(f"pilot template {template_name!r} has no loaded or native definition")
+        pilot = PilotState(
+            name=key, template_name=template_name,
+            is_placeholder=native_info is None,
+        )
         self.state.pilots[key] = pilot
         if find_pilot_info(template_name) is not None:
             resolve_pilot_info(pilot)
