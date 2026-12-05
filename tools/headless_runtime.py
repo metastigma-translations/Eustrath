@@ -857,7 +857,7 @@ class HeadlessScenarioRuntime:
         )
 
     def _apply_resurrect(self, unit_name: str) -> str:
-        """Mirror the native destroyedUnits -> liveUnits collection transition."""
+        """Mirror the native destroyedUnits -> offStageUnits collection transition."""
         unit = self.state.units.get(unit_name)
         if unit is None:
             self.state.scene_events.append({
