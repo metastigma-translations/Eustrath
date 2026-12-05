@@ -19,6 +19,7 @@ try:
     from tools.movement_path import reconstruct_backpointer_path
     from tools.mobility_map import MobilityMap, build_mobility_map, build_unit_placement_grid
     from tools.unit_info import find_unit_info_for_instance_name
+    from tools.pilot_info import find_pilot_info, resolve_pilot_info
     from tools.unit_movement_stats import calculate_unit_movement_stats, calculate_mobility, calculate_movement_type, resolve_unit_info
     from tools.unit_attributes import apply_unit_attribute
     from tools.event_dispatch import EVENT_CONDITION_IDS, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
@@ -30,6 +31,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from movement_path import reconstruct_backpointer_path
     from mobility_map import MobilityMap, build_mobility_map, build_unit_placement_grid
     from unit_info import find_unit_info_for_instance_name
+    from pilot_info import find_pilot_info, resolve_pilot_info
     from unit_movement_stats import calculate_unit_movement_stats, calculate_mobility, calculate_movement_type, resolve_unit_info
     from unit_attributes import apply_unit_attribute
     from event_dispatch import EVENT_CONDITION_IDS, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
@@ -231,6 +233,8 @@ class HeadlessScenarioRuntime:
             pilot.is_placeholder = True
         if pilot.template_name is None:
             pilot.template_name = name
+        if pilot.pilot_id is None and find_pilot_info(pilot.template_name) is not None:
+            resolve_pilot_info(pilot)
         return pilot
 
     def _apply_join(self, pilot_name: str) -> str:
@@ -270,6 +274,8 @@ class HeadlessScenarioRuntime:
             raise ValueError(f"pilot template {template_name!r} has no loaded instance")
         pilot = PilotState(name=key, template_name=template_name, is_placeholder=True)
         self.state.pilots[key] = pilot
+        if find_pilot_info(template_name) is not None:
+            resolve_pilot_info(pilot)
         return pilot
 
     def _apply_mount(self, unit_name: str, pilot_name: str) -> str:
