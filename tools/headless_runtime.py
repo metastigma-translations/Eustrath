@@ -370,10 +370,18 @@ class HeadlessScenarioRuntime:
         if unit.pilot_name:
             pilot = self.state.pilots.get(unit.pilot_name)
             if pilot is not None:
-                # Pilot.allPPUsed clears ppFlag[1..14] in the native object.
+                # Pilot.allPPUsed clears ppLevel[0] and ppFlag[1..14].
                 pilot.all_pp_used = True
+                if pilot.pp_levels is not None:
+                    levels = list(pilot.pp_levels)
+                    if levels:
+                        levels[0] = 0
+                    pilot.pp_levels = tuple(levels)
                 if pilot.pp_flags is not None:
-                    pilot.pp_flags = tuple(0 for _ in pilot.pp_flags)
+                    flags = list(pilot.pp_flags)
+                    for index in range(1, len(flags)):
+                        flags[index] = 0
+                    pilot.pp_flags = tuple(flags)
         self.state.scene_events.append({
             "type": "map_appear_requested", "unit": unit_name,
             "map_add_unit_called": True,
