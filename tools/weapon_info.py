@@ -21,6 +21,16 @@ class WeaponInfo:
         return self.values[1]
 
     @property
+    def area_attack_marker(self) -> int:
+        """Native WeaponInfo field at +0x08 tested by Unit.isAreaWeapon:."""
+        return self.values[1]
+
+    @property
+    def is_area_weapon(self) -> bool:
+        """Unit.isAreaWeapon: is true only when the native +0x08 marker is zero."""
+        return self.area_attack_marker == 0
+
+    @property
     def energy_consumption(self) -> int:
         """Native WeaponInfo field at +0x1c read by Unit.energyConsumption:."""
         return self.values[6]
