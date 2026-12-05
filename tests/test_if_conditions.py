@@ -95,6 +95,32 @@ class IfConditionTests(unittest.TestCase):
         self.assertFalse(evaluate_condition("$unit(Tianerx) is $attr(levelisabove=60)", self.state))
         self.assertTrue(evaluate_condition("$unit(Tianerx) is $attr(levelisabove=60) not", self.state))
 
+    def test_side_condition_uses_mounted_pilot_faction_native_comparison(self) -> None:
+        unit = self.state.unit("Tianerx")
+        pilot = self.state.pilot("Luke")
+        unit.pilot_name = pilot.name
+        self.state.stage.live_units.append(unit.name)
+
+        # Unit.isAttribute reads Unit.pilot.faction, not Unit.faction.
+        unit.faction = 1
+        pilot.faction = 0
+        self.assertTrue(evaluate_condition("$unit(Tianerx) is $attr(side=ALLY)", self.state))
+        self.assertFalse(evaluate_condition("$unit(Tianerx) is $attr(side=enemy)", self.state))
+
+        # The original predicate uses -1 for enemy, despite #set side=enemy
+        # assigning faction 1. Preserve that native comparison exactly.
+        pilot.faction = 1
+        self.assertFalse(evaluate_condition("$unit(Tianerx) is $attr(side=enemy)", self.state))
+        pilot.faction = -1
+        self.assertTrue(evaluate_condition("$unit(Tianerx) is $attr(side=ENEMY)", self.state))
+        self.assertFalse(evaluate_condition("$unit(Tianerx) is $attr(side=ally)", self.state))
+
+    def test_unpiloted_unit_side_uses_native_nil_faction_default(self) -> None:
+        unit = self.state.unit("Unpiloted")
+        self.state.stage.live_units.append(unit.name)
+        self.assertTrue(evaluate_condition("$unit(Unpiloted) is $attr(side=ally)", self.state))
+        self.assertFalse(evaluate_condition("$unit(Unpiloted) is $attr(side=enemy)", self.state))
+
     def test_missing_unit_state_and_pilot_state_fail_closed(self) -> None:
         self.state.stage.live_units.append("Phalarinx")
         with self.assertRaises(UnsupportedCondition):
@@ -106,7 +132,7 @@ class IfConditionTests(unittest.TestCase):
         with self.assertRaises(UnsupportedCondition):
             evaluate_condition("$unit(Tianerx) is $attr(levelisabove=50)", self.state)
 
-    def test_non_unit_and_unknown_attribute_qualifiers_fail_closed(self) -> None:
+    def test_pilot_and_unknown_attribute_qualifiers_fail_closed(self) -> None:
         with self.assertRaises(UnsupportedCondition):
             evaluate_condition("$pilot(Evelin) is $attr(side=ally)", self.state)
         unit = self.state.unit("Tianerx")
