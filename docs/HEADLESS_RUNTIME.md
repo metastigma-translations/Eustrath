@@ -262,7 +262,7 @@ On a hit, the method calls the previously reconstructed AttackResult consumer. I
 
 `tools/attack_result.py` exposes the deterministic composition as `attack_result_with_weapon(..., hit_die_roll, critical_die_roll, counter_weapon)`. The hit die is required; the critical die is required only after a hit. It supports the five ordinary Tianerx Optimus weapons and the verified calculation values `counterWeapon=-1/-2/-3`. Both hit and critical outcomes are injectable so tests can reproduce the native branch boundaries exactly.
 
-**Boundary:** this method returns the native projected AttackResult but still does not apply the projected HP to live `Unit.currentHP`, consume weapon resources, perform follow-up counter/area attacks or their complete sequencing, dispatch destruction/kill events, update Pilot EXP/level, or connect to scenario `#attack`. Arch Thunder's target-dependent WeaponInfo branch and other weapon tables remain unsupported.
+**Boundary:** this method returns the native projected AttackResult but still does not apply the projected HP to live `Unit.currentHP`, consume weapon resources, perform follow-up counter/area attacks or their complete sequencing, dispatch destruction/kill events, mutate actual Pilot EXP/level (the returned record contains only projected values), or connect to scenario `#attack`. Arch Thunder's target-dependent WeaponInfo branch and other weapon tables remain unsupported.
 
 ### Native effective Pilot PP
 
