@@ -1,8 +1,4 @@
-"""Evidence-backed Map.buildMobilityMap / visitCell reconstruction.
-
-The native field-cost table is supplied by the caller because its full runtime
-contents are not represented in the current extracted game-data archive.
-"""
+"""Evidence-backed Map.buildMobilityMap / visitCell reconstruction."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -10,6 +6,7 @@ import heapq
 from collections.abc import Mapping, Sequence
 
 from tools.runtime_state import Position
+from tools.field_info import FIELD_MOVEMENT_COSTS, MOVEMENT_TYPES
 
 
 @dataclass(frozen=True)
@@ -64,27 +61,30 @@ def build_mobility_map(
     start: Position | tuple[int, int],
     mobility: int,
     movement_type: int,
-    terrain_costs: Mapping[int, Sequence[int]],
+    terrain_costs: Mapping[int, Sequence[int]] | None = None,
     unit_placed: Sequence[int] | bytes | bytearray | None = None,
     *,
     occupied_cell_cost: int = 36,
 ) -> MobilityMap:
-    """Reconstruct Map.buildMobilityMap:mobility:movement: with injected costs.
+    """Reconstruct Map.buildMobilityMap:mobility:movement: with native costs.
 
-    Native Map.visitCell:direction:mobility:movementType: indexes the signed
-    16-bit field-cost matrix as terrain_type * 16 + movement_type. Occupied
-    cells use the fixed cost 0x24 (36). The map stores remaining mobility,
+    The default terrain table is decoded from the binary's DLFieldInfoTable.
+    Its first three signed-short values are the Walk, Hover, and Fly costs.
+    The original lookup uses a 16-short stride between field records, while
+    valid Unit.movementType values are 0..2; the other record values are field
+    combat modifiers and string pointers, not additional movement modes.
+    Callers may provide a replacement map of fieldType -> three costs.
+
+    Occupied cells use the fixed cost 0x24 (36). Remaining mobility is
     initialized at the origin to unit.mobility + 1; a candidate is accepted
     only when its remaining value is strictly greater than the existing cell
-    value. Only four cardinal neighbours are visited.
+    value. The native point expansion uses four cardinal neighbours and its
+    order is selected from the current scratchPad direction.
 
     PointQueue.addPoint:priority: inserts in ascending priority order and
     inserts newer equal-priority nodes before older ones; removePoint pops the
     first node. A queued point is expanded using its current cellMobility
     value, as the native loop does, rather than a stale queued priority.
-
-    terrain_costs must provide the exact native 16-entry cost row for each
-    terrain code used by the search. No guessed defaults are supplied.
     """
     if isinstance(width, bool) or not isinstance(width, int) or width <= 0:
         raise ValueError("width must be a positive integer")
@@ -97,8 +97,10 @@ def build_mobility_map(
         raise ValueError("mobility must be a non-negative integer")
     if mobility + 1 > 0x7FFFFFFF:
         raise ValueError("mobility exceeds the native signed 32-bit cellMobility range")
-    if isinstance(movement_type, bool) or not isinstance(movement_type, int) or not 0 <= movement_type < 16:
-        raise ValueError("movement_type must be an integer in the native 0..15 range")
+    if isinstance(movement_type, bool) or not isinstance(movement_type, int) or not 0 <= movement_type < len(MOVEMENT_TYPES):
+        raise ValueError(f"movement_type must be one of 0..{len(MOVEMENT_TYPES) - 1} ({', '.join(MOVEMENT_TYPES)})")
+    if terrain_costs is None:
+        terrain_costs = FIELD_MOVEMENT_COSTS
     if isinstance(occupied_cell_cost, bool) or not isinstance(occupied_cell_cost, int) or not 0 <= occupied_cell_cost <= 0x7FFF:
         raise ValueError("occupied_cell_cost must be a non-negative signed 16-bit value")
     if unit_placed is not None and len(unit_placed) != area:
@@ -119,19 +121,14 @@ def build_mobility_map(
     remaining[start_index] = start_remaining
     backpointers[start_index] = 1
 
-    # Native back-pointer codes: 2=x-1, 3=y-1, 4=x+1, 5=y+1.
-    # Expansion order from the ARMv7 body: right, down, left, up.
-    neighbours = (
-        (1, 0, 2),
-        (0, 1, 3),
-        (-1, 0, 4),
-        (0, -1, 5),
-    )
-    predecessor_delta = {
-        2: (-1, 0),
-        3: (0, -1),
-        4: (1, 0),
-        5: (0, 1),
+    # Native visit directions are codes 2=right, 3=down, 4=left, 5=up.
+    # constructBackPath walks in the inverse direction for each stored code.
+    neighbours_by_backpointer = {
+        1: ((1, 0, 2), (0, 1, 3), (-1, 0, 4), (0, -1, 5)),
+        2: ((1, 0, 2), (0, 1, 3), (-1, 0, 4), (0, -1, 5)),
+        3: ((0, 1, 3), (1, 0, 2), (-1, 0, 4), (0, -1, 5)),
+        4: ((-1, 0, 4), (1, 0, 2), (0, 1, 3), (0, -1, 5)),
+        5: ((0, -1, 5), (1, 0, 2), (0, 1, 3), (-1, 0, 4)),
     }
 
     # PointQueue uses ascending priorities and LIFO insertion for equal scores.
@@ -155,18 +152,13 @@ def build_mobility_map(
         y = current_index // width
 
         parent_code = backpointers[current_index]
-        parent_delta = predecessor_delta.get(parent_code)
-        parent_cell = (
-            (x + parent_delta[0], y + parent_delta[1])
-            if parent_delta is not None else None
+        neighbours = neighbours_by_backpointer.get(
+            parent_code, neighbours_by_backpointer[1]
         )
 
         for dx, dy, direction_code in neighbours:
             nx, ny = x + dx, y + dy
             if not (0 <= nx < width and 0 <= ny < height):
-                continue
-            if parent_cell == (nx, ny):
-                # Native buildMobilityMap skips the predecessor edge explicitly.
                 continue
 
             next_index = ny * width + nx
@@ -177,9 +169,9 @@ def build_mobility_map(
                 row = terrain_costs.get(terrain)
                 if row is None:
                     raise ValueError(f"missing terrain cost row for field type {terrain}")
-                if len(row) != 16:
+                if len(row) != len(MOVEMENT_TYPES):
                     raise ValueError(
-                        f"terrain cost row {terrain} has {len(row)} entries; expected 16"
+                        f"terrain cost row {terrain} has {len(row)} entries; expected {len(MOVEMENT_TYPES)}"
                     )
                 step_cost = row[movement_type]
                 if (
