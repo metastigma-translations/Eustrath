@@ -277,6 +277,17 @@ The headless `apply_attack_result(...)` helper commits those effects to RuntimeS
 
 **Boundary:** this is the result-consumer method only. It does not run `Battle.finishBattle`'s later event collection, destruction dispatch, complete counter/area orchestration or scenario `#attack` caller. `Unit.usedWeapon:` resource costs are also still a separate helper and are not sequenced into this operation.
 
+### Native scene-finished result order: `Battle.battleSceneFinished`
+
+The native method starts at ARMv7 `0x27ccc`. It performs two result-consumer calls in this order:
+
+1. Always call `applyAttackResult:by:target:` with `Battle.attackResult`, `Battle.attackUnit`, and `Battle.opponentUnit`.
+2. Read `Battle.opponentCountered`. Its getter at `0x27750` tests the sign bit of the first word in `Battle.counterResult` using `MVN` followed by logical shift-right 31; therefore it is true when `counterResult.damage >= 0`. If true, call `applyAttackResult:by:target:` again with `Battle.counterResult`, `Battle.opponentUnit`, and `Battle.attackUnit` (the reverse direction). A negative first word is the no-counter sentinel; zero is still a present counter-result branch.
+
+`apply_battle_scene_results(...)` models this exact order and returns separate primary/counter application records. Four tests cover the negative sentinel, the zero-damage counter branch, the reverse attacker/target order, and an unknown counter-result word. It stops before the later `GameStage` `setDidAttack:` / `signalTurnFinished` calls because the native Battle flag guarding that branch has not yet been named and reconstructed.
+
+**Boundary:** this closes only the result-consumer call order after the battle scene. The earlier `Battle.finishBattle` event collection, Pilot experience display, temp item/will updates, PP use and temporary action-PP consumption are not yet reconstructed as one operation; neither is scenario `#attack` integration.
+
 ### Native effective Pilot PP
 
 The ARMv7 `Pilot.effectivePP:againstPilot:` method at `0xcc04` reads the opposing Pilot's `activePPLevel:4` and the receiver's `activePPLevel:4`, computes `max(0, opposingPP4 - ownPP4)`, then subtracts that penalty from the receiver's `activePPLevel:index + activePPLevel:5`. The final value is clamped at zero:
