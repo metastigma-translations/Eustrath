@@ -41,7 +41,7 @@ def resolve_unit_info(unit: UnitState) -> UnitInfo:
             "set unit_info_name only when its definition is known"
         )
 
-    unit.unit_info_name = info.name
+    unit.unit_info_name = info.model_name
     unit.unit_info_index = info.index
     if unit.base_stats.max_hp is None:
         unit.base_stats.max_hp = info.max_hp
