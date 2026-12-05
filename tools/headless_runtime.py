@@ -19,7 +19,7 @@ try:
     from tools.movement_path import reconstruct_backpointer_path
     from tools.mobility_map import MobilityMap, build_mobility_map, build_unit_placement_grid
     from tools.unit_info import UNIT_INFOS, OPTIMUS_UNIT_INFO, find_unit_info_for_instance_name
-    from tools.item_info import find_item_info
+    from tools.item_info import find_item_id
     from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
     from tools.pilot_info import find_pilot_info, resolve_pilot_info
     from tools.unit_movement_stats import (
@@ -36,7 +36,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from movement_path import reconstruct_backpointer_path
     from mobility_map import MobilityMap, build_mobility_map, build_unit_placement_grid
     from unit_info import UNIT_INFOS, OPTIMUS_UNIT_INFO, find_unit_info_for_instance_name
-    from item_info import find_item_info
+    from item_info import find_item_id
     from weapon_info import OPTIMUS_TIANERX_WEAPONS
     from pilot_info import find_pilot_info, resolve_pilot_info
     from unit_movement_stats import (
@@ -149,6 +149,7 @@ def state_summary(state: RuntimeState) -> dict[str, Any]:
         "map_image": state.stage.map_image_filename,
         "map_data": state.stage.map_data_filename,
         "bgm": state.stage.bgm_name,
+        "item_bag": list(state.stage.item_bag),
         "units": {
             name: {
                 "placeholder": unit.is_placeholder,
@@ -215,7 +216,7 @@ class HeadlessScenarioRuntime:
     """
 
     SUPPORTED = {
-        "join", "mount", "set", "upgrade", "enhance", "optimus", "appear", "ignite", "when", "save", "delete", "endchat",
+        "join", "mount", "set", "earn", "upgrade", "enhance", "optimus", "appear", "ignite", "when", "save", "delete", "endchat",
         "if", "elseif", "else", "endif",
     }
 
@@ -469,6 +470,57 @@ class HeadlessScenarioRuntime:
             )
         return detail
 
+    def _apply_earn(self, directive: Directive) -> str:
+        """Mirror ScriptInterpreter.earnCommand and GameStage.addItems:/addItem:.
+
+        getItem() reads a sequence of $item(...) references until it encounters
+        a non-item or unresolved item. addItem: keeps equipment IDs 15..28
+        unique, while consumable/special non-equipment items may stack.
+        """
+        refs = [token for token in directive.tokens if token.kind == "REFERENCE"]
+        earned: list[tuple[str, int]] = []
+        unresolved_name: str | None = None
+
+        for token in refs:
+            if token.name != "item" or not token.argument:
+                unresolved_name = token.argument or token.value
+                break
+            item_id = find_item_id(token.argument)
+            if item_id is None:
+                # The native getItem loop terminates when itemWithName: returns
+                # nil. In the supplied scenarios "Repair Unit" has no matching
+                # embedded Item name, so it does not become an invented item.
+                unresolved_name = token.argument
+                break
+            earned.append((token.argument, item_id))
+
+        added: list[str] = []
+        duplicate_equipment: list[str] = []
+        for item_name, item_id in earned:
+            is_equipment = 15 <= item_id <= 28
+            if is_equipment and item_name in self.state.stage.item_bag:
+                duplicate_equipment.append(item_name)
+                continue
+            self.state.stage.item_bag.append(item_name)
+            added.append(item_name)
+
+        if earned:
+            self.state.scene_events.append({
+                "type": "items_earned",
+                "items": list(added),
+                "item_ids": [item_id for name, item_id in earned if name in added],
+                "duplicate_equipment_ignored": list(duplicate_equipment),
+                "unresolved_terminator": unresolved_name,
+            })
+
+        detail = f"{len(added)} item(s) added to GameStage.itemBag"
+        if duplicate_equipment:
+            detail += f"; {len(duplicate_equipment)} duplicate equipment item(s) ignored"
+        if unresolved_name is not None:
+            detail += f"; native item lookup stopped at {unresolved_name!r}"
+        detail += "; item-acquisition popup is not rendered"
+        return detail
+
     def _apply_set(self, directive: Directive, section: str, source: str) -> str:
         semantic = semantic_command(source, section, directive)
         operation = semantic.set_operation
@@ -511,9 +563,8 @@ class HeadlessScenarioRuntime:
             # Unit.storeItem: retains the scenario's stored-item reference.
             # Resolve the native ItemInfo identity where the embedded table
             # contains this name, but do not conflate it with equippedItem.
-            item_info = find_item_info(item_name)
             unit.stored_item = item_name
-            unit.stored_item_id = item_info.item_id if item_info is not None else None
+            unit.stored_item_id = find_item_id(item_name)
             unit.script_item_refs.append(item_name)
         if operation.items:
             applied.append(f"{len(operation.items)} item reference(s) stored")
@@ -1131,6 +1182,8 @@ class HeadlessScenarioRuntime:
                     detail = self._apply_mount(refs[0].argument or "", refs[1].argument or "")
                 elif name == "set":
                     detail = self._apply_set(node, section_label, document.source)
+                elif name == "earn":
+                    detail = self._apply_earn(node)
                 elif name in {"upgrade", "enhance"} and len(refs) == 1 and refs[0].name == "unit":
                     detail = self._apply_unit_transformation(name, refs[0].argument or "")
                 elif name == "optimus" and len(refs) == 1 and refs[0].name == "unit":
@@ -1175,6 +1228,8 @@ class HeadlessScenarioRuntime:
                 status = "partial" if name == "set" and "unsupported attribute(s) retained raw" in detail else "executed"
                 if name == "mount":
                     status = "partial"  # Visual/resource reset side effects are not rendered.
+                if name == "earn":
+                    status = "partial"  # Inventory state is mirrored; acquired-item popup is not rendered.
                 if name in {"upgrade", "enhance", "optimus"}:
                     status = "partial"  # Native state mutation is modeled; sprite/weapon presentation is not rendered.
                 if name in {"appear", "disappear"}:

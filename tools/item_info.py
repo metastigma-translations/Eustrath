@@ -59,10 +59,22 @@ SPECIAL_ITEM_ABILITY_INCREMENTS: tuple[int, ...] = (
     42, 45, 49, 53, 59, 65, 70, 74, 79, 83, 86, 89, 92, 95, 98, 102,
 )
 SPECIAL_ITEM_ID = 29
+SPECIAL_ITEM_NAME = "Divine Blessing"
+
+ITEM_ID_BY_NAME: dict[str, int] = {
+    **{item.name: item.item_id for item in ITEM_INFOS},
+    SPECIAL_ITEM_NAME: SPECIAL_ITEM_ID,
+}
 
 
 def find_item_info(name: str) -> ItemInfo | None:
+    """Find a regular 16-byte ItemInfo row; special item 29 has no such row."""
     return ITEM_INFO_BY_NAME.get(name)
+
+
+def find_item_id(name: str) -> int | None:
+    """Resolve all embedded Item names, including the special Divine Blessing."""
+    return ITEM_ID_BY_NAME.get(name)
 
 
 def item_increment_for_ability(item_id: int, ability_id: int) -> int:

@@ -1,6 +1,6 @@
 import unittest
 
-from tools.headless_runtime import HeadlessScenarioRuntime
+from tools.headless_runtime import HeadlessScenarioRuntime, state_summary
 from tools.runtime_state import Position, RuntimeState
 from tools.scenario_parser import parse_scenario
 
@@ -827,6 +827,87 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertEqual(second_pilot.unit_name, "Scout-2")
         self.assertEqual(new_first_pilot.unit_name, "Scout-1")
         self.assertEqual(second_unit.pilot_name, "Scout#2")
+
+
+    def test_earn_stacks_consumables_and_divine_blessing_but_deduplicates_equipment(self):
+        runtime = HeadlessScenarioRuntime()
+        doc = parse_scenario(
+            "<begin 1>\\n"
+            "#earn $item(Fire Ingot) $item(Fire Ingot) "
+            "$item(Celerity Drive) $item(Celerity Drive) "
+            "$item(Divine Blessing) $item(Divine Blessing)\\n"
+            "<end 1>\\n"
+        )
+        report = runtime.execute_section(doc, "1")
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        self.assertEqual(
+            runtime.state.stage.item_bag,
+            ["Fire Ingot", "Fire Ingot", "Celerity Drive", "Divine Blessing", "Divine Blessing"],
+        )
+        self.assertEqual(report.executed[0].status, "partial")
+        self.assertIn("1 duplicate equipment", report.executed[0].detail)
+        self.assertEqual(state_summary(runtime.state)["item_bag"], runtime.state.stage.item_bag)
+        event = next(e for e in runtime.state.scene_events if e.get("type") == "items_earned")
+        self.assertEqual(
+            event["item_ids"],
+            [1, 1, 15, 29, 29],
+        )
+        self.assertEqual(event["duplicate_equipment_ignored"], ["Celerity Drive"])
+
+    def test_earn_unknown_name_terminates_native_getitem_loop_after_valid_prefix(self):
+        runtime = HeadlessScenarioRuntime()
+        doc = parse_scenario(
+            "<begin 1>\\n"
+            "#earn $item(Fire Ingot) $item(Repair Unit) $item(Earth Ingot)\\n"
+            "#save $flag(after_earn)\\n"
+            "<end 1>\\n"
+        )
+        report = runtime.execute_section(doc, "1")
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        self.assertEqual(runtime.state.stage.item_bag, ["Fire Ingot"])
+        self.assertIn("after_earn", runtime.state.flags)
+        self.assertEqual([r.command for r in report.executed], ["earn", "save"])
+        self.assertEqual(report.executed[0].status, "partial")
+        self.assertIn("Repair Unit", report.executed[0].detail)
+        event = next(e for e in runtime.state.scene_events if e.get("type") == "items_earned")
+        self.assertEqual(event["items"], ["Fire Ingot"])
+        self.assertEqual(event["unresolved_terminator"], "Repair Unit")
+
+    def test_earn_without_recognized_items_is_a_nonfatal_noop(self):
+        runtime = HeadlessScenarioRuntime()
+        doc = parse_scenario(
+            "<begin 1>\\n"
+            "#earn $item(Repair Unit)\\n"
+            "#save $flag(after_noop)\\n"
+            "<end 1>\\n"
+        )
+        report = runtime.execute_section(doc, "1")
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        self.assertEqual(runtime.state.stage.item_bag, [])
+        self.assertIn("after_noop", runtime.state.flags)
+        self.assertEqual(report.executed[0].status, "partial")
+        self.assertEqual(
+            [e for e in runtime.state.scene_events if e.get("type") == "items_earned"],
+            [],
+        )
+
+    def test_set_stored_item_resolves_the_special_divine_blessing_id_without_equipping(self):
+        runtime = HeadlessScenarioRuntime()
+        doc = parse_scenario(
+            "<begin 1>\\n"
+            "#set $unit(Tianerx) $item(Divine Blessing)\\n"
+            "<end 1>\\n"
+        )
+        report = runtime.execute_section(doc, "1")
+        self.assertIsNone(report.stopped_at)
+        unit = runtime.state.units["Tianerx"]
+        self.assertEqual(unit.stored_item, "Divine Blessing")
+        self.assertEqual(unit.stored_item_id, 29)
+        self.assertIsNone(unit.equipped_item)
+
 
 
 if __name__ == "__main__":

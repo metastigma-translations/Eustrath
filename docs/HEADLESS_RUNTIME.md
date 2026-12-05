@@ -36,8 +36,6 @@ The native `ScriptInterpreter.setCommand` routes position, attribute and item re
 
 ## Native Unit stats and story transformations
 
-## Native Unit stats and story transformations
-
 The six UnitUpgrade integers are ordered maxHP, maxEnergy, armor, barrier, power, and mobility. Unit.initWithIndex: zeroes the full 0x18-byte structure and initializes powerUp to 0. The adjustMaxHP:, adjustMaxEnergy:, adjustArmor:, adjustBarrier:, adjustPower:, and adjustMobility: methods add to the corresponding upgrade slot and clamp that slot at zero.
 
 The ARMv7 getters now resolve all six displayed combat stats:
@@ -126,6 +124,14 @@ The battle callback `processKillWithSubject:object:` has a separately reconstruc
 `flush_scene_events(document)` mirrors the native event-dispatch loop. It first calls the destruction collector, then iterates a snapshot of `eventSet` and acts only on registrations also present in `sceneEvents`. Action `0` runs the target section named by the event argument; action `1` adds the argument to `GameStage.flagSet`. Before each action, the dispatcher removes `sys_preserveevent`; after the action, if the target section has re-added that flag, the event registration is retained. The flag remains set until the next event dispatch clears it. Otherwise the event is removed from `eventSet`. The loop repeats while queued scene events remain.
 
 The native `eventSet` and `sceneEvents` are `NSMutableSet` collections with unspecified enumeration order. The headless implementation uses a source-ordered snapshot for deterministic tests and adds a bounded dispatch-cycle guard. Unit base stats, known pilot abilities/PP progression, scenario-set movement attributes, terrain costs, and occupancy are reconstructed for the embedded definition tables; unknown definitions/items/attributes remain fail-closed or raw. Map animation is not simulated. Timer deltas are caller-supplied; this code does not yet create a real clock or simulate combat or full turn progression. Unknown predicate spellings such as `foughtwithdb` and the misspelled `isdestoryed` remain stored without reinterpretation.
+
+### `#earn $item(name) ...`
+
+`ScriptInterpreter.earnCommand` repeatedly calls `getItem` to collect the consecutive item references and, when at least one resolves, passes the temporary array to `GameStage.addItems:`. The latter reaches `GameStage.addItem:`. That method calls `Item.isEquipment`: equipment IDs 15–28 are added only when the bag does not already contain that item; non-equipment items are appended without this deduplication. Consequently consumables can stack, while duplicate equipment is ignored.
+
+The regular item names resolve through `tools/item_info.py` (IDs 0–28). `Divine Blessing` is the separately encoded special item ID 29 and uses the extracted 32-entry ability vector; it is not incorrectly forced into the ordinary 16-byte `ItemInfo` table. The supplied scenario string `Repair Unit` has no matching embedded Item name, so the headless interpreter mirrors the native `getItem` loop termination at that reference rather than inventing a bag entry; later item references on that same directive are not read. The JSON state summary now exposes the ordered `GameStage.itemBag` contents. The native acquired-item popup (`showItemMessage:` and touch wait) is not rendered, so `#earn` records are marked partial even though the logical inventory update is modeled.
+
+### `#endchat`
 
 ### `#endchat`
 
