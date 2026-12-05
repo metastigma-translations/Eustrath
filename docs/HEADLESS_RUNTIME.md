@@ -297,13 +297,43 @@ The native method starts at ARMv7 `0x27ccc`. It performs two result-consumer cal
 
 `process_battle_finish_events(document)` reproduces this branch using the current event collectors. Destroyed branches reuse `process_kill_with_subject_object(...)`, which performs native `killing` collection, pre-kill scene-event flush, crash/killedUnit collection changes, and `killed` collection. The helper validates the fields needed by its selected branch before queuing callbacks. Seven regression tests cover primary hit/miss, counter hit/miss in reverse direction, primary-destruction priority, reverse counter destruction, unconditional `foughtwith` ordering, and fail-closed unknown result flags.
 
-**Boundary:** this is the event-outcome portion of `Battle.finishBattle`; it does not apply target HP (that occurs in the later battle-scene result consumer), resource costs, experience display, temporary items, will adjustments, PP cleanup sequencing, or the later GameStage turn signal. It is not complete `Battle.finishBattle` or scenario `#attack` integration.
+**Boundary:** this event helper is composed by `HeadlessScenarioRuntime.finish_battle(document)` below; on its own it only selects/queues event callbacks and does not apply target HP (that occurs in the later battle-scene result consumer).
 
 ### Native Pilot battle PP use: `Pilot.battlePPUsed`
 
 The native method starts at ARMv7 `0xbc7c` and sends `clearPPFlags:count:` with the integer vector at data address `0x90584` and count `9`. The exact nine indices are `[0, 1, 2, 3, 4, 6, 9, 12, 14]`; they are not the continuous range `0..8`. `Pilot.clearPPFlags:count:` clears each corresponding byte in the 15-entry PP flag array and does not change `ppLevel`. All supplied indices are within the native 0..14 range.
 
-`pilot_battle_pp_used(...)` mirrors this leaf using `PILOT_BATTLE_PP_USED_INDICES`; `clear_pilot_pp_flags(...)` validates the complete flag array and index vector before mutation. Three focused tests cover the exact slot vector, preservation of PP levels and untouched flags, and fail-closed malformed input. This helper is not yet invoked by a full headless `Battle.finishBattle` operation.
+`pilot_battle_pp_used(...)` mirrors this leaf using `PILOT_BATTLE_PP_USED_INDICES`; `clear_pilot_pp_flags(...)` validates the complete flag array and index vector before mutation. Three focused tests cover the exact slot vector, preservation of PP levels and untouched flags, and fail-closed malformed input. This method is now called by `apply_battle_pilot_pp_usage(...)` as part of the composed `finish_battle(document)` operation.
+
+### Native Will adjustment: `GameStage.adjustWillAfterAttackBy:target:result:`
+
+The native method starts at ARMv7 `0x1b324`. It changes only the mounted Pilots' pending `willPowerChange`, using `Pilot.willDeltaForTrigger:` at `0xbaf4`. That getter indexes a native 34-Pilot × 11-trigger signed-32-bit table at data VA `0x6ad40`; the full table is extracted in `tools/battle_finish.py`.
+
+Trigger selection is exact:
+
+- Destroyed result: trigger 7 for the attacking Unit's Pilot; then scan the current `GameStage.liveUnits`, excluding the attacker, and apply trigger 8 to every other Unit for which `Unit.isAllyUnit:` returns true. The native ally test compares the mounted Pilots' `faction` values directly; a missing Pilot on either Unit yields false.
+- Nonzero damage: a noncritical result applies triggers 1 (attacker) and 5 (target); a critical result applies 2 and 6.
+- Zero damage: apply trigger 0 to the attacker, then trigger 4 to the target on hit or trigger 3 on miss.
+
+`apply_battle_finish_will_adjustments(...)` applies the primary result first, then applies the counter result in reverse Unit order when `opponentCountered` is true. It uses signed 32-bit wrap for the pending delta and does not change current Pilot Will. Eleven focused tests cover table extraction/lookups, all trigger branches, faction filtering, missing Pilots, fail-closed state, and 32-bit wrap.
+
+### Native temporary battle item return
+
+`GameStage.crashUnit:` reads and returns the destroyed object's `Unit.storedItem` before invoking `killedUnit:`; `processKillWithSubject:object:` returns that Item to its caller. The native `Battle.finishBattle` code passes the selected stored Item to `GameStage.addTempItem:`. `GameStage.tempItemBag` is an `NSCountedSet`: consumables (Item IDs 0–14) can occur multiple times, while equipment (IDs 15–29) is inserted only when absent. The headless state represents this counted collection as `GameStageState.temp_item_bag`, preserving duplicate consumables and the equipment uniqueness rule; the acquired-item popup is only recorded as a native UI request.
+
+### Composed Battle.finishBattle state transition
+
+`HeadlessScenarioRuntime.finish_battle(document)` composes the verified state-changing portion of ARMv7 `Battle.finishBattle` (`0x279e4..0x27c7c`) in native order:
+
+1. Run the event-outcome branch: primary destruction first, otherwise reverse counter destruction or the correct main/counter `attacked` / `missed` callbacks, then unconditional `foughtwith`. A destruction path reuses `processKillWithSubject:object:` and captures its returned stored Item.
+2. For a player-controlled attacking Pilot, copy counter-result EXP and level into the main AttackResult when a counter exists. When the counter result destroyed the attacking Unit, set the main result EXP word to `-1` to suppress the experience display. Otherwise request `FieldScreen.setExperience:` only for positive EXP. Actual Pilot experience is still committed later by `Battle.applyAttackResult:by:target:`.
+3. Send the returned stored Item through `GameStage.addTempItem:` using the counted-bag rules above.
+4. Apply Will triggers for the primary attack and, when present, for the reverse counter result.
+5. Call `battlePPUsed` for attacker then opponent Pilot, followed by `consumeTempActPPsCost` for attacker then opponent Pilot.
+
+The 346-test suite includes 11 Will-table/trigger tests, six temporary-item transfer/counting tests and five composed finishBattle tests, plus the previous event, attack-result, scene-result and PP regression suites.
+
+**Boundary:** this composes the state changes in `Battle.finishBattle`, but does not itself execute the later `Battle.battleSceneFinished` result consumer (live target HP and actual Pilot EXP/level application), resource costs from `Unit.usedWeapon:`, later GameStage turn-finished signaling, or the full scenario `#attack` call path. Crash, acquired-item and experience UI/animations are recorded as requests, not rendered.
 
 ### Native temporary action PP cleanup: `Pilot.consumeTempActPPsCost`
 
@@ -311,9 +341,9 @@ The native loop starts at ARMv7 `0xbd10`. It visits all 15 indices in order. Whe
 
 `pilot_consume_temp_act_pps_cost(...)` mirrors this behavior; `pilot_ability_cost(...)` exposes the validated table lookup. The composed `apply_battle_pilot_pp_usage(attacker_pilot, opponent_pilot)` reproduces the four calls at `0x27c24..0x27c70`: `battlePPUsed` on attacker then opponent, followed by `consumeTempActPPsCost` on attacker then opponent. Nil Pilot messages are no-ops, and both Pilot records are prevalidated before state mutation. Nine focused tests cover the ability-cost table, conditional slot consumption, preserved active PP, nil Pilot, shared-Pilot idempotence, call ordering and fail-closed input.
 
-**Boundary:** this implements only the PP cleanup tail inside `Battle.finishBattle`. The earlier destruction/event/experience/temp-item/will work and the later `GameStage` turn signaling are still separate and not yet composed into a complete finishBattle operation.
+**Boundary:** this documents one leaf inside the composed `Battle.finishBattle` state transition. The experience/temp-item/Will branches are now integrated with this PP tail by `HeadlessScenarioRuntime.finish_battle(document)`; the later `GameStage` turn signaling remains separate.
 
-**Boundary:** this closes only the result-consumer call order after the battle scene. The earlier `Battle.finishBattle` event collection, Pilot experience display, temp item/will updates, PP use and temporary action-PP consumption are not yet reconstructed as one operation; neither is scenario `#attack` integration.
+**Boundary:** this closes only the result-consumer call order after the battle scene. The earlier state-changing `Battle.finishBattle` operations are now composed by `finish_battle(document)`; the later GameStage turn-finished signal and scenario `#attack` integration remain separate.
 
 ### Native effective Pilot PP
 
