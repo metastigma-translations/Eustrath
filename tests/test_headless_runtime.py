@@ -1150,6 +1150,92 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertEqual(runtime.state.stage.off_stage_units, [])
         self.assertEqual(runtime.state.stage.map_units, ["Tianerx"])
 
+    def test_depart_moves_allied_pilot_and_unit_to_departed_collections_without_map_removal(self):
+        runtime = HeadlessScenarioRuntime()
+        doc = parse_scenario(
+            "<begin 1>\n"
+            "#join $pilot(Luke)\n"
+            "#mount $unit(Tianerx) $pilot(Luke)\n"
+            "#appear $unit(Tianerx)\n"
+            "<end 1>\n",
+            "depart-setup.txt",
+        )
+        setup = runtime.execute_section(doc, "1")
+        self.assertIsNone(setup.stopped_at)
+        unit = runtime.state.units["Tianerx"]
+        pilot = runtime.state.pilots["Luke"]
+        unit.equipped_item = "Fire Jewel"
+        unit.equipped_item_id = 2
+        unit.current_hp = 1
+        unit.current_energy = 1
+        runtime.state.stage.destroyed_units.append(unit.name)
+
+        report = runtime.execute_section(
+            parse_scenario("<begin 2>\n#depart $pilot(Luke)\n<end 2>\n", "depart.txt"),
+            "2",
+        )
+
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        self.assertNotIn("Luke", runtime.state.stage.ally_pilots)
+        self.assertIn("Luke", runtime.state.stage.departed_pilots)
+        self.assertNotIn("Tianerx", runtime.state.stage.ally_units)
+        self.assertNotIn("Tianerx", runtime.state.stage.live_units)
+        self.assertNotIn("Tianerx", runtime.state.stage.destroyed_units)
+        self.assertNotIn("Tianerx", runtime.state.stage.off_stage_units)
+        self.assertIn("Tianerx", runtime.state.stage.departed_units)
+        # Native pilotDepart: does not call Map.removeUnit: or Pilot.dismount.
+        self.assertIn("Tianerx", runtime.state.stage.map_units)
+        self.assertEqual(unit.pilot_name, pilot.name)
+        self.assertEqual(pilot.unit_name, unit.name)
+        self.assertIsNone(unit.equipped_item)
+        self.assertIsNone(unit.equipped_item_id)
+        self.assertEqual(unit.current_hp, calculate_max_hp(runtime.state, unit.name))
+        self.assertEqual(unit.current_energy, calculate_max_energy(runtime.state, unit.name))
+        departed = next(
+            event for event in runtime.state.scene_events
+            if event.get("type") == "pilot_departed"
+        )
+        self.assertFalse(departed["map_unit_list_changed"])
+        self.assertFalse(departed["pilot_unit_link_cleared"])
+
+    def test_depart_without_mounted_unit_moves_only_pilot_roster(self):
+        runtime = HeadlessScenarioRuntime()
+        pilot = runtime.state.pilot("Luke")
+        runtime.state.stage.ally_pilots.append(pilot.name)
+        doc = parse_scenario(
+            "<begin 1>\n#depart $pilot(Luke)\n<end 1>\n",
+            "depart-no-unit.txt",
+        )
+        report = runtime.execute_section(doc, "1")
+
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(runtime.state.stage.ally_pilots, [])
+        self.assertEqual(runtime.state.stage.departed_pilots, ["Luke"])
+        self.assertEqual(runtime.state.stage.departed_units, [])
+
+    def test_depart_is_a_noop_for_pilot_not_in_ally_roster(self):
+        runtime = HeadlessScenarioRuntime()
+        pilot = runtime.state.pilot("Luke")
+        unit = runtime.state.unit("Tianerx")
+        unit.pilot_name = pilot.name
+        pilot.unit_name = unit.name
+        runtime.state.stage.live_units.append(unit.name)
+        runtime.state.stage.map_units.append(unit.name)
+        doc = parse_scenario(
+            "<begin 1>\n#depart $pilot(Luke)\n<end 1>\n",
+            "depart-not-ally.txt",
+        )
+        report = runtime.execute_section(doc, "1")
+
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        self.assertEqual(runtime.state.stage.ally_pilots, [])
+        self.assertEqual(runtime.state.stage.departed_pilots, [])
+        self.assertEqual(runtime.state.stage.live_units, ["Tianerx"])
+        self.assertEqual(runtime.state.stage.map_units, ["Tianerx"])
+        self.assertIsNone(unit.equipped_item)
+
     def test_require_definitions_accepts_embedded_native_unit_and_pilot_records(self):
         runtime = HeadlessScenarioRuntime(allow_placeholders=False)
         doc = parse_scenario(
