@@ -286,6 +286,19 @@ The native method starts at ARMv7 `0x27ccc`. It performs two result-consumer cal
 
 `apply_battle_scene_results(...)` models this exact order and returns separate primary/counter application records. Four tests cover the negative sentinel, the zero-damage counter branch, the reverse attacker/target order, and an unknown counter-result word. It stops before the later `GameStage` `setDidAttack:` / `signalTurnFinished` calls because the native Battle flag guarding that branch has not yet been named and reconstructed.
 
+### Native Battle.finishBattle event outcome branch
+
+`Battle.finishBattle` begins at ARMv7 `0x279e4`. Its first event-outcome branch reads the primary `AttackResult.destroyed` byte at `+0x12`:
+
+1. If the primary result is destroyed, immediately call `GameStage.processKillWithSubject:object:` with attackUnit as subject and opponentUnit as object. This takes precedence over checking a counter result.
+2. Otherwise evaluate `Battle.opponentCountered` from the signed first word of `counterResult` (`damage >= 0`). If no counter result exists (negative sentinel), continue with only the primary result. If a counter exists and its `destroyed` byte is true, call `processKillWithSubject:object:` in reverse order (opponentUnit → attackUnit).
+3. If neither result is destroyed, call `collectAttackedWithSubject:object:` or `collectMissedWithSubject:object:` according to the primary result's `hit` byte. When countered, perform the same hit/miss selection for `counterResult` in reverse Unit order.
+4. Always call `collectFoughtWithSubject:object:` with the original attackUnit → opponentUnit pair after the destruction / hit-miss branch.
+
+`process_battle_finish_events(document)` reproduces this branch using the current event collectors. Destroyed branches reuse `process_kill_with_subject_object(...)`, which performs native `killing` collection, pre-kill scene-event flush, crash/killedUnit collection changes, and `killed` collection. The helper validates the fields needed by its selected branch before queuing callbacks. Seven regression tests cover primary hit/miss, counter hit/miss in reverse direction, primary-destruction priority, reverse counter destruction, unconditional `foughtwith` ordering, and fail-closed unknown result flags.
+
+**Boundary:** this is the event-outcome portion of `Battle.finishBattle`; it does not apply target HP (that occurs in the later battle-scene result consumer), resource costs, experience display, temporary items, will adjustments, PP cleanup sequencing, or the later GameStage turn signal. It is not complete `Battle.finishBattle` or scenario `#attack` integration.
+
 ### Native Pilot battle PP use: `Pilot.battlePPUsed`
 
 The native method starts at ARMv7 `0xbc7c` and sends `clearPPFlags:count:` with the integer vector at data address `0x90584` and count `9`. The exact nine indices are `[0, 1, 2, 3, 4, 6, 9, 12, 14]`; they are not the continuous range `0..8`. `Pilot.clearPPFlags:count:` clears each corresponding byte in the 15-entry PP flag array and does not change `ppLevel`. All supplied indices are within the native 0..14 range.
