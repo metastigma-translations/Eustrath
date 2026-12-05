@@ -30,7 +30,7 @@ The original executable is used as a behavioral reference. It is not itself port
 - `tools/headless_runtime.py`, `tools/if_conditions.py`, and `tools/run_headless.py` — conservative executor for verified opening setup operations and a limited native `#if` condition subset.
 - `docs/HEADLESS_RUNTIME.md` — native evidence, supported behavior, and current limitations.
 
-The headless runner handles `#join`, `#mount`, `#set` position/item storage (attribute payloads are preserved raw), `#appear`, `#ignite` effect requests, `#when` event registration, `#endchat`, and conditional branch selection. The verified condition subset is `$unit(...)` live-unit membership, `$pilot(...)` ally-roster membership, `$flag(...)` flag membership, comma/colon AND/OR with native short-circuiting, and postfix `not`. Attribute-qualified conditions and wildcard unit nouns remain unsupported and fail closed. Event registrations are not yet matched or dispatched. The runner does not render effects, calculate combat, simulate AI, or advance turns.
+The headless runner handles the verified opening setup subset (`#join`, `#mount`, `#set` position/item storage, `#appear`, `#ignite` requests), conditional branch selection, event registration, and flag changes. The supported `#if` subset is `$unit(...)`, `$pilot(...)`, and `$flag(...)` presence checks with native comma/colon short-circuit behavior; attribute-qualified predicates remain fail-closed. For `#when`, paired predicates can be matched through explicit callbacks, while `isdestroyed`, `moved`, and `timeelapsed` have separate collectors. Native `go N` / `save $flag(...)` event actions, `#save` / `#delete`, event queue flushing, and `sys_preserveevent` retention are implemented for the verified subset. The original `processKillWithSubject:object:` order is connected through `process_kill_with_subject_object(...)`: `killing` is dispatched before the confirmed destroyed/live collection transition, and `killed` / `isdestroyed` are queued after it. This does not calculate hit chance or damage, produce real movement callbacks or a wall clock, render animations, or make the game playable.
 
 Against the supplied Stage01 opening section, the setup pass processes 37 commands: 2 joins, 8 mounts, 10 sets, 8 appearances, 1 ignition request, 6 event registrations, and 2 chat markers. It leaves 8 units in the live collection and records 6 pending event descriptors. This is a deterministic setup-state pass, not a playable mission.
 
@@ -62,7 +62,7 @@ The headless CLI accepts decoded UTF-8 scenario text. Its JSON summary omits dia
 
 1. Evidence inventory and reproducible format tools — in place.
 2. Structural parser, command registry, and initial runtime data model — in place as a first pass.
-3. Headless setup execution and simple conditional branches — limited verified subset in place; attribute predicates and event dispatch remain ongoing.
+3. Headless setup, verified conditionals, event collectors, native kill-event order, and the supported event flush/actions — implemented as a limited evidence-backed subset.
 4. Deterministic simulation of one early mission — not yet achieved.
 5. Windows/Linux renderer and input/audio adapters.
 6. Android platform adapter reusing the same core.
