@@ -8,10 +8,10 @@ Native checks from the supplied ARMv7 binary:
 - native boolean evaluation short-circuits false AND / true OR
 - postfix `not` negates the immediately preceding term
 
-The Unit.isAttribute:value:withInterpreter: branches for hpisbelow and
-levelisabove use effective Unit HP/maxHP and the mounted Pilot.level.
-Other attribute names (including the scenario typo hpinsbelow) and wildcard
-nouns remain fail-closed.
+The Unit.isAttribute:value:withInterpreter: branches for hpisbelow,
+levelisabove, and side use effective Unit HP/maxHP, the mounted Pilot.level,
+and the mounted Pilot.faction. Other attribute names (including the scenario
+typo hpinsbelow) and wildcard nouns remain fail-closed.
 """
 from __future__ import annotations
 
@@ -152,6 +152,42 @@ def _integer_attribute_value(attribute: str, raw_value: str) -> int:
         ) from exc
 
 
+def _evaluate_unit_side(
+    unit_name: str,
+    raw_value: str,
+    state: RuntimeState,
+) -> bool:
+    """Mirror Unit.isAttribute side comparisons against the mounted Pilot.faction."""
+    unit = state.units.get(unit_name)
+    if unit is None:
+        raise UnsupportedCondition(
+            f"live unit {unit_name!r} has no resolved runtime state for #if side"
+        )
+
+    if unit.pilot_name is None:
+        # The native getter sends faction to nil and receives Objective-C's
+        # zero default.
+        faction = 0
+    else:
+        pilot = state.pilots.get(unit.pilot_name)
+        if pilot is None:
+            raise UnsupportedCondition(
+                f"unit {unit_name!r} references unloaded pilot {unit.pilot_name!r}"
+            )
+        faction = pilot.faction
+        if isinstance(faction, bool) or not isinstance(faction, int):
+            raise UnsupportedCondition(
+                f"pilot {pilot.name!r} has no resolved integer faction for side"
+            )
+
+    # The predicate's own ARMv7 branch maps ally -> 0, enemy -> -1, and
+    # every other value -> 1. This is intentionally distinct from the
+    # #set side setter, which writes enemy as faction 1.
+    value = raw_value.strip().casefold()
+    expected_faction = 0 if value == "ally" else -1 if value == "enemy" else 1
+    return faction == expected_faction
+
+
 def _evaluate_unit_attribute(
     unit_name: str,
     attribute: tuple[str, str],
@@ -165,9 +201,12 @@ def _evaluate_unit_attribute(
         )
 
     attr_name, raw_value = attribute
-    threshold = _integer_attribute_value(attr_name, raw_value)
+
+    if attr_name == "side":
+        return _evaluate_unit_side(unit_name, raw_value, state)
 
     if attr_name == "hpisbelow":
+        threshold = _integer_attribute_value(attr_name, raw_value)
         current_hp = unit.current_hp
         if isinstance(current_hp, bool) or not isinstance(current_hp, int):
             raise UnsupportedCondition(
@@ -184,6 +223,7 @@ def _evaluate_unit_attribute(
         return current_hp * 100 < threshold * max_hp
 
     if attr_name == "levelisabove":
+        threshold = _integer_attribute_value(attr_name, raw_value)
         if unit.pilot_name is None:
             # Messaging nil for Pilot.level yields the native zero default.
             level = 0
