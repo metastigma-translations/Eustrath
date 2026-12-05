@@ -11,6 +11,7 @@ import struct
 from dataclasses import dataclass
 from functools import cmp_to_key
 
+from tools.battle_finish import pilot_will_delta
 from tools.event_dispatch import collect_moved_events
 from tools.pilot_info import pilot_move_pp_used, pilot_turn_pp_used
 from tools.runtime_state import RuntimeState
@@ -26,6 +27,10 @@ class FinishTurnUnitEffects:
     action_gauge_before: float | None = None
     action_gauge_after: float | None = None
     action_gauge_suppressed_by_pp13: bool = False
+    will_trigger_index: int | None = None
+    will_power_change_delta: int | None = None
+    will_power_change_before: int | None = None
+    will_power_change_after: int | None = None
 
 
 def _float32(value: object, description: str) -> float:
@@ -213,21 +218,22 @@ def prepare_active_unit_turn(
 
 
 def apply_finish_turn_unit_effects(state: RuntimeState) -> FinishTurnUnitEffects:
-    """Apply the verified active-Unit part of native GameStage.finishTurn.
+    """Apply the state-changing active-Unit tail of native GameStage.finishTurn.
 
-    Call this after the caller has resolved the preceding attack-resolution
-    branch. The native method then:
+    After attack/area resolution the native method:
       * dispatches collectMovedWithUnit:toCell: and Pilot.movePPUsed when
-        didMove is true;
-      * clears Pilot PP flag 10 via clearPPFlags:count:(10, 1);
-      * calls Unit.decreaseActionGauge: with 10000.0 when didMove, didAttack,
-        or didRepair is true, otherwise with 10.0;
+        didMove is true; Pilot.movePPUsed clears only PP flag 10;
+      * charges 8000.0 after a move-only turn, 10000.0 when attack or repair
+        occurred (including move plus attack/repair), and 6000.0 when no action
+        flag is set;
+      * in the no-action branch, calls Unit.triggerWillPowerChange: with native
+        trigger index 10 before decreasing the action gauge;
       * lets Unit.decreaseActionGauge: suppress the decrement when
         Pilot.activePPLevel:13 is nonzero.
 
-    This function does not flush scene events, resolve battle damage, run
-    turn-result presentation, or wait for user input.
-    """
+    Turn-result presentation, the user-touch wait, music shutdown, and scene
+    event flushing are separate finishTurn responsibilities.
+
     stage = state.stage
     active_name = stage.active_unit
     if active_name is None:
@@ -247,10 +253,23 @@ def apply_finish_turn_unit_effects(state: RuntimeState) -> FinishTurnUnitEffects
         raise ValueError(f"active Unit {active_name!r} is not loaded")
 
     gauge_before = _float32(unit.action_gauge, f"{active_name}.actionGauge")
-    action_cost = 10000.0 if (did_move or did_attack or did_repair) else 10.0
+
+    # ARMv7 GameStage.finishTurn branches by action type:
+    # move + attack/repair -> 10000; attack or repair -> 10000;
+    # move only -> 8000; no action -> Will trigger 10, then 6000.
+    if did_move and not (did_attack or did_repair):
+        action_cost = 8000.0
+    elif did_move or did_attack or did_repair:
+        action_cost = 10000.0
+    else:
+        action_cost = 6000.0
 
     pilot = None
     pp13_active = 0
+    will_delta = None
+    will_before = None
+    will_after = None
+    will_trigger_index = 10 if not (did_move or did_attack or did_repair) else None
     if unit.pilot_name is not None:
         pilot = state.pilots.get(unit.pilot_name)
         if pilot is None:
@@ -260,6 +279,19 @@ def apply_finish_turn_unit_effects(state: RuntimeState) -> FinishTurnUnitEffects
             )
         # Unit.decreaseActionGauge: sends activePPLevel:13 to its Pilot.
         pp13_active = active_pp_level(state, pilot.name, 13)
+        if will_trigger_index is not None:
+            will_before = pilot.will_power_change
+            if (
+                isinstance(will_before, bool)
+                or not isinstance(will_before, int)
+                or not -(1 << 31) <= will_before < (1 << 31)
+            ):
+                raise ValueError(
+                    f"Pilot {pilot.name!r}.willPowerChange must be a signed 32-bit integer"
+                )
+            # Preflight the native trigger lookup before mutating queue/PP state.
+            will_delta = pilot_will_delta(pilot, will_trigger_index)
+            will_after = _signed_int32(will_before + will_delta)
 
     if did_move:
         if unit.cell_position is None:
@@ -279,8 +311,8 @@ def apply_finish_turn_unit_effects(state: RuntimeState) -> FinishTurnUnitEffects
                     f"Pilot {pilot.name!r} PP flag 10 is not an unsigned byte"
                 )
 
-    # Keep the native order: moved callback first, PP flag consumption second,
-    # and action-gauge decrement last.
+    # Keep the native order: moved callback, Pilot.movePPUsed, idle Will
+    # trigger, then action-gauge decrement.
     moved_events = (
         collect_moved_events(state, active_name, unit.cell_position)
         if did_move else []
@@ -288,10 +320,13 @@ def apply_finish_turn_unit_effects(state: RuntimeState) -> FinishTurnUnitEffects
 
     movement_pp_cleared = False
     if did_move and pilot is not None:
-        # GameStage.finishTurn sends Pilot.movePPUsed; its native vector is
-        # exactly (10,), so preserve all PP levels and unrelated flags.
         pilot_move_pp_used(pilot)
         movement_pp_cleared = True
+
+    if will_trigger_index is not None and pilot is not None:
+        # Unit.triggerWillPowerChange: forwards to Pilot.triggerWillPowerChange:
+        # using Pilot.willDeltaForTrigger: index 10, with native int32 wrap.
+        pilot.will_power_change = will_after
 
     suppressed = pp13_active != 0
     if suppressed:
@@ -311,7 +346,12 @@ def apply_finish_turn_unit_effects(state: RuntimeState) -> FinishTurnUnitEffects
         action_gauge_before=gauge_before,
         action_gauge_after=gauge_after,
         action_gauge_suppressed_by_pp13=suppressed,
+        will_trigger_index=will_trigger_index if pilot is not None else None,
+        will_power_change_delta=will_delta,
+        will_power_change_before=will_before,
+        will_power_change_after=will_after,
     )
+
 
 
 @dataclass(frozen=True)
