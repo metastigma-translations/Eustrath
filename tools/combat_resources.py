@@ -26,6 +26,52 @@ class WeaponResourceUse:
     will_power_change_after: int | None
 
 
+@dataclass(frozen=True)
+class AreaWeaponClassification:
+    unit_name: str
+    weapon_index: int
+    weapon_name: str
+    native_area_marker: int
+    is_area_weapon: bool
+
+
+def unit_is_area_weapon(
+    state: RuntimeState,
+    unit_name: str,
+    weapon_index: int,
+) -> AreaWeaponClassification:
+    """Mirror Unit.isAreaWeapon: for the only fully extracted weapon table.
+
+    The native method reads the signed WeaponInfo word at +0x08 and returns
+    true exactly when it is zero. In the reconstructed Tianerx Optimus table
+    this identifies Arch Thunder; ordinary weapon entries return false.
+    """
+    if isinstance(weapon_index, bool) or not isinstance(weapon_index, int):
+        raise ValueError("weapon index must be an integer")
+    unit = state.units.get(unit_name)
+    if unit is None:
+        raise ValueError(f"unit {unit_name!r} is not loaded")
+    if unit.weapon_info_set != "tianerx_optimus":
+        raise ValueError(
+            f"unit {unit_name!r} has no reconstructed weapon table for isAreaWeapon:"
+        )
+    if unit.num_weapons != len(OPTIMUS_TIANERX_WEAPONS):
+        raise ValueError(f"unit {unit_name!r} weapon count disagrees with Optimus table")
+    if not 0 <= weapon_index < unit.num_weapons:
+        raise ValueError(
+            f"weapon index {weapon_index} is outside native range 0..{unit.num_weapons - 1}"
+        )
+
+    weapon = OPTIMUS_TIANERX_WEAPONS[weapon_index]
+    return AreaWeaponClassification(
+        unit_name=unit_name,
+        weapon_index=weapon_index,
+        weapon_name=weapon.name,
+        native_area_marker=weapon.area_attack_marker,
+        is_area_weapon=weapon.is_area_weapon,
+    )
+
+
 def use_weapon_resources(
     state: RuntimeState,
     unit_name: str,
