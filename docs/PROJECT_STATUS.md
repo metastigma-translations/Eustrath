@@ -43,7 +43,7 @@ These are explicit engineering estimates, not measured percentages emitted by th
 - Repository: [metastigma-translations/Eustrath](https://github.com/metastigma-translations/Eustrath)
 - Active PR: [#2 — Reconstruct native events and movement mechanics](https://github.com/metastigma-translations/Eustrath/pull/2)
 - Branch: `research/special-event-collectors`
-- Latest code milestone: `3383bba89aee24e9f7f0f55507d693980b88eefb` (a later status-only documentation commit may advance the branch head)
+- Latest code milestone: `feab10ae550f6cb12b4a69f1b1443bec31e4373d` (a later status-only documentation commit may advance the branch head)
 - PR #2 is **open, Draft, and not merged**. PR #1 is merged.
 - Both CI events passed on the latest code milestone: push run [#47537422046](https://github.com/metastigma-translations/Eustrath/actions/runs/47537422046) and pull_request run [#47537426269](https://github.com/metastigma-translations/Eustrath/actions/runs/47537426269).
 - Each run executed **263 tests** successfully and passed `python -m compileall -q tools tests`. The elemental-adjustment tests check all five native element slots across the six extracted Optimus weapons; the new effective-PP tests cover the native PP4 penalty direction, PP-index/PP5 sum, lower clamp, nil-Pilot behavior, and fail-closed cases.
