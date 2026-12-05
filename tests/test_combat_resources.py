@@ -69,7 +69,7 @@ class WeaponResourceTests(unittest.TestCase):
 
         unit.current_energy = 1000
         result = use_weapon_resources(state, unit.name, 1)
-        self.assertEqual(result.energy_after, 300)
+        self.assertEqual(result.energy_after, 301)  # base 300 + pilot level 1
 
     def test_missing_pilot_uses_nil_message_behavior(self):
         state, unit = self.make_state(pilot=False)
