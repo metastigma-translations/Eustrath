@@ -522,3 +522,20 @@ The headless runtime implements this leaf in select_next_active_unit(...) and ex
 The battle-finished condition is still represented by a nonblocking headless readiness check: wait_for_turn_finished_signal(...) / wait_till_turn_finished() report whether signalTurnFinished has set the predicate. apply_signaled_finish_turn_effects(...) and apply_signaled_finish_turn_accounting() do not apply the already reconstructed finishTurn Unit tail before that signal.
 
 This is not yet a complete GameStage turn cycle. Native playATurn also performs the stage-time presentation, Unit.becameActive, conditional Pilot.turnPPUsed when not resuming, resets the three action flags, prepares the condition, dispatches player or AI turn handling, waits, and calls finishTurn. The headless runtime does not yet execute those callbacks, runNonPlayerTurn AI, player scripting/UI, the actual blocking condition wait, the remaining finishTurn sequence, or scenario #attack. A complete playable mission is still unavailable.
+
+
+## Composed ordinary battle resource and finishTurn branch
+
+The native caller sequence is now composed for the extracted ordinary Tianerx Optimus weapons:
+
+1. Battle.showBattleScene builds the primary AttackResult with attackResultWithWeapon:againstUnit:counterWeapon:.
+2. It immediately calls Unit.usedWeapon: on attackUnit. HeadlessScenarioRuntime.resolve_primary_battle_attack(...) now runs the ordinary result builder first, stores the result, then applies the extracted ammo / EN / pending-Will resource transition. The primary resource call is guarded against duplicate application.
+3. When the primary result did not destroy the opponent and GameStage.opponentWeapon is nonnegative, the original caller builds the reverse counterResult with the defender as attacker and counterWeapon = -1, then calls Unit.usedWeapon: on that defender. HeadlessScenarioRuntime.resolve_counter_battle_attack(...) reproduces this order for ordinary Optimus weapons 0..4 and has its own one-shot resource guard.
+4. If the primary result destroyed its target, or no opponent weapon was selected, the reverse branch is skipped and counterResult.damage receives the native negative no-counter sentinel. A zero-damage counter result remains a real counter because the caller tests the sign of the damage word.
+5. Battle.battleSceneFinished applies primary and optional reverse results to live HP / Pilot state and signals turnFinishedCondition.
+6. After that signal, GameStage.finishTurn checks didAttack. For an attack turn, it tests activeUnit.isAreaWeapon:activeWeapon: an ordinary weapon selects finishBattle; an area weapon selects finishAreaAttack. HeadlessScenarioRuntime.finish_turn_combat_branch(...) now executes the existing finish_battle(document) composition for a non-event ordinary attack after the primary resource step, and also requires reverse resource use when a counter result is present.
+
+Unit.isAreaWeapon: reads the signed WeaponInfo word at +0x08 and returns true when it is zero. In the extracted six-entry Tianerx Optimus table, only Arch Thunder (index 5) satisfies that predicate. The headless branch selector identifies it as finishAreaAttack but deliberately stops there: the native per-target 0x30-byte area-result dictionary, Arch Thunder aim-point/range calculation, and processAreaAttackResult: / finishAreaAttack aggregation are not yet reconstructed. Other weapon tables are also unsupported.
+
+This composition is still not the scenario #attack interpreter path. It exposes and tests the native caller edges for the ordinary primary / counter sequence, but player scripting, AI target selection, actual UI and blocking waits, scenario-level battle setup, and the complete area-weapon path remain open.
+
