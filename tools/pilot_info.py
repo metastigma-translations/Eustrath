@@ -132,7 +132,9 @@ def resolve_pilot_info(pilot: PilotState) -> PilotInfo:
             raise ValueError(f"pilot {pilot.name!r} template and pilotId disagree")
         return info
     pilot.pilot_id = info.pilot_id
-    pilot.ability = PilotAbility(**vars(info.ability))
+    for field_name, value in vars(info.ability).items():
+        if getattr(pilot.ability, field_name) is None:
+            setattr(pilot.ability, field_name, value)
     pilot.is_doom_pilot = info.pilot_id == 9
     pilot.is_mad_elemental = info.pilot_id == 33
     if pilot.level is None:
@@ -141,9 +143,14 @@ def resolve_pilot_info(pilot: PilotState) -> PilotInfo:
         pilot.experience = 0
     if pilot.will_power is None:
         pilot.will_power = info.ability.initial_will_power
-    pilot.pp_levels = tuple(pilot_pp_level(info.pilot_id, index, pilot.level) for index in range(15))
-    pilot.pp_flags = (0,) * 15
-    pilot.all_pp_used = False
+    if pilot.pp_levels is None or pilot.pp_levels == (0,) * 15:
+        pilot.pp_levels = tuple(
+            pilot_pp_level(info.pilot_id, index, pilot.level) for index in range(15)
+        )
+    if pilot.pp_flags is None:
+        pilot.pp_flags = (0,) * 15
+    if pilot.all_pp_used is None:
+        pilot.all_pp_used = False
     return info
 
 
