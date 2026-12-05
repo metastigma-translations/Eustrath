@@ -22,6 +22,7 @@ try:
     from tools.unit_info import UNIT_INFOS, OPTIMUS_UNIT_INFO, find_unit_info_for_instance_name
     from tools.item_info import find_item_id, is_equipment_item
     from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
+    from tools.combat_resources import WeaponResourceUse, use_weapon_resources
     from tools.pilot_info import find_pilot_info, resolve_pilot_info, apply_battle_pilot_pp_usage, BattlePilotPPUsage
     from tools.battle_finish import BattleFinishExperienceReport, BattleFinishWillReport, apply_battle_finish_will_adjustments, prepare_battle_finish_experience
     from tools.unit_movement_stats import (
@@ -32,7 +33,7 @@ try:
     from tools.unit_equipment import unequip_item
     from tools.validate_maps import parse_field_type_grid
     from tools.event_dispatch import EVENT_CONDITION_IDS, UnsupportedEventMatch, _unit_is_enemy, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
-    from tools.turn_progression import (ActiveUnitSelectionReport, FinishTurnUnitEffects, TurnStartReport, TurnResultsFlushReport, prepare_active_unit_turn, select_next_active_unit, wait_for_turn_finished_signal, apply_signaled_finish_turn_effects, flush_live_unit_will_power_changes, prepare_waiting_user_touch, mark_turn_results_shown, signal_user_touch, wait_for_user_touch_signal)
+    from tools.turn_progression import (ActiveUnitSelectionReport, FinishTurnUnitEffects, TurnStartReport, TurnResultsFlushReport, FinishTurnCombatBranchReport, prepare_active_unit_turn, select_next_active_unit, select_finish_turn_combat_branch, wait_for_turn_finished_signal, apply_signaled_finish_turn_effects, flush_live_unit_will_power_changes, prepare_waiting_user_touch, mark_turn_results_shown, signal_user_touch, wait_for_user_touch_signal)
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from runtime_state import RuntimeState, UnitState, PilotState, Position, AttackResult, BattleState
     from attack_result import apply_battle_scene_results, BattleSceneResultsApplication
@@ -44,6 +45,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from unit_info import UNIT_INFOS, OPTIMUS_UNIT_INFO, find_unit_info_for_instance_name
     from item_info import find_item_id, is_equipment_item
     from weapon_info import OPTIMUS_TIANERX_WEAPONS
+    from combat_resources import WeaponResourceUse, use_weapon_resources
     from pilot_info import find_pilot_info, resolve_pilot_info, apply_battle_pilot_pp_usage, BattlePilotPPUsage
     from battle_finish import BattleFinishExperienceReport, BattleFinishWillReport, apply_battle_finish_will_adjustments, prepare_battle_finish_experience
     from unit_movement_stats import (
@@ -54,7 +56,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from unit_equipment import unequip_item
     from validate_maps import parse_field_type_grid
     from event_dispatch import EVENT_CONDITION_IDS, UnsupportedEventMatch, _unit_is_enemy, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
-    from turn_progression import (ActiveUnitSelectionReport, FinishTurnUnitEffects, TurnStartReport, TurnResultsFlushReport, prepare_active_unit_turn, select_next_active_unit, wait_for_turn_finished_signal, apply_signaled_finish_turn_effects, flush_live_unit_will_power_changes, prepare_waiting_user_touch, mark_turn_results_shown, signal_user_touch, wait_for_user_touch_signal)
+    from turn_progression import (ActiveUnitSelectionReport, FinishTurnUnitEffects, TurnStartReport, TurnResultsFlushReport, FinishTurnCombatBranchReport, prepare_active_unit_turn, select_next_active_unit, select_finish_turn_combat_branch, wait_for_turn_finished_signal, apply_signaled_finish_turn_effects, flush_live_unit_will_power_changes, prepare_waiting_user_touch, mark_turn_results_shown, signal_user_touch, wait_for_user_touch_signal)
 
 
 @dataclass
@@ -270,6 +272,16 @@ class BattleFinishReport:
     @property
     def completed(self) -> bool:
         return self.events.completed
+
+
+@dataclass(frozen=True)
+class FinishTurnCombatExecutionReport:
+    """Headless execution of GameStage.finishTurn's normal/area battle branch."""
+
+    branch: FinishTurnCombatBranchReport
+    battle_finish: BattleFinishReport | None = None
+    resource_costs_verified: bool = False
+    unsupported_reason: str | None = None
 
 
 @dataclass
@@ -1738,6 +1750,155 @@ class HeadlessScenarioRuntime:
             "foughtwith", attacker, opponent
         )
         return report
+
+    def consume_primary_battle_weapon_resources(self) -> WeaponResourceUse:
+        """Apply Unit.usedWeapon: after Battle.showBattleScene's primary result build.
+
+        Battle.showBattleScene calculates attackResult first, then calls
+        Unit.usedWeapon: on attackUnit. The caller must have stored the resolved
+        primary AttackResult and the active Battle weapon before this method.
+        The helper is deliberately one-shot; it does not calculate the attack.
+        """
+        battle = self.state.stage.battle
+        if not isinstance(battle, BattleState):
+            raise ValueError("GameStage has no active native Battle state")
+        if type(battle.primary_weapon_resources_consumed) is not bool:
+            raise ValueError("Battle primary-resource guard state is unknown")
+        if battle.primary_weapon_resources_consumed:
+            raise ValueError("Battle primary weapon resources were already consumed")
+        if not isinstance(battle.attack_unit, str) or not battle.attack_unit:
+            raise ValueError("Battle.attackUnit is unknown")
+        if not isinstance(battle.attack_weapon, int) or isinstance(battle.attack_weapon, bool):
+            raise ValueError("Battle.attackWeapon is unknown")
+        result = battle.attack_result
+        if result.damage is None or type(result.hit) is not bool:
+            raise ValueError(
+                "Battle primary AttackResult must be calculated before Unit.usedWeapon:"
+            )
+        if (
+            self.state.stage.active_unit is not None
+            and self.state.stage.active_unit != battle.attack_unit
+        ):
+            raise ValueError("Battle.attackUnit does not match GameStage.activeUnit")
+
+        # use_weapon_resources preflights ammo/EN/Pilot values before committing.
+        report = use_weapon_resources(
+            self.state,
+            battle.attack_unit,
+            battle.attack_weapon,
+        )
+        battle.primary_weapon_resources_consumed = True
+        self.state.scene_events.append({
+            "type": "battle_primary_weapon_resources_consumed",
+            "method": "Unit.usedWeapon:",
+            "unit": report.unit_name,
+            "weapon_index": report.weapon_index,
+            "weapon": report.weapon_name,
+            "ammo_before": report.ammo_before,
+            "ammo_after": report.ammo_after,
+            "energy_before": report.energy_before,
+            "energy_cost": report.energy_cost,
+            "energy_after": report.energy_after,
+            "will_power_change_delta": report.will_power_change_delta,
+        })
+        return report
+
+    def finish_turn_combat_branch(
+        self,
+        document: ScenarioDocument,
+    ) -> FinishTurnCombatExecutionReport | None:
+        """Execute the verified GameStage.finishTurn combat branch after signaling.
+
+        GameStage.finishTurn is called after Battle.battleSceneFinished signals
+        turnFinishedCondition. It checks didAttack, then activeUnit.isAreaWeapon:
+        area weapons go to finishAreaAttack; ordinary weapons message Battle with
+        finishBattle. The normal branch composes the existing Battle.finishBattle
+        state transition. The area branch stays fail-closed until its native
+        per-target 0x30-byte result records are reconstructed.
+        """
+        if not wait_for_turn_finished_signal(self.state):
+            return None
+
+        branch_report = select_finish_turn_combat_branch(self.state)
+        self.state.scene_events.append({
+            "type": "finish_turn_combat_branch_selected",
+            "did_attack": branch_report.did_attack,
+            "active_unit": branch_report.active_unit,
+            "weapon_index": branch_report.weapon_index,
+            "weapon": (
+                branch_report.weapon_classification.weapon_name
+                if branch_report.weapon_classification is not None else None
+            ),
+            "selector": branch_report.dispatch_selector,
+            "supported_here": branch_report.supported_here,
+        })
+
+        if not branch_report.did_attack or branch_report.dispatch_selector is None:
+            return FinishTurnCombatExecutionReport(
+                branch=branch_report,
+                resource_costs_verified=False,
+            )
+
+        if branch_report.dispatch_selector == "finishAreaAttack":
+            reason = branch_report.unsupported_reason
+            self.state.scene_events.append({
+                "type": "finish_area_attack_not_reconstructed",
+                "unit": branch_report.active_unit,
+                "weapon_index": branch_report.weapon_index,
+                "reason": reason,
+            })
+            return FinishTurnCombatExecutionReport(
+                branch=branch_report,
+                resource_costs_verified=False,
+                unsupported_reason=reason,
+            )
+
+        battle = self.state.stage.battle
+        if not isinstance(battle, BattleState):
+            raise ValueError("GameStage.finishTurn selected finishBattle without a Battle")
+        if battle.is_event is True:
+            # Event battles do not set didAttack in battleSceneFinished; if the
+            # flag is true here, the caller's turn state is inconsistent.
+            raise ValueError("event Battle cannot take the ordinary finishBattle branch")
+        if battle.attack_unit != branch_report.active_unit:
+            raise ValueError(
+                "Battle.attackUnit must be the active Unit selected for finishBattle"
+            )
+        if not battle.primary_weapon_resources_consumed:
+            raise ValueError(
+                "Battle.showBattleScene Unit.usedWeapon: primary resource step is missing"
+            )
+
+        # A nonnegative counterResult means the defender also fired. The reverse
+        # Unit.usedWeapon: call/weapon choice remains a separate missing edge.
+        if battle.counter_result.damage is None:
+            raise ValueError("Battle counter AttackResult damage is unknown")
+        if battle.counter_result.damage >= 0:
+            reason = (
+                "the reverse-counter Unit.usedWeapon: call and native counter-weapon "
+                "selection are not yet integrated"
+            )
+            self.state.scene_events.append({
+                "type": "counter_weapon_resource_step_not_reconstructed",
+                "reason": reason,
+            })
+            return FinishTurnCombatExecutionReport(
+                branch=branch_report,
+                resource_costs_verified=False,
+                unsupported_reason=reason,
+            )
+
+        finish_report = self.finish_battle(document)
+        self.state.scene_events.append({
+            "type": "finish_battle_completed_from_finish_turn",
+            "attacker": battle.attack_unit,
+            "opponent": battle.opponent_unit,
+        })
+        return FinishTurnCombatExecutionReport(
+            branch=branch_report,
+            battle_finish=finish_report,
+            resource_costs_verified=True,
+        )
 
     def finish_battle(self, document: ScenarioDocument) -> BattleFinishReport:
         """Run the verified Battle.finishBattle portion in native call order.
