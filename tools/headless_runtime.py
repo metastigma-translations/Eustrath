@@ -20,6 +20,7 @@ try:
     from tools.mobility_map import MobilityMap, build_mobility_map, build_unit_placement_grid
     from tools.unit_info import find_unit_info_for_instance_name
     from tools.unit_movement_stats import calculate_unit_movement_stats, calculate_mobility, calculate_movement_type, resolve_unit_info
+    from tools.unit_attributes import apply_unit_attribute
     from tools.event_dispatch import EVENT_CONDITION_IDS, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from runtime_state import RuntimeState, UnitState, PilotState, Position
@@ -30,6 +31,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from mobility_map import MobilityMap, build_mobility_map, build_unit_placement_grid
     from unit_info import find_unit_info_for_instance_name
     from unit_movement_stats import calculate_unit_movement_stats, calculate_mobility, calculate_movement_type, resolve_unit_info
+    from unit_attributes import apply_unit_attribute
     from event_dispatch import EVENT_CONDITION_IDS, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
 
 
@@ -301,7 +303,7 @@ class HeadlessScenarioRuntime:
         if unit.base_stats.max_hp is not None:
             unit.current_hp = unit.base_stats.max_hp
         if unit.base_stats.max_energy is not None:
-            unit.current_energy = unit.base_stats.max_energy
+            unit.current_energy = unit.base_stats.max_energy + max(0, unit.upgrades.max_energy or 0)
 
         # The native method updates these sets only for a pilot already in the
         # ally roster: add unit to allyUnits and remove it from departedUnits.
@@ -333,15 +335,28 @@ class HeadlessScenarioRuntime:
             unit = self._unit(pilot.unit_name)
 
         applied: list[str] = []
+        applied_attributes: list[str] = []
+        unsupported_attributes: list[str] = []
         if operation.position is not None:
             unit.cell_position = Position(operation.position.x, operation.position.y)
             applied.append("cellPosition")
         for attribute in operation.attributes:
-            # Attribute setter types/side effects are still being reconstructed.
-            # Preserve the exact raw value without pretending it was applied.
+            # Preserve the literal script assignment for diagnostics and
+            # replays, while applying only attributes whose native behavior
+            # has been recovered from Unit.setAttribute:value:withInterpreter:.
             unit.script_attributes[attribute.name] = attribute.raw_value
-        if operation.attributes:
-            applied.append(f"{len(operation.attributes)} raw attribute(s) retained")
+            if apply_unit_attribute(
+                self.state, unit, attribute.name, attribute.raw_value
+            ):
+                applied_attributes.append(attribute.name)
+            else:
+                unsupported_attributes.append(attribute.name)
+        if applied_attributes:
+            applied.append(f"{len(applied_attributes)} native attribute(s) applied")
+        if unsupported_attributes:
+            applied.append(
+                f"{len(unsupported_attributes)} unsupported attribute(s) retained raw"
+            )
         for item_name in operation.items:
             # Unit.storeItem: is a single-object property setter.
             unit.stored_item = item_name
@@ -352,6 +367,8 @@ class HeadlessScenarioRuntime:
             "type": "set", "unit": unit.name,
             "position_applied": operation.position is not None,
             "raw_attributes": {a.name: a.raw_value for a in operation.attributes},
+            "applied_attributes": applied_attributes,
+            "unsupported_attributes": unsupported_attributes,
             "items_stored": list(operation.items),
         })
         return "; ".join(applied) if applied else "empty #set"
@@ -1010,7 +1027,7 @@ class HeadlessScenarioRuntime:
                                              "runtime semantics are not implemented; execution halted")
                     report.stopped_at = record
                     break
-                status = "partial" if name == "set" and "raw attribute(s) retained" in detail else "executed"
+                status = "partial" if name == "set" and "unsupported attribute(s) retained raw" in detail else "executed"
                 if name == "mount":
                     status = "partial"  # Unit.reset internals / resource stats are not reconstructed.
                 if name in {"appear", "disappear"}:
