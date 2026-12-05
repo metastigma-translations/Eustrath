@@ -1814,15 +1814,7 @@ class HeadlessScenarioRuntime:
         )
         previous_result = battle.attack_result
         battle.attack_result = result
-        try:
-            resources = self.consume_primary_battle_weapon_resources()
-        except Exception:
-            # use_weapon_resources validates before committing, so restoring the
-            # result object leaves the pre-call Battle state intact on failure.
-            battle.attack_result = previous_result
-            raise
-
-        self.state.scene_events.append({
+        result_event = {
             "type": "battle_primary_attack_result_built",
             "method": "attackResultWithWeapon:againstUnit:counterWeapon:",
             "attacker": battle.attack_unit,
@@ -1832,7 +1824,17 @@ class HeadlessScenarioRuntime:
             "critical": result.critical,
             "damage": result.damage,
             "destroyed": result.destroyed,
-        })
+        }
+        self.state.scene_events.append(result_event)
+        try:
+            resources = self.consume_primary_battle_weapon_resources()
+        except Exception:
+            # use_weapon_resources validates before committing, so restoring the
+            # result object and removing this uncommitted record preserves state.
+            battle.attack_result = previous_result
+            self.state.scene_events.pop()
+            raise
+
         return PrimaryBattleAttackReport(
             attacker_unit=battle.attack_unit,
             opponent_unit=battle.opponent_unit,
