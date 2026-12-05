@@ -149,6 +149,33 @@ if __name__ == "__main__":
     unittest.main()
 
 
+    def test_move_finish_turn_calls_native_move_pp_cleanup_and_preserves_other_slots(self):
+        state = RuntimeState()
+        unit = state.unit("Scout-1")
+        pilot = state.pilot("Luke")
+        unit.pilot_name = pilot.name
+        pilot.pp_levels = tuple(range(15))
+        pilot.pp_flags = (1,) * 15
+        pilot.all_pp_used = False
+        unit.cell_position = Position(4, 7)
+        unit.action_gauge = 15000.0
+        state.stage.active_unit = unit.name
+        state.stage.did_move = True
+        state.stage.did_attack = False
+        state.stage.did_repair = False
+        before_levels = pilot.pp_levels
+
+        report = apply_finish_turn_unit_effects(state)
+
+        expected_flags = [1] * 15
+        expected_flags[10] = 0
+        self.assertEqual(pilot.pp_flags, tuple(expected_flags))
+        self.assertEqual(pilot.pp_levels, before_levels)
+        self.assertTrue(report.movement_pp_flag_cleared)
+        self.assertEqual(unit.action_gauge, 5000.0)
+
+
+
 class ActiveUnitSelectionTests(unittest.TestCase):
     def _add_unit(
         self,
