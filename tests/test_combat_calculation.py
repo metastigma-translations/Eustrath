@@ -1,7 +1,10 @@
 import unittest
 
-from tools.combat_calculation import elemental_adjust_for_weapon
-from tools.runtime_state import RuntimeState, UnitState
+from tools.combat_calculation import (
+    effective_pp_against_pilot,
+    elemental_adjust_for_weapon,
+)
+from tools.runtime_state import PilotState, RuntimeState, UnitState
 from tools.unit_info import UNIT_INFOS
 from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
 from tools.unit_movement_stats import resolve_unit_info
@@ -81,6 +84,56 @@ class ElementalAdjustmentTests(unittest.TestCase):
         attacker.num_weapons = 5
         with self.assertRaises(ValueError):
             elemental_adjust_for_weapon(state, attacker.name, defender.name, 0)
+
+
+
+class EffectivePilotPPTests(unittest.TestCase):
+    def make_state(self):
+        state = RuntimeState()
+        state.pilots["Pilot A"] = PilotState(
+            name="Pilot A",
+            pp_levels=(0, 0, 4, 0, 2, 3) + (0,) * 9,
+            pp_flags=(1,) * 15,
+        )
+        state.pilots["Pilot B"] = PilotState(
+            name="Pilot B",
+            pp_levels=(0, 0, 0, 0, 5, 0) + (0,) * 9,
+            pp_flags=(1,) * 15,
+        )
+        return state
+
+    def test_opposing_pp4_excess_is_subtracted_from_self_index_plus_pp5(self):
+        state = self.make_state()
+        # max(0, 5 - 2) = 3; max(0, 4 + 3 - 3) = 4.
+        self.assertEqual(effective_pp_against_pilot(state, "Pilot A", "Pilot B", 2), 4)
+
+    def test_own_pp4_excess_does_not_create_a_bonus(self):
+        state = self.make_state()
+        state.pilots["Pilot A"].pp_levels = (0, 0, 4, 0, 8, 3) + (0,) * 9
+        state.pilots["Pilot B"].pp_levels = (0, 0, 0, 0, 2, 0) + (0,) * 9
+        # The penalty floors at zero; it is not reversed into a positive bonus.
+        self.assertEqual(effective_pp_against_pilot(state, "Pilot A", "Pilot B", 2), 7)
+
+    def test_negative_effective_pp_is_clamped_to_zero(self):
+        state = self.make_state()
+        state.pilots["Pilot B"].pp_levels = (0, 0, 0, 0, 20, 0) + (0,) * 9
+        self.assertEqual(effective_pp_against_pilot(state, "Pilot A", "Pilot B", 2), 0)
+
+    def test_nil_opponent_and_nil_receiver_follow_objective_c_nil_messages(self):
+        state = self.make_state()
+        self.assertEqual(effective_pp_against_pilot(state, "Pilot A", None, 2), 7)
+        self.assertEqual(effective_pp_against_pilot(state, None, "Pilot B", 2), 0)
+
+    def test_unresolved_named_pilot_and_bad_index_fail_closed(self):
+        state = self.make_state()
+        with self.assertRaises(ValueError):
+            effective_pp_against_pilot(state, "Missing", "Pilot B", 2)
+        with self.assertRaises(ValueError):
+            effective_pp_against_pilot(state, "Pilot A", "Missing", 2)
+        for index in (-1, 15, True, 2.5):
+            with self.subTest(index=index):
+                with self.assertRaises(ValueError):
+                    effective_pp_against_pilot(state, "Pilot A", "Pilot B", index)
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from tools.runtime_state import RuntimeState
+from tools.unit_movement_stats import active_pp_level
 from tools.unit_info import find_unit_info_for_instance_name
 from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
 
@@ -99,3 +100,40 @@ def elemental_adjust_for_weapon(
         defender_elemental_type=elemental_type,
         adjustment=adjustment,
     )
+
+
+
+def effective_pp_against_pilot(
+    state: RuntimeState,
+    pilot_name: str | None,
+    opposing_pilot_name: str | None,
+    index: int,
+) -> int:
+    """Mirror Pilot.effectivePP:againstPilot: (ARMv7 0xcc04).
+
+    Native sequence:
+      penalty = max(0, other.activePPLevel:4 - self.activePPLevel:4)
+      result = max(0, self.activePPLevel:index + self.activePPLevel:5 - penalty)
+
+    A nil receiver returns zero through Objective-C nil messaging. A nil
+    opposing Pilot contributes zero to the opposing PP4 value. Named but
+    unresolved Pilot references fail closed instead of being treated as nil.
+    """
+    if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < 15:
+        raise ValueError("PP ability index must be an integer in the native 0..14 range")
+    if pilot_name is None:
+        return 0
+    if pilot_name not in state.pilots:
+        raise ValueError(f"pilot {pilot_name!r} is not loaded")
+
+    own_pp4 = active_pp_level(state, pilot_name, 4)
+    other_pp4 = (
+        0
+        if opposing_pilot_name is None
+        else active_pp_level(state, opposing_pilot_name, 4)
+    )
+    pp4_penalty = max(0, other_pp4 - own_pp4)
+    result = active_pp_level(state, pilot_name, index) + active_pp_level(
+        state, pilot_name, 5
+    ) - pp4_penalty
+    return max(0, result)

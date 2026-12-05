@@ -185,6 +185,18 @@ Two more native attack-result leaves are recovered from the ARMv7 executable:
 
 **Boundary:** this does not yet reconstruct the full `calculationWithWeapon:againstUnit:counterWeapon:` damage formula, critical-damage multiplier application, counterattacks, elemental modifiers, or the `#attack` call path.
 
+### Native effective Pilot PP
+
+The ARMv7 `Pilot.effectivePP:againstPilot:` method at `0xcc04` reads the opposing Pilot's `activePPLevel:4` and the receiver's `activePPLevel:4`, computes `max(0, opposingPP4 - ownPP4)`, then subtracts that penalty from the receiver's `activePPLevel:index + activePPLevel:5`. The final value is clamped at zero:
+
+```text
+max(0, ownPP[index] + ownPP[5] - max(0, opposingPP[4] - ownPP[4]))
+```
+
+This direction is significant: excess PP4 on the opposing Pilot lowers the receiver's effective PP; excess PP4 on the receiver does not create an additional bonus. Nil Objective-C receivers return zero, and a nil opposing Pilot contributes zero PP4.
+
+`tools/combat_calculation.py` exposes the getter as `effective_pp_against_pilot(...)`, using the existing native `active_pp_level(...)` implementation for each PP lookup. Unknown named Pilots and malformed indices fail closed. Focused tests cover the subtraction direction, lower clamp, nil behavior, and unresolved state.
+
 ### Native elemental adjustment lookup
 
 The ARMv7 `Unit.elementalAdjust:ofWeapon:` method begins at `0xdf64`. It reads the Unit's WeaponInfo pointer, advances by `weaponIndex * 0x40`, then indexes the five signed-int values beginning at record offset `+0x28` with `elementalType * 4`. The defender's `Unit.elementalType` getter reads the integer stored in its native UnitInfo record at offset `+0x08`; the valid native type range is 0..4.
