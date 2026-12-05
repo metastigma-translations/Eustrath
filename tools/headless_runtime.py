@@ -1161,19 +1161,6 @@ class HeadlessScenarioRuntime:
                         "flag": flag_name,
                     })
                     detail = "GameStage.flagSet updated"
-                elif name in {"save", "delete"}:
-                    if len(refs) != 1 or refs[0].name != "flag" or not refs[0].argument:
-                        raise ValueError(f"#{name} requires exactly one non-empty $flag(...) reference")
-                    flag_name = refs[0].argument
-                    if name == "save":
-                        self.state.flags.add(flag_name)
-                    else:
-                        self.state.flags.discard(flag_name)
-                    self.state.scene_events.append({
-                        "type": "flag_saved" if name == "save" else "flag_deleted",
-                        "flag": flag_name,
-                    })
-                    detail = "GameStage.flagSet updated"
                 elif name == "when":
                     detail = self._register_when(node, section_label, document.source)
                 elif name == "endchat":

@@ -637,6 +637,66 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertEqual(transformed.power_up, 1)
         self.assertEqual(transformed.num_weapons, 5)
 
+    def test_optimus_applies_special_unitinfo_six_weapon_table_and_ammo(self):
+        runtime = HeadlessScenarioRuntime()
+        doc = parse_scenario(
+            "<begin 1>\n"
+            "#mount $unit(Tianerx) $pilot(Tiana)\n"
+            "#optimus $unit(Tianerx)\n"
+            "<end 1>\n"
+        )
+        report = runtime.execute_section(doc, "1")
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        unit = runtime.state.units["Tianerx"]
+        self.assertEqual(unit.name, "Tianerx")
+        self.assertEqual(unit.model_name, "Tianerx Optimus")
+        self.assertEqual(unit.unit_info_name, "Tianerx Optimus")
+        self.assertEqual(unit.unit_info_index, 43)
+        self.assertEqual(
+            (
+                unit.base_stats.max_hp, unit.base_stats.max_energy, unit.base_stats.armor,
+                unit.base_stats.barrier, unit.base_stats.power, unit.base_stats.mobility,
+                unit.base_movement_type,
+            ),
+            (7000, 300, 150, 700, 40, 9, 2),
+        )
+        self.assertEqual(unit.power_up, 3)
+        self.assertEqual(unit.num_weapons, 6)
+        self.assertEqual(unit.weapon_info_set, "tianerx_optimus")
+        self.assertEqual(unit.ammo, (-1, -1, -1, -1, -1, -1))
+        event = next(e for e in runtime.state.scene_events if e.get("type") == "unit_optimus_applied")
+        self.assertEqual(event["from_unit_id"], 0)
+        self.assertEqual(event["to_unit_id"], 1)
+
+    def test_optimus_accepts_upgraded_tianerx_but_rejects_other_unit_ids(self):
+        runtime = HeadlessScenarioRuntime()
+        doc = parse_scenario(
+            "<begin 1>\n"
+            "#mount $unit(Tianerx) $pilot(Tiana)\n"
+            "#upgrade $unit(Tianerx)\n"
+            "#optimus $unit(Tianerx)\n"
+            "#mount $unit(Huben Draknir) $pilot(Luke)\n"
+            "#optimus $unit(Huben Draknir)\n"
+            "<end 1>\n"
+        )
+        report = runtime.execute_section(doc, "1")
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        tianerx = runtime.state.units["Tianerx"]
+        self.assertEqual(tianerx.model_name, "Tianerx Optimus")
+        self.assertEqual(tianerx.power_up, 3)
+        huben = runtime.state.units["Huben Draknir"]
+        self.assertEqual(huben.model_name, "Huben Draknir")
+        self.assertEqual(huben.power_up, 0)
+        optimus_events = [
+            event for event in runtime.state.scene_events
+            if event.get("type") == "unit_optimus_applied"
+        ]
+        self.assertEqual(len(optimus_events), 1)
+
+    def test_upgrade_transforms_all_three_native_eligible_unitinfo_ids(self):
+
     def test_upgrade_transforms_all_three_native_eligible_unitinfo_ids(self):
         for unit_name, expected_model, expected_index in (
             ("Tianerx", "Super Tianerx", 1),

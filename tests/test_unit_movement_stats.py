@@ -6,6 +6,7 @@ from tools.item_info import ITEM_INFOS, SPECIAL_ITEM_ABILITY_INCREMENTS, item_in
 from tools.runtime_state import RuntimeState
 from tools.pilot_info import resolve_pilot_info
 from tools.unit_info import UNIT_INFOS, find_unit_info, find_unit_info_for_instance_name
+from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
 from tools.unit_movement_stats import (
     active_pp_level,
     calculate_armor,
@@ -42,6 +43,36 @@ class UnitMovementStatsTests(unittest.TestCase):
         self.assertIsNotNone(scout)
         self.assertEqual((scout.mobility, scout.movement_type), (6, 2))
         self.assertIsNone(find_unit_info("Scout-1"))
+
+    def test_special_tianerx_optimus_unitinfo_and_weapon_table_are_extracted(self):
+        info = find_unit_info("Tianerx Optimus")
+        self.assertIsNotNone(info)
+        self.assertEqual(info.index, 43)
+        self.assertEqual(info.unit_id, 1)
+        self.assertEqual(
+            (
+                info.max_hp, info.max_energy, info.armor, info.barrier,
+                info.power, info.mobility, info.movement_type,
+            ),
+            (7000, 300, 150, 700, 40, 9, 2),
+        )
+        self.assertEqual(
+            find_unit_info_for_instance_name("Tianerx Optimus-1").model_name,
+            "Tianerx Optimus",
+        )
+        self.assertEqual(
+            tuple(weapon.name for weapon in OPTIMUS_TIANERX_WEAPONS),
+            (
+                "Thunder Pulse", "Rapier", "Lightning Blade", "Lightning Vortex",
+                "Thunderbolt", "Arch Thunder",
+            ),
+        )
+        self.assertEqual(
+            tuple(weapon.ammo_capacity for weapon in OPTIMUS_TIANERX_WEAPONS),
+            (-1, -1, -1, -1, -1, -1),
+        )
+
+    def test_native_model_name_lookup_accepts_hyphen_instance_suffix(self):
 
     def test_native_model_name_lookup_accepts_hyphen_instance_suffix(self):
         self.assertEqual(find_unit_info_for_instance_name("Scout-1").model_name, "Scout")
