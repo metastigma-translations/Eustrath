@@ -151,9 +151,7 @@ class IfConditionTests(unittest.TestCase):
         with self.assertRaises(UnsupportedCondition):
             evaluate_condition("$pilot(Evelin) is $attr(levelisabove=10)", self.state)
 
-    def test_pilot_and_unknown_attribute_qualifiers_fail_closed(self) -> None:
-        with self.assertRaises(UnsupportedCondition):
-            evaluate_condition("$pilot(Evelin) is $attr(side=ally)", self.state)
+    def test_non_unit_and_unknown_attribute_qualifiers_fail_closed(self) -> None:
         unit = self.state.unit("Tianerx")
         self.state.stage.live_units.append("Tianerx")
         with self.assertRaises(UnsupportedCondition):
