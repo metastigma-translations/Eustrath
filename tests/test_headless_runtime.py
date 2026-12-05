@@ -2075,3 +2075,38 @@ class BattleSceneFinishTransitionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_play_aturn_preparation_exposes_native_player_dispatch_request(self):
+        runtime = HeadlessScenarioRuntime()
+        unit = runtime.state.unit("Scout-1")
+        pilot = runtime.state.pilot("Luke")
+        unit.pilot_name = pilot.name
+        unit.base_stats.max_energy = 101
+        unit.current_energy = 90
+        pilot.player_controlled = True
+        pilot.pp_levels = tuple(range(15))
+        pilot.pp_flags = (1,) * 15
+        runtime.state.stage.active_unit = unit.name
+        runtime.state.stage.is_resuming = False
+        runtime.state.stage.did_move = True
+        runtime.state.stage.did_attack = True
+        runtime.state.stage.did_repair = True
+        runtime.state.stage.turn_finished_condition_signaled = True
+
+        report = runtime.prepare_active_unit_turn(auto_play_mode=False)
+
+        self.assertEqual(report.dispatch_selector, "startPlayerTurn")
+        self.assertEqual(unit.current_energy, 97)
+        self.assertEqual(report.turn_pp_flags_cleared, (5, 8, 13))
+        self.assertFalse(runtime.state.stage.did_move)
+        self.assertFalse(runtime.state.stage.did_attack)
+        self.assertFalse(runtime.state.stage.did_repair)
+        self.assertFalse(runtime.state.stage.turn_finished_condition_signaled)
+        self.assertEqual(
+            runtime.state.scene_events[-1]["type"],
+            "native_turn_dispatch_requested",
+        )
+        self.assertEqual(
+            runtime.state.scene_events[-1]["selector"],
+            "startPlayerTurn",
+        )
