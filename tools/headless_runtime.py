@@ -21,7 +21,8 @@ try:
     from tools.unit_info import UNIT_INFOS, OPTIMUS_UNIT_INFO, find_unit_info_for_instance_name
     from tools.item_info import find_item_id, is_equipment_item
     from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
-    from tools.pilot_info import find_pilot_info, resolve_pilot_info
+    from tools.pilot_info import find_pilot_info, resolve_pilot_info, apply_battle_pilot_pp_usage, BattlePilotPPUsage
+    from tools.battle_finish import BattleFinishExperienceReport, BattleFinishWillReport, apply_battle_finish_will_adjustments, prepare_battle_finish_experience
     from tools.unit_movement_stats import (
         calculate_max_energy, calculate_max_hp, calculate_unit_movement_stats,
         calculate_mobility, calculate_movement_type, resolve_unit_info,
@@ -40,7 +41,8 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from unit_info import UNIT_INFOS, OPTIMUS_UNIT_INFO, find_unit_info_for_instance_name
     from item_info import find_item_id, is_equipment_item
     from weapon_info import OPTIMUS_TIANERX_WEAPONS
-    from pilot_info import find_pilot_info, resolve_pilot_info
+    from pilot_info import find_pilot_info, resolve_pilot_info, apply_battle_pilot_pp_usage, BattlePilotPPUsage
+    from battle_finish import BattleFinishExperienceReport, BattleFinishWillReport, apply_battle_finish_will_adjustments, prepare_battle_finish_experience
     from unit_movement_stats import (
         calculate_max_energy, calculate_max_hp, calculate_unit_movement_stats,
         calculate_mobility, calculate_movement_type, resolve_unit_info,
@@ -238,6 +240,22 @@ class BattleFinishEventReport:
     @property
     def completed(self) -> bool:
         return self.kill_event is None or self.kill_event.completed
+
+
+@dataclass
+class BattleFinishReport:
+    """Headless state-changing portion of Battle.finishBattle."""
+
+    events: BattleFinishEventReport
+    experience: BattleFinishExperienceReport
+    temporary_item_name: str | None
+    temporary_item_added: bool
+    will_adjustment: BattleFinishWillReport
+    pp_usage: BattlePilotPPUsage
+
+    @property
+    def completed(self) -> bool:
+        return self.events.completed
 
 class HeadlessScenarioRuntime:
     """Executes the confirmed stage-setup subset without rendering/audio.
@@ -1695,6 +1713,102 @@ class HeadlessScenarioRuntime:
             "foughtwith", attacker, opponent
         )
         return report
+
+    def finish_battle(self, document: ScenarioDocument) -> BattleFinishReport:
+        """Run the verified Battle.finishBattle portion in native call order.
+
+        Order from ARMv7 0x279e4..0x27c7c:
+          1. event outcome / kill processing and unconditional foughtwith;
+          2. player-controlled attacker XP/level selection and optional
+             FieldScreen.setExperience: request;
+          3. addTempItem: for the stored item returned from the selected kill;
+          4. adjustWillAfterAttackBy:target:result: for primary, then counter;
+          5. battlePPUsed for attacker/opponent, then consumeTempActPPsCost
+             for attacker/opponent.
+
+        This does not execute Battle.battleSceneFinished (HP/actual XP/kill
+        result application) or its later GameStage turn-finished signaling.
+        Visual crash, acquired-item, and experience animations are recorded as
+        requests rather than rendered.
+        """
+        battle = self.state.stage.battle
+        if not isinstance(battle, BattleState):
+            raise ValueError("GameStage has no active native Battle state")
+        attacker_name = battle.attack_unit
+        opponent_name = battle.opponent_unit
+        if not isinstance(attacker_name, str) or not attacker_name:
+            raise ValueError("Battle.attackUnit is unknown")
+        if not isinstance(opponent_name, str) or not opponent_name:
+            raise ValueError("Battle.opponentUnit is unknown")
+
+        events = self.process_battle_finish_events(document)
+        if not events.completed:
+            raise ValueError("Battle.finishBattle event callback did not complete")
+
+        experience = prepare_battle_finish_experience(
+            self.state, attacker_name, battle.attack_result, battle.counter_result
+        )
+        if experience.display_experience is not None:
+            self.state.scene_events.append({
+                "type": "experience_display_requested",
+                "method": "setExperience:",
+                "experience": experience.display_experience,
+            })
+
+        temporary_item_name = None
+        temporary_item_added = False
+        if events.kill_event is not None:
+            # The native r8 item return is inherited from the main kill branch.
+            # A counter-kill returns the counter branch's item in r11 and is
+            # promoted to r8 only for a player-controlled original attacker
+            # when opponentCountered is true.
+            if events.primary_outcome == "destroyed":
+                if not (
+                    experience.attacker_player_controlled
+                    and experience.opponent_countered
+                ):
+                    temporary_item_name = events.kill_event.returned_item_name
+            elif (
+                events.counter_outcome == "destroyed"
+                and experience.attacker_player_controlled
+                and experience.opponent_countered
+            ):
+                temporary_item_name = events.kill_event.returned_item_name
+
+        if temporary_item_name is not None:
+            # Validate the object before recording the native addTempItem call.
+            returned_id = events.kill_event.returned_item_id if events.kill_event else None
+            self.add_temp_item(temporary_item_name, returned_id)
+            temporary_item_added = True
+
+        will_adjustment = apply_battle_finish_will_adjustments(
+            self.state, attacker_name, opponent_name,
+            battle.attack_result, battle.counter_result,
+        )
+
+        attacker_unit = self.state.units[attacker_name]
+        opponent_unit = self.state.units[opponent_name]
+        attacker_pilot = (
+            self.state.pilots.get(attacker_unit.pilot_name)
+            if attacker_unit.pilot_name is not None else None
+        )
+        opponent_pilot = (
+            self.state.pilots.get(opponent_unit.pilot_name)
+            if opponent_unit.pilot_name is not None else None
+        )
+        if attacker_unit.pilot_name is not None and attacker_pilot is None:
+            raise ValueError(f"attacking Unit {attacker_name!r} has an unloaded Pilot")
+        if opponent_unit.pilot_name is not None and opponent_pilot is None:
+            raise ValueError(f"opponent Unit {opponent_name!r} has an unloaded Pilot")
+        pp_usage = apply_battle_pilot_pp_usage(attacker_pilot, opponent_pilot)
+        return BattleFinishReport(
+            events=events,
+            experience=experience,
+            temporary_item_name=temporary_item_name,
+            temporary_item_added=temporary_item_added,
+            will_adjustment=will_adjustment,
+            pp_usage=pp_usage,
+        )
 
 
     def _is_stage_over(self) -> bool:
