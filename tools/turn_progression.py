@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 import struct
 from dataclasses import dataclass
+from functools import cmp_to_key
 
 from tools.event_dispatch import collect_moved_events
 from tools.runtime_state import RuntimeState
@@ -144,3 +145,214 @@ def apply_finish_turn_unit_effects(state: RuntimeState) -> FinishTurnUnitEffects
         action_gauge_after=gauge_after,
         action_gauge_suppressed_by_pp13=suppressed,
     )
+
+
+@dataclass(frozen=True)
+class ActiveUnitSelectionReport:
+    """Result of the native GameStage.findNextActiveUnit pass."""
+
+    active_unit: str | None
+    ordered_units: tuple[str, ...]
+    remaining_turn: float | None
+    time_tick: float | None
+    stage_time: float | None
+    game_over: bool
+    stage_over: bool
+
+
+def _float32_ieee(value: float) -> float:
+    """Round a native VFP float operation to binary32, preserving NaN/inf."""
+    try:
+        return struct.unpack("<f", struct.pack("<f", float(value)))[0]
+    except (OverflowError, struct.error):
+        return math.copysign(math.inf, float(value))
+
+
+def _unit_agility(state: RuntimeState, unit_name: str) -> int:
+    """Mirror Unit.agility and Pilot.agility, including boss delegation."""
+    unit = state.units.get(unit_name)
+    if unit is None:
+        raise ValueError(f"live Unit {unit_name!r} is not loaded")
+
+    pilot_unit = unit
+    if unit.boss_unit_name is not None:
+        pilot_unit = state.units.get(unit.boss_unit_name)
+        if pilot_unit is None:
+            raise ValueError(
+                f"Unit {unit_name!r} references unloaded boss Unit "
+                f"{unit.boss_unit_name!r}"
+            )
+
+    pilot_name = pilot_unit.pilot_name
+    if pilot_name is None:
+        return 0
+    pilot = state.pilots.get(pilot_name)
+    if pilot is None:
+        raise ValueError(
+            f"Unit {unit_name!r} resolves to unloaded Pilot {pilot_name!r}"
+        )
+    base = pilot.ability.agility
+    if isinstance(base, bool) or not isinstance(base, int) or not -32768 <= base <= 32767:
+        raise ValueError(f"Pilot {pilot_name!r} agility is not a signed 16-bit value")
+
+    pp8 = active_pp_level(state, pilot_name, 8)
+    product = base * pp8
+    # Native signed integer division truncates toward zero.
+    pp_bonus = (abs(product) // 5) * (-1 if product < 0 else 1)
+    return base + pp_bonus
+
+
+def _remaining_turn(state: RuntimeState, unit_name: str) -> float:
+    """Mirror Unit.remainingTurn: float32((10000 - actionGauge) / agility)."""
+    unit = state.units.get(unit_name)
+    if unit is None:
+        raise ValueError(f"live Unit {unit_name!r} is not loaded")
+    gauge = _float32(unit.action_gauge, f"{unit_name}.actionGauge")
+    distance = _float32(10000.0 - gauge, f"{unit_name}.remainingTurn numerator")
+    agility = _unit_agility(state, unit_name)
+    if agility == 0:
+        if distance == 0.0:
+            return math.nan
+        return math.copysign(math.inf, distance)
+    return _float32_ieee(distance / float(agility))
+
+
+def _unit_time_elapsed(
+    state: RuntimeState, unit_name: str, elapsed: float
+) -> tuple[float, float, int | None]:
+    """Mirror Unit.timeElapsed: action gauge rises; positive stay time falls."""
+    unit = state.units.get(unit_name)
+    if unit is None:
+        raise ValueError(f"live Unit {unit_name!r} is not loaded")
+    gauge = _float32(unit.action_gauge, f"{unit_name}.actionGauge")
+    stay = _float32(unit.stay_until_time, f"{unit_name}.stayUntilTime")
+    tick = _float32_ieee(elapsed)
+    agility = _unit_agility(state, unit_name)
+
+    tick_times_agility = _float32_ieee(tick * float(agility))
+    gauge_after = _float32_ieee(gauge + tick_times_agility)
+
+    move_pattern = unit.move_pattern
+    stay_after = stay
+    if stay > 0.0:
+        stay_after = _float32_ieee(stay - tick)
+        if not stay_after > 0.0:
+            stay_after = 0.0
+            if move_pattern == 5:
+                move_pattern = 1
+
+    return gauge_after, stay_after, move_pattern
+
+
+def select_next_active_unit(state: RuntimeState) -> ActiveUnitSelectionReport:
+    """Mirror native player-presence check, active-unit ordering and time step.
+
+    liveUnits is sorted in place using Unit.compareActionOrder:. The selected
+    Unit remainingTurn becomes GameStage.timeTick, is added to stageTime, and
+    is passed as an NSNumber to Unit.timeElapsed: for every live Unit.
+    """
+    stage = state.stage
+    if not isinstance(stage.live_units, list):
+        raise ValueError("GameStage.liveUnits must be a list")
+    names = list(stage.live_units)
+    if any(not isinstance(name, str) or not name for name in names):
+        raise ValueError("GameStage.liveUnits contains an invalid Unit name")
+
+    has_player_pilot = False
+    for name in names:
+        unit = state.units.get(name)
+        if unit is None:
+            raise ValueError(f"GameStage.liveUnits references unloaded Unit {name!r}")
+        if unit.pilot_name is None:
+            continue
+        pilot = state.pilots.get(unit.pilot_name)
+        if pilot is None:
+            raise ValueError(
+                f"live Unit {name!r} references unloaded Pilot {unit.pilot_name!r}"
+            )
+        if type(pilot.player_controlled) is not bool:
+            raise ValueError(
+                f"Pilot {pilot.name!r} player-controlled state is unknown"
+            )
+        has_player_pilot = has_player_pilot or pilot.player_controlled
+
+    if not has_player_pilot:
+        stage.is_game_over = True
+
+    stage_over = bool(
+        stage.next_scenario_name is not None
+        or stage.ending_name is not None
+        or stage.is_game_over is True
+        or (stage.stop_command or 0) != 0
+    )
+    if stage_over:
+        return ActiveUnitSelectionReport(
+            active_unit=None,
+            ordered_units=tuple(names),
+            remaining_turn=None,
+            time_tick=stage.time_tick,
+            stage_time=stage.stage_time,
+            game_over=stage.is_game_over is True,
+            stage_over=True,
+        )
+
+    if not names:
+        raise ValueError("GameStage has no live Units but is not marked stage-over")
+
+    values = {name: _remaining_turn(state, name) for name in names}
+
+    def compare_names(left: str, right: str) -> int:
+        left_time = values[left]
+        right_time = values[right]
+        if left_time < right_time:
+            return -1
+        if left_time > right_time:
+            return 1
+        return (left > right) - (left < right)
+
+    ordered = sorted(names, key=cmp_to_key(compare_names))
+    selected = ordered[0]
+    elapsed = _float32_ieee(values[selected])
+    old_stage_time = _float32(stage.stage_time, "GameStage.stageTime")
+    new_stage_time = _float32_ieee(old_stage_time + elapsed)
+
+    updates = {
+        name: _unit_time_elapsed(state, name, elapsed)
+        for name in ordered
+    }
+
+    stage.live_units[:] = ordered
+    stage.active_unit = selected
+    stage.time_tick = elapsed
+    stage.stage_time = new_stage_time
+    for name, (action_gauge, stay_until_time, move_pattern) in updates.items():
+        unit = state.units[name]
+        unit.action_gauge = action_gauge
+        unit.stay_until_time = stay_until_time
+        unit.move_pattern = move_pattern
+
+    return ActiveUnitSelectionReport(
+        active_unit=selected,
+        ordered_units=tuple(ordered),
+        remaining_turn=elapsed,
+        time_tick=elapsed,
+        stage_time=new_stage_time,
+        game_over=stage.is_game_over is True,
+        stage_over=False,
+    )
+
+
+def wait_for_turn_finished_signal(state: RuntimeState) -> bool:
+    """Nonblocking readiness check for the native condition wait."""
+    if type(state.stage.turn_finished_condition_signaled) is not bool:
+        raise ValueError("GameStage turnFinishedCondition predicate is unknown")
+    return state.stage.turn_finished_condition_signaled
+
+
+def apply_signaled_finish_turn_effects(
+    state: RuntimeState,
+) -> FinishTurnUnitEffects | None:
+    """Run the already reconstructed finishTurn Unit tail only after signal."""
+    if not wait_for_turn_finished_signal(state):
+        return None
+    return apply_finish_turn_unit_effects(state)
