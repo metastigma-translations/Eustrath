@@ -18,7 +18,7 @@ try:
     from tools.if_conditions import evaluate_condition
     from tools.movement_path import reconstruct_backpointer_path
     from tools.mobility_map import MobilityMap, build_mobility_map, build_unit_placement_grid
-    from tools.unit_info import find_unit_info
+    from tools.unit_info import find_unit_info_for_instance_name
     from tools.unit_movement_stats import calculate_unit_movement_stats, calculate_mobility, calculate_movement_type, resolve_unit_info
     from tools.event_dispatch import EVENT_CONDITION_IDS, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
@@ -28,7 +28,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from if_conditions import evaluate_condition
     from movement_path import reconstruct_backpointer_path
     from mobility_map import MobilityMap, build_mobility_map, build_unit_placement_grid
-    from unit_info import find_unit_info
+    from unit_info import find_unit_info_for_instance_name
     from unit_movement_stats import calculate_unit_movement_stats, calculate_mobility, calculate_movement_type, resolve_unit_info
     from event_dispatch import EVENT_CONDITION_IDS, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
 
@@ -291,7 +291,7 @@ class HeadlessScenarioRuntime:
 
         # Exact native UnitInfo definitions are available for the original
         # model names. Custom scenario aliases remain explicit via unit_info_name.
-        if find_unit_info(unit.unit_info_name or unit.name) is not None:
+        if find_unit_info_for_instance_name(unit.unit_info_name or unit.name) is not None:
             resolve_unit_info(unit)
 
         # GameStage.mountPilot:onUnit: calls Unit.reset, fillHP, fillEnergy.
