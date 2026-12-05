@@ -73,8 +73,6 @@ class UnitMovementStatsTests(unittest.TestCase):
         )
 
     def test_native_model_name_lookup_accepts_hyphen_instance_suffix(self):
-
-    def test_native_model_name_lookup_accepts_hyphen_instance_suffix(self):
         self.assertEqual(find_unit_info_for_instance_name("Scout-1").model_name, "Scout")
         self.assertEqual(
             find_unit_info_for_instance_name("Scout Altered-3").model_name,

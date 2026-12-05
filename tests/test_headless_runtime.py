@@ -696,8 +696,6 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertEqual(len(optimus_events), 1)
 
     def test_upgrade_transforms_all_three_native_eligible_unitinfo_ids(self):
-
-    def test_upgrade_transforms_all_three_native_eligible_unitinfo_ids(self):
         for unit_name, expected_model, expected_index in (
             ("Tianerx", "Super Tianerx", 1),
             ("Huben Draknir", "Super Huben Draknir", 3),
