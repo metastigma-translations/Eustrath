@@ -199,6 +199,30 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertIn("second_branch", runtime.state.flags)
         self.assertNotIn("sys_preserveevent", runtime.state.flags)
         self.assertEqual(runtime.state.stage.event_set, [first])
+    def test_process_kill_uses_native_event_order_and_updates_unit_collections(self):
+        source = "<begin 1>\n#when $unit(Enemy) killing $unit(Hero), save $flag(killing_seen)\n#when $unit(Enemy) killed $unit(Hero), save $flag(killed_seen)\n#when $unit(Enemy) isdestroyed, save $flag(destroyed_seen)\n<end 1>\n"
+        doc = parse_scenario(source, "process-kill.txt")
+        runtime = HeadlessScenarioRuntime()
+        runtime.state.unit("Hero")
+        runtime.state.unit("Enemy")
+        runtime.state.stage.live_units = ["Hero", "Enemy"]
+        registration = runtime.execute_section(doc, "1")
+        self.assertIsNone(registration.stopped_at)
+
+        killed = runtime.process_kill_with_subject_object(doc, "Hero", "Enemy")
+        self.assertTrue(killed.completed, killed.pre_kill_flush.diagnostics)
+        self.assertIn("killing_seen", runtime.state.flags)
+        self.assertNotIn("killed_seen", runtime.state.flags)
+        self.assertEqual(runtime.state.stage.destroyed_units, ["Enemy"])
+        self.assertEqual(runtime.state.stage.live_units, ["Hero"])
+        self.assertEqual([event["predicate"] for event in runtime.state.scene_events if event.get("type") == "event_matched"], ["killed"])
+        self.assertEqual([event["unit"] for event in runtime.state.scene_events if event.get("type") == "native_effect_requested"], ["Enemy"])
+
+        post_kill_flush = runtime.flush_scene_events(doc)
+        self.assertTrue(post_kill_flush.completed, post_kill_flush.diagnostics)
+        self.assertIn("killed_seen", runtime.state.flags)
+        self.assertIn("destroyed_seen", runtime.state.flags)
+        self.assertEqual(runtime.state.stage.event_set, [])
     def test_stage_over_clears_scene_event_queue_without_dispatch(self):
         doc = parse_scenario("<begin 1>\n<end 1>\n")
         runtime = HeadlessScenarioRuntime()
