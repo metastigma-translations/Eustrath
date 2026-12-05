@@ -1,6 +1,8 @@
-"""Portable records for fields confirmed in Eustrath Objective-C runtime metadata.
+"""Platform-neutral state schema recovered from Objective-C runtime metadata.
 
-This is a schema, not a simulator. Unknown initial values remain None.
+This is a data model, not a simulator. Optional values are intentionally None
+until a scenario command or recovered game rule provides them; no assumed
+initial gameplay values are invented here.
 """
 from __future__ import annotations
 
@@ -38,6 +40,7 @@ class PilotAbility:
 @dataclass
 class PilotState:
     name: str
+    template_name: str | None = None
     pilot_id: int | None = None
     ability: PilotAbility = field(default_factory=PilotAbility)
     level: int | None = None
@@ -49,6 +52,8 @@ class PilotState:
     script_attributes: dict[str, str] = field(default_factory=dict)
     outburst: bool | None = None
     kill_count: int | None = None
+    all_pp_used: bool | None = None
+    is_placeholder: bool = False
 
 
 @dataclass
@@ -90,17 +95,22 @@ class UnitState:
     equipped_item: str | None = None
     stored_item: str | None = None
     action_gauge: float | None = None
-    attack_type: str | None = None
-    attack_preference: str | None = None
-    move_pattern: str | None = None
+    attack_type: int | None = None
+    attack_preference: int | None = None
+    move_pattern: int | None = None
     target: UnitTarget = field(default_factory=UnitTarget)
     animating: bool | None = None
     movement_type_as_boss: int | None = None
     boss_unit_name: str | None = None
     relative_position_to_boss: Position | None = None
     visible: bool | None = None
+    # Raw scenario assignments are retained until each attribute's runtime
+    # type and side effects have been verified against the original.
     script_attributes: dict[str, str] = field(default_factory=dict)
     script_item_refs: list[str] = field(default_factory=list)
+    is_placeholder: bool = False
+    reset_invocations: int = 0
+    appear_invocations: int = 0
 
 
 @dataclass
@@ -140,7 +150,16 @@ class GameStageState:
     is_resuming: bool | None = None
     is_final_stage: bool | None = None
     stop_command: int | None = None
+    off_stage_units: list[str] = field(default_factory=list)
     live_units: list[str] = field(default_factory=list)
+    destroyed_units: list[str] = field(default_factory=list)
+    ally_units: list[str] = field(default_factory=list)
+    ally_pilots: list[str] = field(default_factory=list)
+    departed_units: list[str] = field(default_factory=list)
+    departed_pilots: list[str] = field(default_factory=list)
+    # Event descriptors added by the scenario interpreter. The headless core
+    # stores these records but does not evaluate/flush them yet.
+    event_set: list[dict[str, object]] = field(default_factory=list)
     item_bag: list[str] = field(default_factory=list)
     active_unit: str | None = None
     active_weapon: int | None = None
@@ -162,11 +181,13 @@ class RuntimeState:
     scene_events: list[dict[str, object]] = field(default_factory=list)
 
     def unit(self, name: str) -> UnitState:
+        """Return/create a named unit record without imposing game defaults."""
         if name not in self.units:
             self.units[name] = UnitState(name=name)
         return self.units[name]
 
     def pilot(self, name: str) -> PilotState:
+        """Return/create a named pilot record without imposing game defaults."""
         if name not in self.pilots:
             self.pilots[name] = PilotState(name=name)
         return self.pilots[name]

@@ -1,106 +1,155 @@
 # ScriptInterpreter semantics — evidence-backed first pass
 
-This is an evidence-backed command registry and data schema, not a completed game interpreter. It combines syntax found in all 57 decoded scenario files with retained Objective-C runtime metadata from the supplied ARMv7 executable. Dialogue and complete scenario files are not included in Git.
+This document records command behavior that can be supported by both the decoded scenario files and retained Objective-C runtime metadata in the supplied ARMv7 executable. It is intentionally not a complete interpreter specification. The new semantic layer creates typed command records and validates observed argument shapes; it does not execute game rules.
 
-## Coverage
+## Evidence base
 
-- 57 decoded scenarios
-- 516 matched sections
-- 5,821 active directives
-- 53 observed directive spellings
-- zero structural or argument-shape diagnostics in the current strict pass
-- 258 #if and 258 #endif directives; 30 #elseif and 68 #else branches
+The first-pass scan uses all 57 decoded scenario files. The structural parser found 516 sections and 5,821 active directives. The semantic pass resolves all known command shapes without diagnostics. Full scenario text is kept outside Git.
 
-The only deliberately unresolved directive spelling is #endchaat (one occurrence). It is preserved as an unresolved token rather than silently rewritten to #endchat. The 356 records reported without a dedicated handler are the #else, #elseif, and #endif structural markers.
+The executable retains a `ScriptInterpreter` class with dedicated methods such as `setCommand`, `mountCommand`, `boardCommand`, `moveCommand`, `attackCommand`, `whenStatement`, and `ifStatement`. `GameStage`, `Unit`, and `Pilot` retain the runtime methods and fields summarized below. The class and method names are direct metadata; interpretation of individual arguments is separately qualified where needed.
 
-## Command signatures confirmed by scenario data and runtime metadata
+## Command operations
 
-| Directive | ScriptInterpreter handler | Observed shape | Runtime evidence |
+| Script directive | ScriptInterpreter handler | Observed payload shape | Runtime method evidence |
 |---|---|---|---|
-| #set | setCommand | $unit(...) or $pilot(...), then optional position/attribute/item refs | Unit.setAttribute:value:withInterpreter:; Unit also exposes position/item setters |
-| #appear | appearCommand | one unit or pilot ref | GameStage.unitAppear |
-| #disappear | disappearCommand | one unit ref | GameStage.unitDisappear |
-| #mount | mountCommand | unit + pilot | GameStage.mountPilot:onUnit: |
-| #board | boardCommand | unit + pilot | GameStage.boardPassenger:onUnit: |
-| #dismount | dismountCommand | pilot | GameStage.dismountPilot |
-| #join / #depart | joinCommand / departCommand | pilot | GameStage.pilotJoin / pilotDepart |
-| #move | moveCommand | unit + position, or unit + unit | GameStage.unit:moveToCell: / unit:moveToUnit: |
-| #attack | attackCommand | unit + unit + weapon + hit | GameStage.unitAttack:opponent:weapon:damage: |
-| #place | placeCommand | unit + unit | GameStage.unit:placeNearUnit: |
-| #save / #delete | saveFlagCommand / deleteFlagCommand | flag | GameStage.addFlag: / removeFlag: |
-| #earn | earnCommand | one or more item refs | GameStage.addItem: / addItems: |
-| #resurrect | resurrectCommand | unit | GameStage.resurrectUnit: |
-| #when | whenStatement | predicate expression plus , go N | GameStage event collector methods |
-| #if | ifStatement | nested reference/predicate expression | Unit.isAttribute:value:withInterpreter: exists; truth semantics not yet established |
+| `#set` | `setCommand` | `$unit(...)` or `$pilot(...)`, followed by optional `$pos(...)`, `$attr(...)`, `$item(...)`, or other references | `Unit.setAttribute:value:withInterpreter:`; Unit also exposes `setEquippedItem:` and `setCellPosition:` |
+| `#appear` | `appearCommand` | one `$unit(...)` or `$pilot(...)` | `GameStage.unitAppear` |
+| `#disappear` | `disappearCommand` | one `$unit(...)` | `GameStage.unitDisappear` |
+| `#mount` | `mountCommand` | `$unit(...) $pilot(...)` | `GameStage.mountPilot:onUnit:` |
+| `#board` | `boardCommand` | `$unit(...) $pilot(...)` | `GameStage.boardPassenger:onUnit:` |
+| `#dismount` | `dismountCommand` | one `$pilot(...)` | `GameStage.dismountPilot` |
+| `#join` | `joinCommand` | one `$pilot(...)` | `GameStage.pilotJoin` |
+| `#depart` | `departCommand` | one `$pilot(...)` | `GameStage.pilotDepart` |
+| `#move` | `moveCommand` | `$unit(...) $pos(x y)` or `$unit(...) $unit(...)` | `GameStage.unit:moveToCell:`, `GameStage.unit:moveToUnit:` |
+| `#attack` | `attackCommand` | `$unit(...) $unit(...) $weapon(n) $hit(n)` | `GameStage.unitAttack:opponent:weapon:damage:` |
+| `#place` | `placeCommand` | two `$unit(...)` references | `GameStage.unit:placeNearUnit:` |
+| `#save` | `saveFlagCommand` | one `$flag(...)` | `GameStage.addFlag:` |
+| `#delete` | `deleteFlagCommand` | one `$flag(...)` | `GameStage.removeFlag:` |
+| `#earn` | `earnCommand` | one or more `$item(...)` references | `GameStage.addItem:`, `GameStage.addItems:` |
+| `#resurrect` | `resurrectCommand` | one `$unit(...)` | `GameStage.resurrectUnit:` |
+| `#when` | `whenStatement` | event expression followed by `, go N` | `GameStage` event-collection methods |
+| `#if` | `ifStatement` | reference-based predicate expression | `Unit.isAttribute:value:withInterpreter:` is present; full truth semantics remain open |
 
-Other observed directives are registered by their original ScriptInterpreter handler names and command families in tools/scenario_semantics.py. The command payload remains preserved as source text.
+The argument order in the scenario payload is preserved exactly. The Objective-C selectors are recorded as runtime evidence, not used to silently reorder arguments in the parser.
 
-## #set attribute vocabulary observed in the 57 files
+For `#attack`, the script token is `$hit(n)`, while the retained GameStage selector is `unitAttack:opponent:weapon:damage:`. Scenario examples include `-1`, `0`, `1`, `10`, `3800`, and `7500`. The selector makes a damage-related parameter plausible, but the token name and values alone do not prove the sentinel meanings; no hit/miss or damage behavior is implemented from these examples.
 
-Counts are uses, not declarations of the complete accepted domain.
+## Observed command frequencies and variants
 
-| Attribute | Uses | Observed values / form |
+| Directive | Count | Observed reference signature / notes |
 |---|---:|---|
-| ablevel | 887 | integer-like values, observed range 1–95 |
-| movepattern | 462 | nomovement; nearenemy; mincostenemy; stayuntil N; specificunit NAME; specificregion x y w h |
-| maxhp | 189 | integer-like; includes negative values |
-| wpower | 110 | integer-like |
-| armor | 70 | integer-like |
-| will | 65 | integer-like; includes negative values |
-| barrier | 49 | integer-like |
-| power | 49 | integer-like |
-| side | 42 | ally / enemy |
-| attacktype | 31 | fearless / meek / reasonable |
-| bossunit | 29 | another unit identifier |
-| hpisbelow | 18 | integer-like threshold also used in conditions |
-| minhp | 17 | integer-like |
-| attackpreference | 13 | passive / allout / restricted |
-| control | 11 | ai / user |
-| mobility | 6 | integer-like |
-| abwill | 4 | integer-like |
-| equipable | 2 | false |
-| maxen, actcount, hp, repairmodule | 4 combined | integer-like |
+| `set` | 1,461 | 1,445 unit targets and 16 pilot targets; position/attribute/item modifiers vary |
+| `appear` | 1,308 | 1,293 unit refs; 15 pilot refs |
+| `mount` | 882 | unit + pilot |
+| `board` | 2 | unit + pilot |
+| `join` | 21 | pilot |
+| `depart` | 4 | pilot |
+| `dismount` | 4 | pilot |
+| `disappear` | 48 | unit |
+| `move` | 9 | 5 unit + position; 4 unit + unit |
+| `attack` | 10 | unit + unit + weapon + hit |
+| `earn` | 45 | one or more item refs; includes names with apostrophes |
+| `save` / `delete` | 71 / 12 | flag |
+| `wait` | 13 | time |
+| `messagebox` | 33 | region |
+| `fieldexplode` | 1 | position |
 
-The parser stores each attribute as name plus raw value. In particular, movepattern is a compound value and is not converted into a guessed enum/struct. The observed enum-like strings are not treated as closed enums until setter behavior is confirmed.
+The `#set` parser splits `$attr(name=value)` into an attribute name and raw value, but deliberately does not convert values into integers, enums, booleans, or movement-pattern structs. For example, `movepattern=specificregion 6 25 2 2` is preserved as one raw value. This matters because the same attribute mechanism accepts scalar and compound values.
+
+### Observed `#set` attribute vocabulary
+
+The inventory below is derived from all 57 decoded files. Counts are occurrences, not proof of the engine's full accepted value domain. Unknown values must remain legal in the parser until the original setter's implementation is understood.
+
+| Attribute | Occurrences | Values / observed form |
+|---|---:|---|
+| `ablevel` | 887 | integer-like values, 1–95 in the observed files |
+| `movepattern` | 462 | `nomovement`, `nearenemy`, `mincostenemy`, `stayuntil N`, `specificunit NAME`, `specificregion x y w h` |
+| `maxhp` | 189 | integer-like; includes negative values |
+| `wpower` | 110 | integer-like |
+| `armor` | 70 | integer-like |
+| `will` | 65 | integer-like; includes negative values |
+| `barrier` | 49 | integer-like |
+| `power` | 49 | integer-like |
+| `side` | 42 | `ally` or `enemy` |
+| `attacktype` | 31 | `fearless`, `meek`, `reasonable` |
+| `bossunit` | 29 | another unit's identifier |
+| `hpisbelow` | 18 | integer-like threshold used in predicates |
+| `minhp` | 17 | integer-like |
+| `attackpreference` | 13 | `passive`, `allout`, `restricted` |
+| `control` | 11 | `ai` or `user` |
+| `mobility` | 6 | integer-like |
+| `abwill` | 4 | integer-like |
+| `equipable` | 2 | `false` |
+| `maxen` | 1 | integer-like |
+| `actcount` | 1 | integer-like |
+| `hp` | 1 | integer-like |
+| `repairmodule` | 1 | integer-like |
+
+The `movepattern` field is not a single scalar: its payload contains a mode name and, depending on the mode, one or more additional values. The parser therefore stores every assignment as `(name, raw_value)` and does not coerce it. Likewise, `ablevel` values in the scripts range across many integers; the name alone does not establish whether the setter expects a level, a percentage, or a derived combat statistic.
+
+Values such as `side=ally`, `attacktype=fearless`, and `control=ai` demonstrate that not every attribute is numeric. These literal domains are recorded as observed values, not yet as closed enums.
 
 ## Event triggers
 
-There are 317 active #when directives:
+There are 317 active `#when` directives across the 57 scenarios:
 
-| Predicate spelling | Uses | Runtime metadata method |
+| Predicate spelling | Count | Runtime metadata corroboration |
 |---|---:|---|
-| provokedwith | 132 | GameStage.collectProvokedWithSubject:object: |
-| isdestroyed | 68 | GameStage.collectDestroyed |
-| killing | 47 | GameStage.collectKillingWithSubject:object: |
-| timeelapsed | 29 | GameStage.timeElapsed |
-| foughtwith | 26 | GameStage.collectFoughtWithSubject:object: |
-| attacked | 11 | GameStage.collectAttackedWithSubject:object: |
-| moved | 2 | GameStage.collectMovedWithUnit:toCell: |
-| foughtwithdb | 1 | unresolved spelling |
-| isdestoryed | 1 | unresolved spelling |
+| `provokedwith` | 132 | `collectProvokedWithSubject:object:` |
+| `isdestroyed` | 68 | `collectDestroyed` |
+| `killing` | 47 | `collectKillingWithSubject:object:` |
+| `timeelapsed` | 29 | `timeElapsed` |
+| `foughtwith` | 26 | `collectFoughtWithSubject:object:` |
+| `attacked` | 11 | `collectAttackedWithSubject:object:` |
+| `moved` | 2 | `collectMovedWithUnit:toCell:` |
+| `foughtwithdb` | 1 | unresolved spelling |
+| `isdestoryed` | 1 | unresolved spelling |
 
-The semantic layer extracts subject, predicate, optional object, and the go N target. It does not decide event flushing order or whether the two misspellings are accepted by the original runtime.
+The semantic parser extracts subject, predicate, optional object, and the `go N` target. It does not decide when events are flushed, whether events are queued or immediate, or whether the two rare misspellings are accepted aliases by the original runtime.
 
-Stage43 and Stage46 each contain an active go 2 target without an active section 2. They remain reported observations, not strict parser failures, and are not rewritten.
+Two scenario-level cross-reference observations remain unresolved: `Stage43` and `Stage46` contain an active `go 2` target without an active numeric section `2`. These are reported as data observations, not strict parser errors, and are not rewritten.
 
-## Runtime state schema
+## Conditional expressions
 
-tools/runtime_state.py contains platform-neutral records for fields visible in Objective-C metadata:
+The parser verifies nested `#if` / `#elseif` / `#else` / `#endif` structure. The 57 files contain 258 `#if`, 30 `#elseif`, 68 `#else`, and 258 `#endif` directives.
 
-- Unit: name, upgrade/stat fields, HP/energy, minimum HP, repair module, pilot/passenger, weapon count/ammo, attack adjustment, map/position, timing, equipped/stored items, action gauge, attack type/preference, movement pattern, target (unit/position/region), animation, boss relationship and relative position.
-- Pilot: ID, ability tuple, level, experience, will power, faction, player-control state, linked unit, outburst state and kill count.
-- GameStage: scenario/title, map filenames, BGM, win/lose conditions, phase, next stage/ending, game/resume/final flags, command stop state, live units, item bag, active/opponent units and weapons, attack area, moved/attacked/repaired flags, battle.
-- Battle: attacker/opponent and weapons, attack/counter result records.
+The condition payload may include `$unit`, `$pilot`, `$flag`, and `$attr` references, the words `is` and `not`, and comma/colon separators. The disassembly confirms a dedicated `ifStatement` method and the Unit attribute query method `isAttribute:value:withInterpreter:`. The exact grouping, short-circuit order, and boolean meaning of comma/colon and trailing `not` have not yet been established. The semantic layer therefore preserves the full token sequence and does not evaluate conditions.
 
-Unknown initial values remain None. This schema does not invent initial HP, movement, damage, AI, or event timing.
+## Runtime state schema recovered from metadata
 
-## Important unresolved semantics
+The new `tools/runtime_state.py` defines optional platform-neutral data records for the fields visible in the Objective-C metadata. Optional properties remain `None` until initialized by a verified game rule.
 
-1. Full #if precedence and the meaning of comma, colon, is, and not.
-2. Runtime types and side effects of every #set attribute.
-3. Event queue/flush ordering and missing-section behavior.
-4. The meaning of #hit values. Scenario examples include -1, 0, 1, 10, 3800, and 7500; the selector parameter is named damage:, but sentinel behavior is not established.
-5. The special runtime behavior of #endchaat, #foughtwithdb, and #isdestoryed.
-6. Command preconditions and side effects beyond the observed call signatures.
+### Unit
 
-No gameplay command is executed by these tools. This is a safe foundation for implementing a deterministic headless state machine only after the remaining rules are verified against the executable.
+The original Unit class retains fields/properties for name, base unit information, upgrades, current HP/energy, minimum HP, repair module, pilot, passenger, weapon count/data/ammo, attack adjustment, map, sprite, cell position, stay-until time, equipped/stored items, action gauge, attack type/preference, move pattern, target (unit/position/region), animation state, boss movement type, boss unit, and relative position to boss. It also exposes methods for combat stats, movement, appearance, destruction, upgrade, and item handling.
+
+### Pilot
+
+The original Pilot class retains pilot ID, ability data, level, experience, will power, faction, player-control state, linked unit, will-power change, PP-related arrays, outburst state, and kill count.
+
+### GameStage
+
+The original GameStage class retains scenario name, stage title, map-image/map-data filenames, BGM name, win/lose condition strings, phase, next scenario name, ending name, game-over/resume/final-stage flags, stop-command state, live units, item bag, active/opponent units and weapons, attack area, moved/attacked/repaired flags, map, battle, and screen state. It also exposes the flag, inventory, pilot/unit lifecycle, movement, combat, and event-collection methods referenced above.
+
+The Python records model these fields only. They are not yet a simulation and do not invent initial HP, movement, attack, AI, or event-timing rules.
+
+## Remaining unknowns before a real interpreter
+
+1. Formal grammar and types for each `$attr` value, including enum and compound movement-pattern forms.
+2. Full `#if` operator precedence and boolean semantics.
+3. Event registration timing, event queue ordering, and edge cases for missing targets.
+4. Exact effects and preconditions for each `#set` modifier and each unit/pilot lifecycle command.
+5. The meaning of the `$hit` argument values, especially sentinel values such as `-1`.
+6. Whether rare misspellings are tolerated by the original dispatcher or are unreachable legacy script lines.
+
+The next implementation milestone is to recover these rules from method bodies and cross-check each rule against scenario patterns before adding any executable state transition.
+
+## Additional native command-body evidence
+
+### `#ignite`
+
+A scan of the 57 decoded scenarios found 43 `#ignite` directives: 42 use a `$unit(...)` reference and one uses a `$pilot(...)` reference. The retained method body confirms that `ScriptInterpreter.igniteCommand` dispatches through `GameStage.unitIgnite:`. The stage method checks an internal `execute:` gate before invoking `Unit.doIgnite`. The `Unit.doIgnite` body calls `makeVisible`, `setEffect:` with effect ID `19`, and the engine wait-time helper. The gate's runtime decision and the visual/timing effects are not reproduced by the headless runtime; it records an effect request only.
+
+### `#when` registration
+
+The `ScriptInterpreter.whenStatement` body constructs an event object and assigns its `subject`, `condition`, `object`, `action`, and `argument` fields, then sends it to `GameStage.addEvent:`. The `GameStage.addEvent:` body inserts the object into the stage's `eventSet`. This confirms that event declarations are registered as stage-owned event objects; it does not, by itself, establish condition-matching or event-flush order. The headless runtime stores a dialogue-free descriptor in its `event_set` and does not evaluate or dispatch it.

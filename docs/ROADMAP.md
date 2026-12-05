@@ -1,1 +1,64 @@
-62dfb2e16790b59b8cc9ba43e077a34cfa5cf90d
+# Reconstruction roadmap
+
+## Stage 0 — preserve and characterize the evidence
+
+- [x] Inventory the supplied archive.
+- [x] Identify the original executable architecture and linked Apple frameworks.
+- [x] Reproduce `.isn` decryption from the original executable's key and block behavior.
+- [x] Verify all 57 scenario files decode to UTF-8 and match the original recovery results byte-for-byte.
+- [x] Validate the field-map shape and tile alphabet across 55 maps.
+- [x] Inventory the 42 NIB files and their external asset references.
+- [ ] Record hashes and provenance for every investigated input file.
+
+**Exit condition:** a clean checkout can inspect original map inputs and independently decode every original scenario file.
+
+## Stage 1 — formalize the data formats
+
+- [x] Document the observed `.isn` section structure, directive spellings, and reference forms.
+- [x] Build a parser that reports source locations and preserves unknown directives and text lines.
+- [x] Register observed command handlers, common argument shapes, and event collector selectors.
+- [x] Add a platform-neutral `GameStage` / `Unit` / `Pilot` / `Battle` state schema from Objective-C metadata.
+- [x] Add dialogue-free structural and semantic inventories.
+- [ ] Formalize all command-specific value types, dialogue metadata, and conditional expression semantics.
+- [ ] Build an asset-reference index from NIBs and scenario metadata.
+
+**Exit condition:** command-specific parsers are deterministic, tested, and do not require the original iOS frameworks. The structural and semantic first pass is complete; runtime evaluation remains ongoing.
+
+## Stage 2 — reconstruct the headless game core
+
+- [x] Define initial portable records for units, pilots, battle, and stage state from runtime metadata.
+- [x] Implement the verified pilot join and unit/pilot mount relationships.
+- [x] Implement the verified opening setup subset of `#set`, including position and stored-item handling; retain other attribute values without guessing setter behavior.
+- [x] Implement `#appear` collection/PP transitions without rendering.
+- [x] Record `#ignite` effect requests without simulating the native effect gate, rendering, or timing.
+- [x] Register `#when` event descriptors in the stage event set without evaluating or flushing them.
+- [ ] Recover and implement remaining `#set` attribute setter side effects.
+- [ ] Implement `#if` expression evaluation and conditional branch selection.
+- [ ] Reconstruct event dispatch, matching, queue/flush ordering, and target-section transitions.
+- [ ] Model map cells, equipment definitions, teams, and verified initial stage state.
+- [ ] Reconstruct movement/pathfinding and terrain constraints.
+- [ ] Reconstruct combat resolution, turn order, and battle state transitions.
+- [ ] Add deterministic replay logs and regression tests for known scenario slices.
+
+**Current checkpoint:** the Stage01 opening setup section processes 37 commands, constructs 8 live units, and registers 6 event descriptors. It is not a playable mission: conditions, event firing, combat, AI, visuals, and turn progression remain unimplemented.
+
+**Exit condition:** at least one complete early mission runs headlessly with deterministic state transitions and regression coverage.
+
+## Stage 3 — desktop prototype
+
+- [ ] Choose rendering and audio backends based on recovered requirements.
+- [ ] Add keyboard, mouse, and controller input.
+- [ ] Render maps, units, menus, dialogue, and battle effects.
+- [ ] Add save/load with a versioned portable save format.
+- [ ] Build and test on Windows and Linux.
+
+**Exit condition:** a playable desktop prototype runs a complete early mission, with missing original art/audio clearly marked.
+
+## Stage 4 — Android
+
+- [ ] Add Android lifecycle, filesystem, audio, and input adapters.
+- [ ] Add touch controls and scalable UI layout.
+- [ ] Reuse the same game core and content pipeline.
+- [ ] Validate suspend/resume, save integrity, and device performance.
+
+**Exit condition:** the desktop-tested mission runs on Android without a separate gameplay implementation.
