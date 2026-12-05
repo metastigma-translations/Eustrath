@@ -45,7 +45,7 @@
 - [x] Implement the verified attribute-qualified Unit conditions `hpisbelow` and `levelisabove` using native HP/maxHP and mounted-pilot getters.
 - [x] Implement the verified Unit `side` conditional using mounted `Pilot.faction` and the native comparison values; preserve its distinct mapping from the `#set side` setter.
 - [x] Implement the observed `$pilot(...) is $attr(side=ally)` conditional path through native `GameStage.pilotIsAlly:` roster membership.
-- [ ] Implement wildcard unit nouns in `#if` and verify whether any remaining noun variants are used.
+- [x] Verify `#if` Unit references use exact `GameStage.unitIsLive:` membership only; wildcard-looking values remain false and do not use the `#when` `Noun.matchesUnit:` path.
 - [x] Implement the verified paired-event, destruction, moved-event, and timeelapsed registration collectors with queue de-duplication.
 - [x] Reconstruct `sceneEvents` flush ordering, `go N` / `save $flag(...)` actions, and `sys_preserveevent` retention.
 - [x] Connect the verified `processKillWithSubject:object:` / `killedUnit:` callback order to pair and destruction event collection.
