@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from tools.runtime_state import AttackResult, RuntimeState
+from tools.combat_calculation import AttackCalculation, roll_critical_with_weapon
 from tools.unit_movement_stats import calculate_armor, calculate_max_hp
 from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
 
@@ -231,4 +232,90 @@ def roll_critical_with_weapon(
         critical_ratio=ratio,
         die_roll=die_roll,
         critical=ratio > die_roll,
+    )
+
+
+def attack_result_against_unit(
+    state: RuntimeState,
+    attacker_unit_name: str,
+    defender_unit_name: str,
+    calculation: AttackCalculation,
+    die_roll: int,
+) -> AttackResult:
+    """Mirror Unit(Battle).attackResultAgainstUnit:withWeapon:calculation:.
+
+    Native caller semantics: this method is reached only after the separate
+    hit-chance roll has succeeded. It rolls critical independently, selects
+    the normal or critical damage channel, calls defender Unit.adjustedHP:
+    with the negative selected damage, and creates a 0x30-byte AttackResult.
+
+    The seven AttackCalculation words are first copied to AttackResult
+    offsets +0x14..+0x2c. The selected pre-mitigation damage word is then
+    written to +0x20. A deterministic die_roll is injected for reproducible
+    tests; this method does not perform the hit roll or mutate live Unit HP.
+    """
+    if not isinstance(calculation, AttackCalculation):
+        raise ValueError("calculation must be a native AttackCalculation value")
+    if calculation.attacker_unit_name != attacker_unit_name:
+        raise ValueError("AttackCalculation attacker does not match the requested attacker")
+    if calculation.defender_unit_name != defender_unit_name:
+        raise ValueError("AttackCalculation defender does not match the requested defender")
+    if (
+        isinstance(calculation.weapon_index, bool)
+        or not isinstance(calculation.weapon_index, int)
+        or not 0 <= calculation.weapon_index < len(OPTIMUS_TIANERX_WEAPONS)
+    ):
+        raise ValueError("AttackCalculation weapon index is invalid")
+    for field_name in (
+        "normal_damage",
+        "critical_damage",
+        "hit_chance",
+        "native_word_0x0c",
+        "native_word_0x10",
+        "effective_barrier",
+        "weapon_flag_0x3c",
+    ):
+        _require_int32(getattr(calculation, field_name), f"AttackCalculation.{field_name}")
+
+    critical_roll = roll_critical_with_weapon(
+        state,
+        attacker_unit_name,
+        defender_unit_name,
+        calculation.weapon_index,
+        die_roll,
+    )
+    selected_damage = (
+        calculation.critical_damage
+        if critical_roll.critical
+        else calculation.normal_damage
+    )
+    selected_pre_mitigation = (
+        calculation.native_word_0x10
+        if critical_roll.critical
+        else calculation.native_word_0x0c
+    )
+    selected_damage = _require_int32(selected_damage, "selected AttackCalculation damage")
+    selected_pre_mitigation = _require_int32(
+        selected_pre_mitigation, "selected pre-mitigation damage"
+    )
+    result_hp = adjusted_hp(state, defender_unit_name, -selected_damage)
+    result_hp = _require_int32(result_hp, "AttackResult.hp")
+
+    return AttackResult(
+        damage=selected_damage,
+        hp=result_hp,
+        # Native result is zeroed before calculation; battle finish code fills
+        # experience/level later.
+        experience=0,
+        level=0,
+        hit=True,
+        critical=critical_roll.critical,
+        destroyed=result_hp <= 0,
+        native_word_0x14=calculation.normal_damage,
+        native_word_0x18=calculation.critical_damage,
+        native_word_0x1c=calculation.hit_chance,
+        native_word_0x20=selected_pre_mitigation,
+        native_word_0x24=calculation.native_word_0x10,
+        native_word_0x28=calculation.effective_barrier,
+        native_word_0x2c=calculation.weapon_flag_0x3c,
     )

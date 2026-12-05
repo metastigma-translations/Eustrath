@@ -3,6 +3,7 @@ import unittest
 from tools.attack_result import (
     adjusted_hp,
     adjust_attack_result_to_damage,
+    attack_result_against_unit,
     critical_ratio_with_weapon,
     roll_critical_with_weapon,
 )
@@ -11,6 +12,9 @@ from tools.runtime_state import (
 )
 from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
 from tools.unit_movement_stats import resolve_unit_info
+from tools.combat_calculation import calculate_attack_with_weapon
+from tools.runtime_state import Position
+from tools.validate_maps import FieldTypeGrid
 
 
 class AttackResultAdjustmentTests(unittest.TestCase):
@@ -231,6 +235,113 @@ class CriticalCalculationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             roll_critical_with_weapon(state, attacker.name, defender.name, 0, 100)
 
+
+
+class AttackResultCalculationConsumerTests(unittest.TestCase):
+    def make_state(self):
+        state = RuntimeState()
+        attacker = UnitState(name="Tianerx Optimus")
+        attacker.unit_info_name = "Tianerx Optimus"
+        attacker.weapon_info_set = "tianerx_optimus"
+        attacker.num_weapons = len(OPTIMUS_TIANERX_WEAPONS)
+        attacker.attack_adjust = 17
+        attacker.ammo = (9, 8, 7, 6, 5, -1, 0)
+        attacker.pilot_name = "Attacker Pilot"
+        attacker.cell_position = Position(0, 0)
+        resolve_unit_info(attacker)
+        state.units[attacker.name] = attacker
+        state.pilots[attacker.pilot_name] = PilotState(
+            name=attacker.pilot_name,
+            ability=PilotAbility(
+                offense_power=115, defense_power=99, accuracy=117,
+                dexterity=120, agility=111, wave_power=125,
+                initial_will_power=113, min_critical=5, pilot_exp=500,
+            ),
+            level=11,
+            will_power=113,
+            pp_levels=(2, 1, 2, 0, 1, 1, 0, 0, 0, 2, 0, 0, 1, 0, 0),
+            pp_flags=(1,) * 15,
+        )
+        defender = UnitState(name="Defender")
+        defender.unit_info_name = "Inishiard"
+        defender.pilot_name = "Defender Pilot"
+        defender.cell_position = Position(1, 0)
+        defender.current_hp = 2500
+        defender.min_hp = 0
+        resolve_unit_info(defender)
+        state.units[defender.name] = defender
+        state.pilots[defender.pilot_name] = PilotState(
+            name=defender.pilot_name,
+            ability=PilotAbility(
+                offense_power=80, defense_power=90, accuracy=100,
+                dexterity=92, agility=85, wave_power=94,
+                initial_will_power=91, min_critical=1, pilot_exp=300,
+            ),
+            level=8,
+            will_power=91,
+            pp_levels=(0, 0, 1, 2, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+            pp_flags=(1,) * 15,
+        )
+        grid = FieldTypeGrid("<test>", 2, 1, (1, 1))
+        calculation = calculate_attack_with_weapon(
+            state, attacker.name, defender.name, 0, grid
+        )
+        return state, attacker, defender, calculation
+
+    def test_noncritical_path_selects_normal_channel_and_native_tail_words(self):
+        state, attacker, defender, calculation = self.make_state()
+        before_hp = defender.current_hp
+        before_ammo = attacker.ammo
+        result = attack_result_against_unit(
+            state, attacker.name, defender.name, calculation, 99
+        )
+        self.assertFalse(result.critical)
+        self.assertTrue(result.hit)
+        self.assertEqual(result.damage, calculation.normal_damage)
+        self.assertEqual(result.native_word_0x20, calculation.native_word_0x0c)
+        self.assertEqual(result.native_word_0x14, calculation.normal_damage)
+        self.assertEqual(result.native_word_0x18, calculation.critical_damage)
+        self.assertEqual(result.native_word_0x1c, calculation.hit_chance)
+        self.assertEqual(result.native_word_0x24, calculation.native_word_0x10)
+        self.assertEqual(result.native_word_0x28, calculation.effective_barrier)
+        self.assertEqual(result.native_word_0x2c, calculation.weapon_flag_0x3c)
+        self.assertEqual(result.hp, adjusted_hp(state, defender.name, -result.damage))
+        self.assertEqual(defender.current_hp, before_hp)
+        self.assertEqual(attacker.ammo, before_ammo)
+        self.assertEqual((result.experience, result.level), (0, 0))
+
+    def test_critical_path_selects_critical_channel_and_selected_raw_word(self):
+        state, attacker, defender, calculation = self.make_state()
+        result = attack_result_against_unit(
+            state, attacker.name, defender.name, calculation, 0
+        )
+        self.assertTrue(result.critical)
+        self.assertEqual(result.damage, calculation.critical_damage)
+        self.assertEqual(result.native_word_0x20, calculation.native_word_0x10)
+        self.assertEqual(result.native_word_0x24, calculation.native_word_0x10)
+        self.assertTrue(result.hit)
+
+    def test_zero_hp_is_marked_destroyed_without_mutating_current_hp(self):
+        state, attacker, defender, calculation = self.make_state()
+        defender.current_hp = 0
+        result = attack_result_against_unit(
+            state, attacker.name, defender.name, calculation, 99
+        )
+        self.assertEqual(result.hp, 0)
+        self.assertTrue(result.destroyed)
+        self.assertEqual(defender.current_hp, 0)
+
+    def test_mismatched_calculation_and_unknown_hp_fail_closed(self):
+        state, attacker, defender, calculation = self.make_state()
+        with self.assertRaises(ValueError):
+            attack_result_against_unit(
+                state, "Different attacker", defender.name, calculation, 99
+            )
+        defender.current_hp = None
+        with self.assertRaises(ValueError):
+            attack_result_against_unit(
+                state, attacker.name, defender.name, calculation, 99
+            )
 
 if __name__ == "__main__":
     unittest.main()
