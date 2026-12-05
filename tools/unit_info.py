@@ -1,9 +1,8 @@
 """Static UnitInfo records extracted from the original ARMv7 executable.
 
-Each record is 0x30 bytes: two NSString pointers followed by ten 32-bit
-integers. The named fields below are verified from UnitInfo's struct layout;
-the final two integers are preserved as auxiliary values until their consumers
-are fully mapped.
+Each 0x30-byte record is: modelName NSString*, unique elemental-type
+NSString*, elementalType int, six UnitStats ints, movementType int, one
+currently uninterpreted auxiliary int, and unitId int.
 """
 from __future__ import annotations
 
@@ -13,9 +12,9 @@ from dataclasses import dataclass
 @dataclass(frozen=True)
 class UnitInfo:
     index: int
-    name: str
-    element: str | None
-    unit_id: int
+    model_name: str
+    elemental_type_string: str | None
+    elemental_type: int
     max_hp: int
     max_energy: int
     armor: int
@@ -24,7 +23,7 @@ class UnitInfo:
     mobility: int
     movement_type: int
     auxiliary_0: int
-    auxiliary_1: int
+    unit_id: int
 
 
 _ROWS = (
@@ -77,10 +76,10 @@ UNIT_INFOS: tuple[UnitInfo, ...] = tuple(
     UnitInfo(index, *row) for index, row in enumerate(_ROWS)
 )
 UNIT_INFO_BY_NAME: dict[str, UnitInfo] = {
-    info.name: info for info in UNIT_INFOS
+    info.model_name: info for info in UNIT_INFOS
 }
 
 
 def find_unit_info(name: str) -> UnitInfo | None:
-    """Find an exact native UnitInfo name; no prefix/alias guesses."""
+    """Find an exact native UnitInfo modelName; no prefix/alias guesses."""
     return UNIT_INFO_BY_NAME.get(name)
