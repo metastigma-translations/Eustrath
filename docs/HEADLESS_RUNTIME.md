@@ -286,6 +286,12 @@ The native method starts at ARMv7 `0x27ccc`. It performs two result-consumer cal
 
 `apply_battle_scene_results(...)` models this exact order and returns separate primary/counter application records. Four tests cover the negative sentinel, the zero-damage counter branch, the reverse attacker/target order, and an unknown counter-result word. It stops before the later `GameStage` `setDidAttack:` / `signalTurnFinished` calls because the native Battle flag guarding that branch has not yet been named and reconstructed.
 
+### Native Pilot battle PP use: `Pilot.battlePPUsed`
+
+The native method starts at ARMv7 `0xbc7c` and sends `clearPPFlags:count:` with the integer vector at data address `0x90584` and count `9`. The exact nine indices are `[0, 1, 2, 3, 4, 6, 9, 12, 14]`; they are not the continuous range `0..8`. `Pilot.clearPPFlags:count:` clears each corresponding byte in the 15-entry PP flag array and does not change `ppLevel`. All supplied indices are within the native 0..14 range.
+
+`pilot_battle_pp_used(...)` mirrors this leaf using `PILOT_BATTLE_PP_USED_INDICES`; `clear_pilot_pp_flags(...)` validates the complete flag array and index vector before mutation. Three focused tests cover the exact slot vector, preservation of PP levels and untouched flags, and fail-closed malformed input. This helper is not yet invoked by a full headless `Battle.finishBattle` operation.
+
 **Boundary:** this closes only the result-consumer call order after the battle scene. The earlier `Battle.finishBattle` event collection, Pilot experience display, temp item/will updates, PP use and temporary action-PP consumption are not yet reconstructed as one operation; neither is scenario `#attack` integration.
 
 ### Native effective Pilot PP
