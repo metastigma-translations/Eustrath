@@ -2441,6 +2441,10 @@ class PrimaryBattleAttackCompositionTests(unittest.TestCase):
         defender.pilot_name = defender_pilot.name
 
         runtime.state.stage.active_unit = attacker.name
+        runtime.state.stage.active_weapon = 0
+        runtime.state.stage.did_attack = True
+        runtime.state.stage.did_move = False
+        runtime.state.stage.did_repair = False
         runtime.state.stage.battle = BattleState(
             attack_unit=attacker.name,
             attack_weapon=0,
