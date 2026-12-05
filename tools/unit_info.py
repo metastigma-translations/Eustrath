@@ -81,5 +81,21 @@ UNIT_INFO_BY_NAME: dict[str, UnitInfo] = {
 
 
 def find_unit_info(name: str) -> UnitInfo | None:
-    """Find an exact native UnitInfo modelName; no prefix/alias guesses."""
+    """Find an exact native UnitInfo modelName."""
     return UNIT_INFO_BY_NAME.get(name)
+
+
+def find_unit_info_for_instance_name(name: str) -> UnitInfo | None:
+    """Mirror Unit.initWithName: exact match, then modelName + hyphen prefix.
+
+    The original scans Unit.modelNames in table order and accepts instance
+    names beginning with a model name followed by a hyphen (for example
+    Scout-1). It stores the complete supplied instance name on Unit.
+    """
+    exact = UNIT_INFO_BY_NAME.get(name)
+    if exact is not None:
+        return exact
+    for info in UNIT_INFOS:
+        if name.startswith(info.model_name + "-"):
+            return info
+    return None
