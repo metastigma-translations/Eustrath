@@ -13,7 +13,7 @@ class MovementPathTests(unittest.TestCase):
         grid[1 * 4 + 0] = 1
         grid[1 * 4 + 1] = 2
         grid[1 * 4 + 2] = 2
-        grid[2 * 4 + 2] = 4
+        grid[2 * 4 + 2] = 3
 
         path = reconstruct_backpointer_path(grid, 4, 3, (0, 1), (2, 2))
         self.assertEqual(path, [
@@ -50,7 +50,7 @@ class MovementPathTests(unittest.TestCase):
     def test_rejects_cycles_and_wrong_origin_marker(self):
         grid = bytearray(3 * 1)
         grid[0] = 1
-        grid[1] = 3  # predecessor x+1 points to cell 2
+        grid[1] = 4  # predecessor x+1 points to cell 2
         grid[2] = 2  # predecessor x-1 points back to cell 1
         with self.assertRaisesRegex(ValueError, "cycle"):
             reconstruct_backpointer_path(grid, 3, 1, (0, 0), (2, 0))
