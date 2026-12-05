@@ -32,7 +32,7 @@ try:
     from tools.unit_equipment import unequip_item
     from tools.validate_maps import parse_field_type_grid
     from tools.event_dispatch import EVENT_CONDITION_IDS, UnsupportedEventMatch, _unit_is_enemy, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
-    from tools.turn_progression import ActiveUnitSelectionReport, FinishTurnUnitEffects, select_next_active_unit, wait_for_turn_finished_signal, apply_signaled_finish_turn_effects
+    from tools.turn_progression import ActiveUnitSelectionReport, FinishTurnUnitEffects, TurnStartReport, prepare_active_unit_turn, select_next_active_unit, wait_for_turn_finished_signal, apply_signaled_finish_turn_effects
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from runtime_state import RuntimeState, UnitState, PilotState, Position, AttackResult, BattleState
     from attack_result import apply_battle_scene_results, BattleSceneResultsApplication
@@ -54,7 +54,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from unit_equipment import unequip_item
     from validate_maps import parse_field_type_grid
     from event_dispatch import EVENT_CONDITION_IDS, UnsupportedEventMatch, _unit_is_enemy, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
-    from turn_progression import ActiveUnitSelectionReport, FinishTurnUnitEffects, select_next_active_unit, wait_for_turn_finished_signal, apply_signaled_finish_turn_effects
+    from turn_progression import ActiveUnitSelectionReport, FinishTurnUnitEffects, TurnStartReport, prepare_active_unit_turn, select_next_active_unit, wait_for_turn_finished_signal, apply_signaled_finish_turn_effects
 
 
 @dataclass
@@ -1857,6 +1857,37 @@ class HeadlessScenarioRuntime:
                 "active_unit": report.active_unit,
                 "action_gauge_after": report.action_gauge_after,
             })
+        return report
+
+    def prepare_active_unit_turn(
+        self,
+        *,
+        auto_play_mode: bool | None = None,
+    ) -> TurnStartReport:
+        """Prepare native playATurn state and return its player/AI callback request.
+
+        This does not execute startPlayerTurn / runNonPlayerTurn. The caller
+        receives the exact selector request after EN recovery, temporary-PP
+        cleanup, action-flag reset, and turnFinishedCondition preparation.
+        """
+        report = prepare_active_unit_turn(
+            self.state,
+            auto_play_mode=auto_play_mode,
+        )
+        self.state.scene_events.append({
+            "type": "native_turn_dispatch_requested",
+            "method": "playATurn",
+            "active_unit": report.active_unit,
+            "pilot": report.pilot_name,
+            "selector": report.dispatch_selector,
+            "player_controlled": report.player_controlled,
+            "auto_play_mode": report.auto_play_mode,
+            "turn_pp_flags_cleared": list(report.turn_pp_flags_cleared),
+            "energy_before": report.became_active.current_energy_before,
+            "energy_recovery": report.became_active.energy_recovery,
+            "energy_after": report.became_active.current_energy_after,
+            "condition_prepared": report.wait_condition_prepared,
+        })
         return report
 
     def find_next_active_unit(self) -> ActiveUnitSelectionReport:
