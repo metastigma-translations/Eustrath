@@ -65,6 +65,10 @@ The script handler resolves a host Unit and passenger Pilot, then dispatches to 
 
 `ScriptInterpreter.resurrectCommand` resolves a normal Unit and calls `GameStage.resurrectUnit:`. The stage method acts only when the Unit is in `destroyedUnits`; it then adds the Unit to `offStageUnits` and removes it from `destroyedUnits`. It does not add the Unit to `liveUnits` or `Map.unitList`. A subsequent `#appear` performs the separate off-stage → live transition and calls `Map.appearUnit:`. Unknown Unit references or Units not in the destroyed collection are no-ops.
 
+### `#retreat`
+
+`ScriptInterpreter.retreatCommand` takes no references and calls `GameStage.retreatAllEnemies`. The native method snapshots `liveUnits`, filters the snapshot through `Unit.isEnemyUnit`, removes the resulting enemy array from `liveUnits`, unions it into `offStageUnits`, then asks the map to run `disappearUnit:` for each selected Unit on the main thread. `Unit.isEnemyUnit` classifies an unpiloted Unit as enemy; a piloted Unit delegates to `Pilot.isEnemy` (`faction != 0`). The headless operation preserves the snapshot/filter-before-mutation order, removes selected Units from `Map.unitList`, and records the disappearance requests without rendering animation. Unknown/missing pilot faction data fails closed before any collection is mutated.
+
 ### `#outburst $unit(name)`
 
 `ScriptInterpreter.outburstCommand` resolves a normal Unit and calls `GameStage.unitOutburst:`. The stage method checks the Unit against its map's `unitList`; only a Unit already attached to the map receives `Unit.doOutburst`. That method makes the Unit visible, requests effect ID 20, waits for the effect, and sends `setOutburst:YES` to the mounted Pilot. The headless implementation mirrors the visibility and Pilot outburst state and records the effect request. It does not render the effect or perform the native wait. An unpiloted Unit still becomes visible and requests the effect; the Objective-C nil-message to Pilot is a no-op.
