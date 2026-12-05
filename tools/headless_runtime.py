@@ -221,7 +221,7 @@ class HeadlessScenarioRuntime:
 
     SUPPORTED = {
         "join", "mount", "set", "earn", "upgrade", "enhance", "optimus", "appear", "ignite", "when", "save", "delete", "endchat",
-        "if", "elseif", "else", "endif", "move",
+        "if", "elseif", "else", "endif", "move", "outburst",
     }
 
     def __init__(
@@ -774,6 +774,46 @@ class HeadlessScenarioRuntime:
             f"native destination resolved to ({actual_destination.x}, {actual_destination.y}) "
             "but it is outside the Unit's reachable mobility map; no position change applied"
         )
+
+    def _apply_outburst(self, unit_name: str) -> str:
+        """Mirror GameStage.unitOutburst: and the logical Unit.doOutburst effects."""
+        unit = self.state.units.get(unit_name)
+        if unit is None:
+            raise ValueError(f"#outburst unit {unit_name!r} is not a loaded normal Unit")
+
+        # GameStage.unitOutburst: only calls Unit.doOutburst when the Unit is
+        # attached to the map. This checks native Map.unitList, not liveUnits.
+        if unit_name not in self.state.stage.map_units:
+            self.state.scene_events.append({
+                "type": "unit_outburst_ignored",
+                "unit": unit_name,
+                "reason": "unit is not in native Map.unitList",
+                "native_map_membership_gate": True,
+            })
+            return "native Map.unitList gate declined outburst; no Unit state changed"
+
+        # Unit.doOutburst makes the Unit visible, requests effect 20, waits
+        # for the animation, then sends setOutburst:YES to its Pilot.
+        # Apply the confirmed logical state only; no wait, renderer or sound.
+        unit.visible = True
+        pilot = self.state.pilots.get(unit.pilot_name) if unit.pilot_name else None
+        if unit.pilot_name and pilot is None:
+            raise ValueError(
+                f"unit {unit_name!r} references unloaded pilot {unit.pilot_name!r}"
+            )
+        if pilot is not None:
+            pilot.outburst = True
+
+        self.state.scene_events.append({
+            "type": "unit_outburst_requested",
+            "unit": unit_name,
+            "effect_id": 20,
+            "pilot": None if pilot is None else pilot.name,
+            "pilot_outburst_set": pilot is not None,
+            "visual_wait_simulated": False,
+            "effect_rendered": False,
+        })
+        return "Unit made visible; effect 20 requested; mounted Pilot.outburst set when present"
 
     def _apply_ignite(self, reference_kind: str, reference_name: str) -> str:
         # ScriptInterpreter resolves #ignite to a normal Unit and calls
@@ -1342,6 +1382,8 @@ class HeadlessScenarioRuntime:
                     detail = self._apply_disappear(refs[0].argument or "")
                 elif name == "ignite" and len(refs) == 1 and refs[0].name in {"unit", "pilot"}:
                     detail = self._apply_ignite(refs[0].name or "", refs[0].argument or "")
+                elif name == "outburst" and len(refs) == 1 and refs[0].name == "unit":
+                    detail = self._apply_outburst(refs[0].argument or "")
                 elif name in {"save", "delete"}:
                     if len(refs) != 1 or refs[0].name != "flag" or not refs[0].argument:
                         raise ValueError(f"#{name} requires exactly one non-empty $flag(...) reference")
@@ -1375,7 +1417,7 @@ class HeadlessScenarioRuntime:
                     status = "partial"  # Native state mutation is modeled; sprite/weapon presentation is not rendered.
                 if name in {"appear", "disappear"}:
                     status = "partial"  # Map membership changes are mirrored; animations are not rendered.
-                if name in {"ignite", "when", "move"}:
+                if name in {"ignite", "when", "move", "outburst"}:
                     status = "partial"  # Effects/events or movement animation/audio are not rendered.
                 report.executed.append(ExecutionRecord(section_label, node.line, name, status, detail))
             except (ValueError, KeyError) as exc:
