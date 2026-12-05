@@ -380,7 +380,7 @@ class HeadlessRuntimeTests(unittest.TestCase):
         pilot.pp_levels = tuple([9] + [4] * 14)
         pilot.pp_flags = (1,) * 15
         doc = parse_scenario(
-            "<begin 1>\n#mount $unit(Hero) $pilot(Luke)\n#appear $unit(Hero)\n<end 1>\n"
+            "<begin 1>\n#join $pilot(Luke)\n#mount $unit(Hero) $pilot(Luke)\n#appear $unit(Hero)\n<end 1>\n"
         )
         report = runtime.execute_section(doc, "1")
         self.assertIsNone(report.stopped_at)
