@@ -215,8 +215,18 @@ def apply_unit_attribute(
         value = raw_value.strip().lower()
         mapping = {"ally": 0, "enemy": 1}
         if value not in mapping:
-            raise ValueError(f"invalid side value {raw_value!r}")
-        unit.faction = mapping[value]
+            # The native setter returns without mutation for other values.
+            return True
+        if unit.pilot_name is None:
+            # Unit.setAttribute: sends setFaction: to Unit.pilot; nil messaging
+            # is a no-op in the original Objective-C runtime.
+            return True
+        pilot = state.pilots.get(unit.pilot_name)
+        if pilot is None:
+            raise ValueError(
+                f"unit {unit.name!r} references unloaded pilot {unit.pilot_name!r}"
+            )
+        pilot.faction = mapping[value]
         return True
 
     if key == "control":
