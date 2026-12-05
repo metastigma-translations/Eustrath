@@ -1,5 +1,9 @@
 # Reconstruction roadmap
 
+> **Cross-chat rule:** Read [`docs/PROJECT_STATUS.md`](PROJECT_STATUS.md) before resuming work. Every new/resumed session must report the overall port-completion percentage, the weighted stage breakdown, the current blockers, and the current PR/branch/CI state. Update the status snapshot after meaningful implementation milestones. The overall percentage must not be calculated from checkbox counts alone.
+
+The project-wide progress calculation and persistent handoff instructions live in [`docs/PROJECT_STATUS.md`](PROJECT_STATUS.md). The checklist below tracks individual reconstruction tasks; it is not itself the overall port-completion percentage.
+
 ## Stage 0 — preserve and characterize the evidence
 
 - [x] Inventory the supplied archive.
@@ -36,9 +40,9 @@
 - [x] Reconstruct the native `#outburst` Map.unitList gate, Unit visibility, effect-20 request, and mounted Pilot outburst state; omit visual wait/rendering.
 - [x] Reconstruct `#board` passenger Pilot boarding, replacement/detachment, and ally-roster propagation from an allied host.
 - [x] Reconstruct `#dismount` reciprocal Pilot/Unit links for primary pilots and passengers.
-- [x] Reconstruct `#resurrect` destroyedUnits → offStageUnits transition; require a separate `#appear` for liveUnits/Map.unitList insertion.
-- [x] Reconstruct `#retreat` enemy filtering via `Unit.isEnemyUnit`, liveUnits → offStageUnits transfer, and Map.disappearUnit requests.
-- [x] Reconstruct `#depart` Pilot/Unit departed-roster transfers and native `Unit.equipItem:nil` cleanup without dismounting or removing the Unit from Map.unitList.
+- [x] Reconstruct `#resurrect` destroyedUnits → offStageUnits transition; require a separate `#appear` to return to live/map state.
+- [x] Reconstruct `#retreat` enemy filtering via `Unit.isEnemyUnit`, liveUnits → offStageUnits transfer, and Map disappearance.
+- [x] Reconstruct `#depart` Pilot/Unit departed-roster transfers and native `Unit.equipItem:nil` cleanup without dismounting or removing the Unit from `Map.unitList`.
 - [x] Reconstruct `#bluewing` / `#movebluewing` WorldMapScreen selector chains as headless UI requests; preserve `$pos` coordinates without applying them to Units or pretending to render animation.
 - [x] Register `#when` event descriptors in the stage event set without evaluating or flushing them.
 - [ ] Audit remaining `#set` attributes against the executable, including the scenario-only `equipable` assignment which has no native setter selector/string, and any additional setter forms found in scenario assets.

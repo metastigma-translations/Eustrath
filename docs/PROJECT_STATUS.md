@@ -1,0 +1,78 @@
+# Eustrath — project status and cross-chat handoff
+
+**Status snapshot:** 2026-12-05  
+**Overall port completion:** **34% (weighted estimate)**  
+**Current development target:** headless game-core reconstruction, before the Windows/Linux desktop prototype  
+**Canonical roadmap:** [ROADMAP.md](ROADMAP.md)  
+**Runtime evidence and limitations:** [HEADLESS_RUNTIME.md](HEADLESS_RUNTIME.md)
+
+## Overall progress calculation
+
+The overall percentage measures progress toward a portable, playable game on the planned targets (Windows/Linux first, Android afterward). It is not the percentage of source-analysis tasks or unit tests completed.
+
+| Stage | Scope | Project weight | Stage completion | Weighted contribution |
+|---|---|---:|---:|---:|
+| 0 | Preserve and characterize original evidence | 5% | 86% | 4.3 points |
+| 1 | Formalize data formats and portable schemas | 10% | 75% | 7.5 points |
+| 2 | Reconstruct the headless game core | 40% | 55% | 22.0 points |
+| 3 | Windows/Linux desktop prototype | 30% | 0% | 0 points |
+| 4 | Android platform port | 15% | 0% | 0 points |
+| **Total** | | **100%** | | **33.8 → 34%** |
+
+Formula: sum(`stage weight × stage completion`). Round the final result to the nearest whole percentage point. Keep the stage weights fixed unless the project scope itself is deliberately revised; record any such change here and explain it.
+
+### Why Stage 2 is 55%, not the raw checklist ratio
+
+The roadmap currently has 36 of 42 Stage 2 checkboxes complete (about 86%). That is useful task tracking, but it overstates completion of the game core because checklist entries are not equal in size and do not prove that the systems work together as a playable mission.
+
+The Stage 2 estimate uses these functional work areas:
+
+| Headless-core work area | Stage 2 weight | Completion | Basis |
+|---|---:|---:|---|
+| Portable runtime state and native data tables | 10% | 100% | Core records and extracted UnitInfo, PilotInfo, item, upgrade-limit, weapon, and terrain data are present. |
+| Scenario parsing, conditionals, event collection and dispatch | 15% | 90% | Verified grammar, predicates, collectors, queue, flush, and actions are implemented; some noun/predicate/value forms remain unsupported. |
+| Unit, pilot, item, stat, and scenario state transitions | 20% | 95% | Many verified state transitions and derived getters are tested; remaining attributes and stage-specific state are not complete. |
+| Map, terrain, mobility, and logical movement | 15% | 80% | Native field costs, occupancy, queue order, path decoding, `#move`, and `#place` are modeled; additional collision/terrain and full integration remain. |
+| Combat, AI, real time, full turn loop, win/lose evaluation | 25% | 0% complete as an integrated subsystem | Damage/counterattack resolution, AI, clock production, remaining turn branches, and victory/defeat evaluation are not implemented. Some isolated finish-turn accounting and kill-event call sites do exist, but they do not make a combat loop. |
+| Complete early-mission integration and deterministic replay | 15% | 0% | The Stage01 opening setup is verified, but a complete mission has not yet been executed headlessly from start to win/lose with deterministic regression coverage. |
+
+These are explicit engineering estimates, not measured percentages emitted by the software. Raise them only when behavior is implemented and supported by original-binary evidence, focused tests, and integrated scenario validation. Do not count a parser or helper as a finished subsystem when its native caller, required branches, or end-to-end integration are still missing.
+
+## Current verified snapshot
+
+- Repository: [metastigma-translations/Eustrath](https://github.com/metastigma-translations/Eustrath)
+- Active PR: [#2 — Reconstruct native events and movement mechanics](https://github.com/metastigma-translations/Eustrath/pull/2)
+- Branch: `research/special-event-collectors`
+- Head at this snapshot: `be5fd733f80ade8eddf63a62c238f71ecd151387`
+- PR #2 is **open, Draft, and not merged**. PR #1 is merged.
+- Both CI events passed on the recorded head: push run [#47532069211](https://github.com/metastigma-translations/Eustrath/actions/runs/47532069211) and pull_request run [#47532073076](https://github.com/metastigma-translations/Eustrath/actions/runs/47532073076).
+- Each run executed 233 tests successfully and passed `python -m compileall -q tools tests`.
+- The current tested Stage01 slice processes its opening 37 commands, resolves 8 Unit instances and their mounted Pilots, creates 8 live/map Units, and registers 6 event descriptors. This is an opening-state pass, not a playable mission.
+
+The repository/PR/CI fields above are a snapshot. At the start of every resumed session, check the live branch head, PR state, and latest CI again; never assume these recorded values are still current.
+
+## Largest remaining blockers
+
+1. Reconstruct native attack and damage calculation, counters, weapon/ammo effects, destruction, and area attacks.
+2. Complete the turn loop, including time progression, action selection, remaining finish-turn branches, and event callbacks.
+3. Reconstruct AI, remaining map collision/terrain rules, and stage-specific setup/actions.
+4. Execute at least one complete early mission headlessly, with deterministic replay and regression tests.
+5. Build the Windows/Linux renderer, input/audio adapters, menus, save/load, and package a playable desktop mission.
+6. Add the Android lifecycle, touch/UI, storage, audio, and device validation layers on the shared core.
+
+These are project blockers, not a claim that every individual feature is equally large or must be implemented in this exact order. Continue to verify each native behavior before coding it.
+
+## Permanent rule for every new or resumed chat
+
+This section is intentionally written as a durable handoff instruction for future ChatGPT sessions and contributors.
+
+1. **Read this file first**, then `docs/ROADMAP.md` and the relevant sections of `docs/HEADLESS_RUNTIME.md`. Inspect the current GitHub branch, PR, latest commit, and CI before changing code.
+2. **Always report overall port completion at the start of the work update.** Include the date, one overall percentage, the five stage percentages, the active PR/branch state, and the biggest remaining blocker. Keep the report concise, but do not omit the breakdown.
+3. **Use the fixed weights above.** Calculate the overall score from stage completion, not the number of checkboxes, commits, files, tests, or PRs. Keep checklist completion as a separate metric.
+4. **Score functional completion, not code volume.** A subsystem is not complete merely because a parser/helper exists. Require verified behavior, focused tests, and scenario-level integration. Major missing functionality must keep the relevant stage estimate down.
+5. **Respect stage exit conditions.** Stage 2 is not complete until at least one complete early mission runs headlessly with deterministic state transitions and regression coverage. Stage 3 is not complete until a playable desktop mission runs on Windows and Linux. Stage 4 is not complete until the desktop-tested mission runs on Android with lifecycle, storage, input, and performance validation.
+6. **Update this file and the roadmap after meaningful progress.** Recalculate all stage scores when a meaningful milestone closes or a newly discovered gap changes scope. Record what changed and why any percentage moved; do not silently inflate or reset the baseline.
+7. **Preserve continuity.** Continue the existing PR/branch unless explicitly told otherwise; do not create duplicate PRs, do not merge without explicit instruction, and keep the PR description and project documentation aligned with the actual branch head and tests.
+8. **Be precise about limitations.** Separate binary-confirmed behavior, implemented behavior, test coverage, and unimplemented behavior. Never describe the game as playable until the applicable exit condition is actually met.
+
+**Next session opening line should contain:** `Overall port: 34% — Stage 0: 86%, Stage 1: 75%, Stage 2: 55%, Stage 3: 0%, Stage 4: 0% (weighted; 2026-12-05).`
