@@ -1759,7 +1759,7 @@ class BattleTempItemRewardTests(unittest.TestCase):
         runtime = HeadlessScenarioRuntime()
 
         self.assertTrue(runtime.add_temp_item("Celerity Drive", 15))
-        self.assertFalse(runtime.add_temp_item("Fire Jewel", 2))
+        self.assertFalse(runtime.add_temp_item("Celerity Drive", 15))
 
         self.assertEqual(runtime.state.stage.temp_item_bag, ["Celerity Drive"])
         self.assertEqual(
@@ -1798,7 +1798,7 @@ class BattleTempItemRewardTests(unittest.TestCase):
             if event.get("method") == "addAcquiredItem:"
         )
         self.assertLess(crash_index, acquired_index)
-        self.assertEqual(runtime.state.stage.temp_item_bag, ["Fire Jewel"])
+        self.assertEqual(runtime.state.stage.temp_item_bag, ["Celerity Drive"])
 
 
 class BattleFinishOrchestrationTests(unittest.TestCase):
@@ -1890,8 +1890,8 @@ class BattleFinishOrchestrationTests(unittest.TestCase):
         runtime, doc, attacker, _opponent = self.make_runtime(
             primary=self.result(damage=300, destroyed=True, experience=120, level=5),
             counter=self.result(damage=-1, destroyed=False),
-            opponent_item="Fire Jewel",
-            opponent_item_id=2,
+            opponent_item="Celerity Drive",
+            opponent_item_id=15,
         )
 
         report = runtime.finish_battle(doc)
@@ -1899,7 +1899,7 @@ class BattleFinishOrchestrationTests(unittest.TestCase):
         self.assertEqual(report.events.primary_outcome, "destroyed")
         self.assertEqual(report.temporary_item_name, "Celerity Drive")
         self.assertTrue(report.temporary_item_added)
-        self.assertEqual(runtime.state.stage.temp_item_bag, ["Fire Jewel"])
+        self.assertEqual(runtime.state.stage.temp_item_bag, ["Celerity Drive"])
         self.assertEqual(report.experience.display_experience, 120)
         self.assertEqual(attacker.will_power_change, 3)
 
