@@ -75,7 +75,7 @@ class HeadlessConditionalExecutionTests(unittest.TestCase):
         self.assertIsNotNone(report.stopped_at)
         self.assertEqual(report.stopped_at.command, "if")
         self.assertTrue(report.diagnostics)
-        self.assertIn("native-derived runtime state", report.diagnostics[0])
+        self.assertIn("no resolved runtime state", report.diagnostics[0])
 
     def test_bad_elseif_after_else_is_rejected_by_parser(self):
         _runtime, report = self.run_section(

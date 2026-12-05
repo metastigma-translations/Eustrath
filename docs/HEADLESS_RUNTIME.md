@@ -26,7 +26,7 @@ The native `Unit.reset` method has additional effects that are not fully reconst
 
 ### `#set $unit(name) ...`
 
-The native `ScriptInterpreter.setCommand` routes position, attribute and item references to `Unit.setCellPositionValue:`, `Unit.setAttribute:value:withInterpreter:`, and `Unit.storeItem:`. The headless runner applies positions and stores item references separately from equipment. Known scenario item names are resolved through `tools/item_info.py` to their native ItemInfo IDs (for example, `Fire Jewel` → item ID 2), retained as `stored_item_id`, and left distinct from `equipped_item`; a stored reference is not silently treated as an equipped item or granted equipment bonuses. `tools/unit_attributes.py` implements the verified setter paths for `maxhp`, `hp`, `maxen`, `mobility`, `armor`, `barrier`, `power`, `wpower`, `actcount`, `will`, `abwill`, `ablevel`, `attackpreference`, `attacktype`, `side`, `control`, `movepattern`, `bossunit`, `minhp`, and `repairmodule`. Native `maxhp` changes `UnitUpgrade.maxHP` and refills through the derived `Unit.maxHP` getter; it does not rewrite `UnitInfo.maxHP`. Native `hp` assigns the supplied current-HP value directly rather than applying a delta or clamping inside `Unit.adjustHP:`. Every assignment is also retained verbatim in `script_attributes`; unsupported attributes remain raw and cause the corresponding `#set` record to be reported as partial.
+The native `ScriptInterpreter.setCommand` routes position, attribute and item references to `Unit.setCellPositionValue:`, `Unit.setAttribute:value:withInterpreter:`, and `Unit.storeItem:`. The headless runner applies positions and stores item references separately from equipment. Known scenario item names are resolved through `tools/item_info.py` to their native ItemInfo IDs (for example, `Fire Jewel` → item ID 2), retained as `stored_item_id`, and left distinct from `equipped_item`; a stored reference is not silently treated as an equipped item or granted equipment bonuses. `tools/unit_attributes.py` implements the verified setter paths for `maxhp`, `hp`, `maxen`, `mobility`, `armor`, `barrier`, `power`, `wpower`, `actcount`, `will`, `abwill`, `ablevel`, `attackpreference`, `attacktype`, `side`, `control`, `movepattern`, `bossunit`, `minhp`, and `repairmodule`. Native `maxhp` changes `UnitUpgrade.maxHP` and refills through the derived `Unit.maxHP` getter; it does not rewrite `UnitInfo.maxHP`. Native `hp` assigns the supplied current-HP value directly rather than applying a delta or clamping inside `Unit.adjustHP:`. Every assignment is also retained verbatim in `script_attributes`; unsupported attributes remain raw and cause the corresponding `#set` record to be reported as partial. The scenario-only `equipable=false` assignment has no matching selector or attribute string in the executable and is not modeled as a native Unit field.
 
 ### Consumable upgrade limits
 
@@ -77,7 +77,7 @@ The ARMv7 `ScriptInterpreter.ifStatement` body dispatches the basic noun checks 
 
 The native expression scanner uses comma as AND and colon as OR. It folds the expression as it scans and short-circuits a false AND or true OR, so later terms are not evaluated after the result is determined. A postfix `not` negates its immediately preceding condition. The headless runtime implements those checks and executes nested conditional branches, including `#elseif` selection.
 
-Conditions qualified by `$attr(...)` are still rejected by the `#if` evaluator. Unit and pilot state now contains several of the underlying values (HP/maxHP, faction, pilot level), but the native predicate comparison and remaining attribute forms have not yet been connected to the evaluator. An unsupported active condition stops the section; an expression in an inactive parent branch is not evaluated.
+The verified Unit predicates `hpisbelow` and `levelisabove` are evaluated using native-derived state. `hpisbelow=N` compares `currentHP * 100 < maxHP * N` (strictly below, so equality is false); maxHP uses the full Unit getter including UnitInfo, UnitUpgrade, pilot level, and equipped-item bonuses. `levelisabove=N` compares the mounted Pilot's level strictly greater than N; a nil pilot contributes level 0. Unknown qualifiers, including the scenario typo `hpinsbelow`, and attribute qualifiers on non-Unit references remain unsupported. Wildcard unit nouns are still fail-closed. An unsupported active condition stops the section; short-circuited or inactive-branch expressions are not evaluated.
 
 ### `#when ... , go N`
 
@@ -178,10 +178,10 @@ The section completes without structural/runtime diagnostics. It leaves 8 units 
 
 ## Deliberately not executed yet
 
-- attribute-qualified and wildcard `#if` conditions;
+- wildcard unit nouns in `#if`;
 - real clock production and native generation of combat/destruction/movement callbacks;
 - `#move`, `#attack`, `#board`, `#dismount`, `#win`, and `#lose` gameplay effects;
-- still-unsupported `#set` attributes and all attribute-qualified `#if` predicates;
+- still-unsupported `#set` attributes and unrecognized `#if` qualifiers such as `hpinsbelow`;
 - dialogue layout, image/audio playback, map collision, pathfinding, AI, damage, turn progression, and victory/defeat evaluation.
 
-Paired, destruction, movement, and time collectors plus the verified `sceneEvents` flush, `go N` dispatch, `save $flag(...)`, and `sys_preserveevent` handling are implemented. Event-producing gameplay callbacks, real clock integration, combat, movement/pathfinding, and stage progression still require additional reconstruction. Attribute-qualified predicates, the remaining unsupported `#set` attributes, and other unverified commands remain fail-closed so later state cannot be mistaken for a faithful simulation.
+Paired, destruction, movement, and time collectors plus the verified `sceneEvents` flush, `go N` dispatch, `save $flag(...)`, and `sys_preserveevent` handling are implemented. Event-producing gameplay callbacks, real clock integration, combat, movement/pathfinding, and stage progression still require additional reconstruction. Wildcard unit nouns, unrecognized `#if` qualifiers such as `hpinsbelow`, the remaining unsupported `#set` attributes, and other unverified commands remain fail-closed so later state cannot be mistaken for a faithful simulation.
