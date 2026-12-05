@@ -218,6 +218,10 @@ class GameStageState:
     did_repair: bool | None = None
     # BooleanCondition predicate behind GameStage.turnFinishedCondition.
     turn_finished_condition_signaled: bool = False
+    # BooleanCondition predicate behind GameStage.userTouchCondition.
+    user_touch_condition_signaled: bool = False
+    turn_results_shown: bool = False
+    turn_presentation_completed: bool = False
     battle: BattleState | None = None
 
 
