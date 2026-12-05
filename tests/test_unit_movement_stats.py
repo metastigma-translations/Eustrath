@@ -4,11 +4,18 @@ import unittest
 
 from tools.item_info import ITEM_INFOS, SPECIAL_ITEM_ABILITY_INCREMENTS, item_increment_for_ability
 from tools.runtime_state import RuntimeState
+from tools.pilot_info import resolve_pilot_info
 from tools.unit_info import UNIT_INFOS, find_unit_info, find_unit_info_for_instance_name
 from tools.unit_movement_stats import (
     active_pp_level,
+    calculate_armor,
+    calculate_barrier,
+    calculate_max_energy,
+    calculate_max_hp,
     calculate_mobility,
     calculate_movement_type,
+    calculate_power,
+    is_mechanical_unit,
     calculate_unit_movement_stats,
     resolve_unit_info,
 )
@@ -92,6 +99,65 @@ class UnitMovementStatsTests(unittest.TestCase):
             ),
             (0, 0, 17, 0, 0, 0),
         )
+
+    def test_native_pilot_level_scales_non_mechanical_unit_stats(self):
+        state = RuntimeState()
+        unit = state.unit("Huben Draknir")  # UnitInfo ID 2: non-mechanical
+        pilot = state.pilot("Luke")
+        resolve_pilot_info(pilot)
+        pilot.level = 8
+        unit.pilot_name = pilot.name
+
+        self.assertFalse(is_mechanical_unit(state, unit.name))
+        self.assertEqual(calculate_max_hp(state, unit.name), 2380)
+        self.assertEqual(calculate_max_energy(state, unit.name), 148)
+        self.assertEqual(calculate_armor(state, unit.name), 50)
+        self.assertEqual(calculate_barrier(state, unit.name), 190)
+        self.assertEqual(calculate_power(state, unit.name), 12)
+
+    def test_native_pilot_level_scales_mechanical_unit_stats_differently(self):
+        state = RuntimeState()
+        unit = state.unit("Scout-1")  # UnitInfo ID 42: mechanical
+        pilot = state.pilot("Luke")
+        resolve_pilot_info(pilot)
+        pilot.level = 8
+        unit.pilot_name = pilot.name
+
+        self.assertTrue(is_mechanical_unit(state, unit.name))
+        self.assertEqual(calculate_max_hp(state, unit.name), 1640)
+        self.assertEqual(calculate_max_energy(state, unit.name), 108)
+        self.assertEqual(calculate_armor(state, unit.name), 230)
+        self.assertEqual(calculate_barrier(state, unit.name), 0)
+        self.assertEqual(calculate_power(state, unit.name), 5)
+
+    def test_equipment_increments_apply_to_native_stat_getters(self):
+        state = RuntimeState()
+        unit = state.unit("Huben Draknir")
+        pilot = state.pilot("Luke")
+        resolve_pilot_info(pilot)
+        pilot.level = 0
+        unit.pilot_name = pilot.name
+
+        unit.equipped_item = "Fire Jewel"
+        self.assertEqual(calculate_max_hp(state, unit.name), 2800)
+        unit.equipped_item = "Water Jewel"
+        self.assertEqual(calculate_max_energy(state, unit.name), 160)
+        unit.equipped_item = "Earth Jewel"
+        self.assertEqual(calculate_armor(state, unit.name), 100)
+        unit.equipped_item = "Air Jewel"
+        self.assertEqual(calculate_barrier(state, unit.name), 250)
+        unit.equipped_item = "Divine Jewel"
+        self.assertEqual(calculate_power(state, unit.name), 20)
+
+    def test_stored_item_reference_does_not_count_as_equipped_gear(self):
+        state = RuntimeState()
+        unit = state.unit("Huben Draknir")
+        unit.stored_item = "Fire Jewel"
+        unit.stored_item_id = 2
+        self.assertEqual(calculate_max_hp(state, unit.name), 2300)
+        self.assertIsNone(unit.equipped_item)
+
+    def test_mobility_combines_base_upgrade_and_active_pilot_pp_index_10(self):
 
     def test_mobility_combines_base_upgrade_and_active_pilot_pp_index_10(self):
         state = RuntimeState()

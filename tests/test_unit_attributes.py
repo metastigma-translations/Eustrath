@@ -19,23 +19,23 @@ class UnitAttributeTests(unittest.TestCase):
         self.assertIsNotNone(find_unit_info_for_instance_name(name))
         return state, unit
 
-    def test_maxhp_increases_base_stat_and_refills_hp(self):
+    def test_maxhp_increases_upgrade_not_unitinfo_base_and_refills_hp(self):
         state, unit = self.make_unit()
         unit.current_hp = 100
         self.assertTrue(apply_unit_attribute(state, unit, "maxhp", "250"))
-        self.assertEqual(unit.base_stats.max_hp, 2550)
+        self.assertEqual(unit.base_stats.max_hp, 2300)
+        self.assertEqual(unit.upgrades.max_hp, 250)
         self.assertEqual(unit.current_hp, 2550)
 
-    def test_hp_adjustment_clamps_between_zero_and_maxhp(self):
+    def test_hp_attribute_assigns_absolute_current_hp_without_delta_or_clamp(self):
         state, unit = self.make_unit()
-        unit.base_stats.max_hp = 2300
         unit.current_hp = 100
         self.assertTrue(apply_unit_attribute(state, unit, "hp", "150"))
-        self.assertEqual(unit.current_hp, 250)
+        self.assertEqual(unit.current_hp, 150)
         self.assertTrue(apply_unit_attribute(state, unit, "hp", "-500"))
-        self.assertEqual(unit.current_hp, 0)
+        self.assertEqual(unit.current_hp, -500)
         self.assertTrue(apply_unit_attribute(state, unit, "hp", "9999"))
-        self.assertEqual(unit.current_hp, 2300)
+        self.assertEqual(unit.current_hp, 9999)
 
     def test_maxen_adjusts_upgrade_and_refills_energy(self):
         state, unit = self.make_unit()
@@ -46,6 +46,21 @@ class UnitAttributeTests(unittest.TestCase):
         self.assertTrue(apply_unit_attribute(state, unit, "maxen", "-50"))
         self.assertEqual(unit.upgrades.max_energy, 0)
         self.assertEqual(unit.current_energy, 140)
+
+    def test_maxhp_refill_uses_pilot_level_and_equipped_item_getter(self):
+        state, unit = self.make_unit()
+        pilot = state.pilot("Luke")
+        resolve_pilot_info(pilot)
+        pilot.level = 8
+        unit.pilot_name = pilot.name
+        unit.equipped_item = "Fire Jewel"
+
+        self.assertTrue(apply_unit_attribute(state, unit, "maxhp", "100"))
+        self.assertEqual(unit.base_stats.max_hp, 2300)
+        self.assertEqual(unit.upgrades.max_hp, 100)
+        self.assertEqual(unit.current_hp, 2980)
+
+    def test_upgrade_attributes_add_and_clamp_at_zero(self):
 
     def test_upgrade_attributes_add_and_clamp_at_zero(self):
         state, unit = self.make_unit()

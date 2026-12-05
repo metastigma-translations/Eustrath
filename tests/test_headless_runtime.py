@@ -584,6 +584,82 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertIn("triggered", runtime.state.flags)
         self.assertEqual(runtime.state.stage.event_set, [])
 
+    def test_set_maxhp_uses_pilot_level_and_updates_upgrade_record(self):
+        runtime = HeadlessScenarioRuntime()
+        doc = parse_scenario(
+            "<begin 1>\n"
+            "#mount $unit(Tianerx) $pilot(Luke)\n"
+            "#set $unit(Tianerx) $attr(ablevel=8) $attr(maxhp=100)\n"
+            "<end 1>\n"
+        )
+        report = runtime.execute_section(doc, "1")
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        unit = runtime.state.units["Tianerx"]
+        self.assertEqual(unit.base_stats.max_hp, 2100)
+        self.assertEqual(unit.upgrades.max_hp, 100)
+        self.assertEqual(unit.current_hp, 2280)
+
+    def test_upgrade_command_advances_to_adjacent_unitinfo_record(self):
+        runtime = HeadlessScenarioRuntime()
+        doc = parse_scenario(
+            "<begin 1>\n"
+            "#mount $unit(Tianerx) $pilot(Luke)\n"
+            "#upgrade $unit(Tianerx)\n"
+            "<end 1>\n"
+        )
+        report = runtime.execute_section(doc, "1")
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        unit = runtime.state.units["Tianerx"]
+        self.assertEqual(unit.name, "Tianerx")
+        self.assertEqual(unit.model_name, "Super Tianerx")
+        self.assertEqual(unit.unit_info_name, "Super Tianerx")
+        self.assertEqual(unit.unit_info_index, 1)
+        self.assertEqual(unit.base_stats.max_hp, 3200)
+        self.assertEqual(unit.power_up, 2)
+        self.assertEqual(report.executed[-1].status, "partial")
+
+    def test_enhance_command_transforms_tianerx_and_decrements_known_weapon_count(self):
+        runtime = HeadlessScenarioRuntime()
+        runtime.state.unit("Tianerx").num_weapons = 6
+        doc = parse_scenario(
+            "<begin 1>\n"
+            "#mount $unit(Tianerx) $pilot(Luke)\n"
+            "#enhance $unit(Tianerx)\n"
+            "<end 1>\n"
+        )
+        report = runtime.execute_section(doc, "1")
+        self.assertIsNone(report.stopped_at)
+        transformed = runtime.state.units["Tianerx"]
+        self.assertEqual(transformed.model_name, "Super Tianerx")
+        self.assertEqual(transformed.power_up, 1)
+        self.assertEqual(transformed.num_weapons, 5)
+
+    def test_upgrade_rejects_non_native_id_and_repeat_without_stopping_section(self):
+        runtime = HeadlessScenarioRuntime()
+        doc = parse_scenario(
+            "<begin 1>\n"
+            "#mount $unit(Scout-1) $pilot(Scout)\n"
+            "#upgrade $unit(Scout-1)\n"
+            "#mount $unit(Tianerx) $pilot(Luke)\n"
+            "#upgrade $unit(Tianerx)\n"
+            "#upgrade $unit(Tianerx)\n"
+            "<end 1>\n"
+        )
+        report = runtime.execute_section(doc, "1")
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        self.assertEqual(runtime.state.units["Scout-1"].model_name, "Scout")
+        self.assertEqual(runtime.state.units["Tianerx"].model_name, "Super Tianerx")
+        self.assertEqual(runtime.state.units["Tianerx"].power_up, 2)
+        self.assertEqual(
+            [event["type"] for event in runtime.state.scene_events if event.get("type") == "unit_model_transformed"],
+            ["unit_model_transformed"],
+        )
+
+    def test_require_definitions_accepts_embedded_native_unit_and_pilot_records(self):
+
     def test_require_definitions_accepts_embedded_native_unit_and_pilot_records(self):
         runtime = HeadlessScenarioRuntime(allow_placeholders=False)
         doc = parse_scenario(

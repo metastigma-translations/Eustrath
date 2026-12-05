@@ -22,11 +22,30 @@ The headless implementation mirrors those state/collection changes.
 
 `Pilot.mountOnUnit:` maintains reciprocal `Pilot.unit` / `Unit.pilot` links and detaches the pilot from any prior unit. `GameStage.createOffStageUnit:` creates a unit by name, sets its map, and adds it to `offStageUnits`. `GameStage.createPilot:` allocates a Pilot with `initWithName:`. The executable contains embedded `UnitInfo` and Pilot tables, now extracted into `tools/unit_info.py` and `tools/pilot_info.py`. On first materialization, the headless runtime mirrors `Unit.initWithName:`: it checks an exact model name first, then a `modelName + "-"` prefix (for example, `Scout-2` resolves to `Scout`), while preserving the complete scenario instance name as the Unit key. It immediately attaches the static record and base stats rather than waiting for a later mount or stat getter. The native `Unit.initWithIndex:` zeroes all six integers in `UnitUpgrade`; the resolver now initializes all six upgrade slots to zero while preserving any explicitly recovered value. Exact pilot names resolve to PilotInfo records. Unknown model/pilot names still become explicitly marked placeholders when permitted. Repeated template-style pilot mounts receive distinct internal records; the original visible/template name is retained separately.
 
-The native `Unit.reset` method has additional internal effects that are not fully reconstructed. The runtime records that it was invoked, resolves any matching UnitInfo, then fills current HP/energy from the known base stats plus energy upgrades. It does not invent stats for an unknown model.
+The native `Unit.reset` method has additional effects that are not fully reconstructed, but its `fillHP` and `fillEnergy` calls now use the recovered native getters. HP and energy are filled from UnitInfo, all six UnitUpgrade fields, the mounted pilot's level, and the equipped item's corresponding ability increment. If required model or equipment data is unknown, the headless runtime leaves the refill unresolved rather than substituting a guessed base-only value.
 
 ### `#set $unit(name) ...`
 
-The native `ScriptInterpreter.setCommand` routes position, attribute and item references to `Unit.setCellPositionValue:`, `Unit.setAttribute:value:withInterpreter:`, and `Unit.storeItem:`. The headless runner applies positions and stores item references separately from equipment. Known scenario item names are resolved through `tools/item_info.py` to their native ItemInfo IDs (for example, `Fire Jewel` → item ID 2), retained as `stored_item_id`, and left distinct from `equipped_item`; a stored reference is not silently treated as an equipped item or granted equipment bonuses. `tools/unit_attributes.py` implements the verified setter paths for `maxhp`, `hp`, `maxen`, `mobility`, `armor`, `barrier`, `power`, `wpower`, `actcount`, `will`, `abwill`, `ablevel`, `attackpreference`, `attacktype`, `side`, `control`, `movepattern`, `bossunit`, `minhp`, and `repairmodule`. Every assignment is also retained verbatim in `script_attributes`; unsupported attributes remain raw and cause the corresponding `#set` record to be reported as partial.
+The native `ScriptInterpreter.setCommand` routes position, attribute and item references to `Unit.setCellPositionValue:`, `Unit.setAttribute:value:withInterpreter:`, and `Unit.storeItem:`. The headless runner applies positions and stores item references separately from equipment. Known scenario item names are resolved through `tools/item_info.py` to their native ItemInfo IDs (for example, `Fire Jewel` → item ID 2), retained as `stored_item_id`, and left distinct from `equipped_item`; a stored reference is not silently treated as an equipped item or granted equipment bonuses. `tools/unit_attributes.py` implements the verified setter paths for `maxhp`, `hp`, `maxen`, `mobility`, `armor`, `barrier`, `power`, `wpower`, `actcount`, `will`, `abwill`, `ablevel`, `attackpreference`, `attacktype`, `side`, `control`, `movepattern`, `bossunit`, `minhp`, and `repairmodule`. Native `maxhp` changes `UnitUpgrade.maxHP` and refills through the derived `Unit.maxHP` getter; it does not rewrite `UnitInfo.maxHP`. Native `hp` assigns the supplied current-HP value directly rather than applying a delta or clamping inside `Unit.adjustHP:`. Every assignment is also retained verbatim in `script_attributes`; unsupported attributes remain raw and cause the corresponding `#set` record to be reported as partial.
+
+## Native Unit stats and story transformations
+
+The six UnitUpgrade integers are ordered maxHP, maxEnergy, armor, barrier, power, and mobility. Unit.initWithIndex: zeroes the full 0x18-byte structure and initializes powerUp to 0. The adjustMaxHP:, adjustMaxEnergy:, adjustArmor:, adjustBarrier:, adjustPower:, and adjustMobility: methods add to the corresponding upgrade slot and clamp that slot at zero.
+
+The ARMv7 getters now resolve all six displayed combat stats:
+
+- maxHP = UnitInfo.maxHP + UnitUpgrade.maxHP + pilot.level * (isMechanicalUnit ? 30 : 10) + equippedItem.incrementForAbility:5
+- maxEnergy = UnitInfo.maxEnergy + UnitUpgrade.maxEnergy + pilot.level + equippedItem.incrementForAbility:6
+- armor = UnitInfo.armor + UnitUpgrade.armor + equippedItem.incrementForAbility:0 + (isMechanicalUnit ? pilot.level * 10 : 0)
+- barrier = UnitInfo.barrier + UnitUpgrade.barrier + equippedItem.incrementForAbility:1 + (isMechanicalUnit ? 0 : pilot.level * 5)
+- power = UnitInfo.power + UnitUpgrade.power + equippedItem.incrementForAbility:2 + (isMechanicalUnit ? 0 : ceil(pilot.level / 4))
+- mobility = UnitInfo.mobility + UnitUpgrade.mobility + equippedItem.incrementForAbility:3 + pilot.activePPLevel:10, unless bossUnit delegates mobility to its boss.
+
+Unit.isMechanicalUnit is the exact UnitInfo predicate unitId == 15 || unitId > 28. A missing pilot contributes level 0 through Objective-C nil messaging. Equipment bonuses come only from equippedItem; #set $item(...) stores a distinct storedItem reference and does not equip it.
+
+The #upgrade and #enhance commands are connected to the verified adjacent-record transformation. Native upgrade type 2 is accepted only for UnitInfo IDs 0, 2, and 12; enhancement type 1 is accepted only for ID 0. The operation advances the UnitInfo pointer by one 0x30-byte record, refreshes the model-derived base stats, and sets powerUp to 2 or 1. Enhancement also decrements numWeapons when that count is known. Scenario instance names and the six UnitUpgrade values are preserved. Model/sprite and weapon asset reloads are not rendered by the headless runtime, so these command records remain partial. The separate #optimus command has a different native weapon-array transformation and remains unsupported rather than being approximated.
+
+### `#appear $unit(name)`
 
 ### `#appear $unit(name)`
 
@@ -137,7 +156,7 @@ The section completes without structural/runtime diagnostics. It leaves 8 units 
 
 - attribute-qualified and wildcard `#if` conditions;
 - real clock production and native generation of combat/destruction/movement callbacks;
-- `#move`, `#attack`, `#board`, `#dismount`, `#win`, and `#lose` gameplay effects;
+- `#optimus`, `#move`, `#attack`, `#board`, `#dismount`, `#win`, and `#lose` gameplay effects;
 - still-unsupported `#set` attributes and all attribute-qualified `#if` predicates;
 - dialogue layout, image/audio playback, map collision, pathfinding, AI, damage, turn progression, and victory/defeat evaluation.
 
