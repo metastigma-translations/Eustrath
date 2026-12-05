@@ -108,12 +108,14 @@ class UnitState:
     attack_adjust: int | None = None
     map_name: str | None = None
     cell_position: Position | None = None
-    stay_until_time: float | None = None
+    # Zero-initialized by native Unit allocation until changed.
+    stay_until_time: float | None = 0.0
     equipped_item: str | None = None
     equipped_item_id: int | None = None
     stored_item: str | None = None
     stored_item_id: int | None = None
-    action_gauge: float | None = None
+    # Zero-initialized by native Unit allocation until changed.
+    action_gauge: float | None = 0.0
     attack_type: int | None = None
     attack_preference: int | None = None
     faction: int | None = None
