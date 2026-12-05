@@ -9,7 +9,7 @@ from tools.field_info import (
     MOVEMENT_TYPES,
     field_type_id,
 )
-from tools.mobility_map import build_mobility_map, build_unit_placement_grid
+from tools.mobility_map import build_mobility_map, build_unit_placement_grid, empty_cell_near_cell
 from tools.movement_path import reconstruct_backpointer_path
 from tools.runtime_state import Position
 
@@ -117,6 +117,24 @@ class MobilityMapTests(unittest.TestCase):
             1, 0, 0,
             0, 0, 1,
         ]))
+
+    def test_empty_cell_near_cell_returns_requested_empty_cell(self):
+        placed = build_unit_placement_grid(5, 5, [Position(0, 0)])
+        self.assertEqual(empty_cell_near_cell(placed, 5, 5, Position(2, 2)), Position(2, 2))
+
+    def test_empty_cell_near_cell_uses_native_clockwise_manhattan_ring_order(self):
+        placed = build_unit_placement_grid(5, 5, [Position(2, 2)])
+        self.assertEqual(empty_cell_near_cell(placed, 5, 5, Position(2, 2)), Position(2, 1))
+
+        # With the first (top) candidate occupied, the native scan checks right next.
+        placed = build_unit_placement_grid(5, 5, [Position(2, 2), Position(2, 1)])
+        self.assertEqual(empty_cell_near_cell(placed, 5, 5, Position(2, 2)), Position(3, 2))
+
+    def test_empty_cell_near_cell_respects_map_edges_and_native_radius_cap(self):
+        placed = build_unit_placement_grid(3, 3, [Position(0, 0)])
+        self.assertEqual(empty_cell_near_cell(placed, 3, 3, Position(0, 0)), Position(1, 0))
+        with self.assertRaisesRegex(ValueError, "radius-99"):
+            empty_cell_near_cell(bytes([1]), 1, 1, Position(0, 0))
 
     def test_unit_placement_grid_rejects_missing_or_out_of_bounds_cells(self):
         with self.assertRaisesRegex(ValueError, "missing or malformed"):
