@@ -247,6 +247,23 @@ It then calls defender `Unit.adjustedHP:` with the negative selected damage and 
 
 `tools/attack_result.py` exposes this call as `attack_result_against_unit(..., die_roll)`. The critical die is injected for reproducible tests. The method is called only after the separate hit chance succeeds: it does not itself roll/check hit chance, perform the counterattack sequence, mutate the defender's live `current_hp`, or dispatch kill events. The returned `AttackResult` now preserves the copied words at `+0x14`, `+0x18`, `+0x1c`, `+0x20`, `+0x24`, `+0x28`, and `+0x2c`.
 
+### Complete ordinary attack-result wrapper: `attackResultWithWeapon:againstUnit:counterWeapon:`
+
+The native method begins at ARMv7 `0x29244`. It first builds the AttackCalculation at AttackResult offset `+0x14`, calls `DLRollDice(100)`, and compares the zero-based 0..99 result with the calculation hit chance at `+0x1c`. The branch at `0x292aa` is a miss when `dieRoll >= hitChance`; therefore a hit requires strict `dieRoll < hitChance`.
+
+On a miss, the top-level AttackResult fields stay zero: damage, projected HP, experience, level, hit, critical, and destroyed. The seven calculation words remain in the nested calculation at `+0x14..+0x2c`. It does not call `attackResultAgainstUnit:withWeapon:calculation:`, and therefore does not roll critical.
+
+On a hit, the method calls the previously reconstructed AttackResult consumer. It then calculates target-dependent experience and a projected attacker Pilot level:
+- Read the defender Unit's `unitExp` getter. ARMv7 `Unit.unitExp` at `0xde68` reads UnitInfo record `+0x28` (the field previously retained as `auxiliary_0`).
+- Read the defender Pilot's `pilotExp` getter. ARMv7 `Pilot.pilotExp` at `0xb600` reads the signed-short PilotAbility field at `+0x10`.
+- Let `diff = defenderPilot.level - attackerPilot.level`. If `diff >= 0`, raw experience is `unitExp + trunc((diff + 2) * defenderPilot.pilotExp / 3)`. If `diff < 0`, raw experience is `trunc((unitExp + defenderPilot.pilotExp) / (1 - diff))`.
+- If the AttackResult destroyed flag is false, divide the raw value by five using signed truncation toward zero. If destroyed is true, award the full raw value. In both cases the award is `max(10, value)`.
+- ARMv7 `Pilot.levelAfterExperience:` at `0xc24c` returns `min(100, currentLevel + trunc((currentExperience + awardedExperience) / 100))`. It does not mutate Pilot.level or Pilot.experience.
+
+`tools/attack_result.py` exposes the deterministic composition as `attack_result_with_weapon(..., hit_die_roll, critical_die_roll, counter_weapon)`. The hit die is required; the critical die is required only after a hit. It supports the five ordinary Tianerx Optimus weapons and the verified calculation values `counterWeapon=-1/-2/-3`. Both hit and critical outcomes are injectable so tests can reproduce the native branch boundaries exactly.
+
+**Boundary:** this method returns the native projected AttackResult but still does not apply the projected HP to live `Unit.currentHP`, consume weapon resources, perform follow-up counter/area attacks or their complete sequencing, dispatch destruction/kill events, update Pilot EXP/level, or connect to scenario `#attack`. Arch Thunder's target-dependent WeaponInfo branch and other weapon tables remain unsupported.
+
 ### Native effective Pilot PP
 
 The ARMv7 `Pilot.effectivePP:againstPilot:` method at `0xcc04` reads the opposing Pilot's `activePPLevel:4` and the receiver's `activePPLevel:4`, computes `max(0, opposingPP4 - ownPP4)`, then subtracts that penalty from the receiver's `activePPLevel:index + activePPLevel:5`. The final value is clamped at zero:

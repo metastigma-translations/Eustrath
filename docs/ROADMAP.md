@@ -79,6 +79,7 @@ The project-wide progress calculation and persistent handoff instructions live i
 - [x] Reconstruct the ordinary-weapon copy path of `Unit.weaponInfo:againstUnit:` at `0x10ee4` for Tianerx Optimus: attack-power, PP9 range word, PP12 flag, PP14 EN cost, and current ammo; leave Arch Thunder's target-dependent branch separate.
 - [x] Reconstruct the ordinary Tianerx Optimus path of `Unit(Battle).calculationWithWeapon:againstUnit:counterWeapon:` at `0x28cf8`: normal/critical damage, hit chance, field modifiers, armor/effectiveBarrier, and the -2/-3 counterWeapon calculation modifiers; keep the result disconnected from `#attack`.
 - [x] Reconstruct `Unit(Battle).attackResultAgainstUnit:withWeapon:calculation:` at `0x2791c`: copy all seven calculation words into AttackResult, choose normal/critical damage, project HP through `adjustedHP:`, and set hit/critical/destroyed flags; keep hit rolling, live HP mutation, and event integration separate.
+- [x] Reconstruct the ordinary Tianerx Optimus path of `Unit(Battle).attackResultWithWeapon:againstUnit:counterWeapon:` at `0x29244`: zero-based hit gate, miss result, critical consumer, target-dependent EXP award, and projected Pilot level; keep live HP/resource mutation and event/counter orchestration separate.
 - [ ] Reconstruct combat resolution, turn order, and battle state transitions.
 - [ ] Add deterministic replay logs and regression tests for known scenario slices.
 
