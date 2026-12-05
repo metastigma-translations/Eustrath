@@ -457,15 +457,29 @@ Paired, destruction, movement, and time collectors plus the verified `sceneEvent
 
 ## Active-unit finish-turn accounting
 
-The ARMv7 \`GameStage.finishTurn\` tail has a distinct active-Unit accounting path after its preceding attack-resolution branch. It is now exposed as \`apply_finish_turn_unit_effects(state)\` in \`tools/turn_progression.py\`.
+The ARMv7 GameStage.finishTurn tail first resolves the attack/area branch, then applies these active-Unit transitions. They are exposed through apply_finish_turn_unit_effects(state) in tools/turn_progression.py.
 
-- With \`didMove\`, the runtime dispatches the moved collector using the active Unit's final \`cellPosition\`, then mirrors \`Pilot.movePPUsed\` → \`clearPPFlags:count:\` with \`(10, 1)\`. The PP level is preserved; only PP flag 10 is cleared.
-- \`Unit.decreaseActionGauge:\` receives \`10000.0\` when any of \`didMove\`, \`didAttack\`, or \`didRepair\` is true; otherwise it receives \`10.0\`.
-- \`Unit.decreaseActionGauge:\` first checks \`Pilot.activePPLevel:13\`. A nonzero value suppresses the gauge decrement. Otherwise the float32 action gauge is reduced by the argument without an added clamp.
-- The helper preserves native operation order and fails closed when the active Unit, cell position, flags, PP arrays, or action gauge are not sufficiently known.
+- With didMove, the runtime dispatches the moved collector using the active Unit's final cellPosition, then calls Pilot.movePPUsed. The native method at 0xbc44 passes the one-element vector (10,) to clearPPFlags:count:, preserving every ppLevel and every other PP flag.
+- Action-gauge cost follows distinct native branches: 8000.0 after a move-only turn; 10000.0 when didAttack or didRepair is true (including a move combined with attack or repair); 6000.0 when no action flag is set.
+- In the no-action branch, Unit.triggerWillPowerChange: is called with trigger index 10 before the gauge decrement. The Pilot.willDeltaForTrigger: value is accumulated into pending willPowerChange with native signed-32-bit wrap; current willPower is not changed here.
+- Unit.decreaseActionGauge: checks Pilot.activePPLevel:13 first. A nonzero value suppresses only the gauge decrement; it does not suppress movement PP consumption or the idle Will trigger.
 
-This is only the unit-accounting tail, not a complete \`GameStage.finishTurn\`. Callers must resolve the normal/area attack branch first. The helper does not calculate combat, display turn results, wait for touch input, stop music, or flush \`sceneEvents\`; those remain separate work.
+The helper preflights the active Unit, action flags, position, PP arrays, action gauge, and (for the idle branch) native Pilot ID / pending Will value before mutating state. It records the moved event and the native Will/gauge effects in FinishTurnUnitEffects.
 
+This is only the active-Unit state-accounting part of GameStage.finishTurn. Callers must still resolve finishAreaAttack or finishBattle first. The subsequent prepareWaitingUserTouch, showTurnResults, waitForUserTouch, hideTurnResults, stopBattleMusic, and flushSceneEvents sequence is not yet executed by the headless runtime.
+
+## Native GameStage playATurn start transitions
+
+The original ARMv7 GameStage.playATurn method at 0x17dec establishes the start-of-turn order:
+
+1. Request showStageTime on the main thread and wait for that presentation call to finish.
+2. Call activeUnit.becameActive. Unit.becameActive at 0xe658 restores ceil(maxEnergy / 16) energy and clamps currentEnergy to maxEnergy.
+3. Unless GameStage.isResuming is true, call the active Unit's Pilot.turnPPUsed. Pilot.turnPPUsed at 0xbc98 clears exactly PP flags (5, 8, 13); it does not change PP levels.
+4. Reset didMove, didAttack, and didRepair, then call prepareWaitingTurnFinished.
+5. For a player-controlled Pilot, read DarkTouch.autoPlayMode: false selects playerTurn -> startPlayerTurn, true selects nonPlayerTurn -> runNonPlayerTurn. A non-player-controlled or unpiloted Unit selects runNonPlayerTurn.
+6. Call waitTillTurnFinished, then finishTurn.
+
+The headless runtime models the state-changing prefix through prepare_active_unit_turn(...) and HeadlessScenarioRuntime.prepare_active_unit_turn(...): EN recovery, conditional PP cleanup, action-flag reset, condition preparation, and the exact callback selector. It records startPlayerTurn / runNonPlayerTurn as a dispatch request only. It does not execute player scripting, AI, main-thread UI, the blocking condition wait, or the remaining finishTurn presentation/flush sequence.
 
 ## Native GameStage active-unit scheduler
 
