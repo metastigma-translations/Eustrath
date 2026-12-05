@@ -206,6 +206,9 @@ class GameStageState:
     # for consumables while preserving equipment uniqueness in the runtime helper.
     temp_item_bag: list[str] = field(default_factory=list)
     active_unit: str | None = None
+    # Native GameStage float ivars; updated by findNextActiveUnit.
+    time_tick: float | None = 0.0
+    stage_time: float | None = 0.0
     active_weapon: int | None = None
     opponent_unit: str | None = None
     opponent_weapon: int | None = None
