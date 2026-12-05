@@ -16,7 +16,7 @@ from tools.runtime_state import (
 )
 from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
 from tools.unit_movement_stats import resolve_unit_info
-from tools.combat_calculation import calculate_attack_with_weapon
+from tools.combat_calculation import AttackCalculation, calculate_attack_with_weapon
 from tools.runtime_state import Position
 from tools.validate_maps import FieldTypeGrid
 
@@ -401,12 +401,22 @@ class AttackResultWithWeaponTests(unittest.TestCase):
         return state, attacker, defender, grid
 
     def test_hit_gate_uses_zero_based_die_and_strict_less_than(self):
-        class FakeCalculation:
-            hit_chance = 10
-
-        self.assertTrue(roll_attack_hit(FakeCalculation(), 9).hit)
-        self.assertFalse(roll_attack_hit(FakeCalculation(), 10).hit)
-        self.assertFalse(roll_attack_hit(FakeCalculation(), 99).hit)
+        calculation = AttackCalculation(
+            attacker_unit_name="A",
+            defender_unit_name="D",
+            weapon_index=0,
+            counter_weapon=-1,
+            normal_damage=100,
+            critical_damage=125,
+            hit_chance=10,
+            native_word_0x0c=120,
+            native_word_0x10=150,
+            effective_barrier=20,
+            weapon_flag_0x3c=0,
+        )
+        self.assertTrue(roll_attack_hit(calculation, 9).hit)
+        self.assertFalse(roll_attack_hit(calculation, 10).hit)
+        self.assertFalse(roll_attack_hit(calculation, 99).hit)
 
     def test_miss_returns_zero_top_level_fields_and_preserves_calculation_words(self):
         state, attacker, defender, grid = self.make_state()
@@ -493,8 +503,21 @@ class AttackResultWithWeaponTests(unittest.TestCase):
             pilot_level_after_experience(
                 state, attacker.pilot_name, 20
             )
+        dummy_calc = AttackCalculation(
+            attacker_unit_name=attacker.name,
+            defender_unit_name=defender.name,
+            weapon_index=0,
+            counter_weapon=-1,
+            normal_damage=1,
+            critical_damage=1,
+            hit_chance=95,
+            native_word_0x0c=1,
+            native_word_0x10=1,
+            effective_barrier=0,
+            weapon_flag_0x3c=0,
+        )
         with self.assertRaises(ValueError):
-            roll_attack_hit(type("C", (), {"hit_chance": 95})(), 100)
+            roll_attack_hit(dummy_calc, 100)
 
 
 if __name__ == "__main__":

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from tools.runtime_state import AttackResult, RuntimeState
 from tools.combat_calculation import AttackCalculation, calculate_attack_with_weapon
-from tools.pilot_info import find_pilot_info, resolve_pilot_info
+from tools.pilot_info import find_pilot_info
 from tools.unit_info import find_unit_info_for_instance_name
 from tools.validate_maps import FieldTypeGrid
 from tools.unit_movement_stats import calculate_armor, calculate_max_hp
@@ -371,27 +371,20 @@ def roll_attack_hit(calculation: AttackCalculation, die_roll: int) -> AttackHitR
     )
 
 
-def _pilot_combat_progress(
+def _pilot_combat_progress_by_name(
     state: RuntimeState,
-    unit_name: str,
+    pilot_name: str | None,
 ) -> tuple[int, int, int]:
     """Return (level, experience, pilotExp); nil Pilot messaging yields zeroes."""
-    unit = state.units.get(unit_name)
-    if unit is None:
-        raise ValueError(f"unit {unit_name!r} is not loaded")
-    if unit.pilot_name is None:
+    if pilot_name is None:
         return 0, 0, 0
-    pilot = state.pilots.get(unit.pilot_name)
+    pilot = state.pilots.get(pilot_name)
     if pilot is None:
-        raise ValueError(
-            f"unit {unit_name!r} references unloaded pilot {unit.pilot_name!r}"
-        )
+        raise ValueError(f"pilot {pilot_name!r} is not loaded")
 
     info = find_pilot_info(pilot.template_name or pilot.name)
     if info is not None and pilot.pilot_id is not None and pilot.pilot_id != info.pilot_id:
-        raise ValueError(
-            f"pilot {pilot.name!r} template and pilotId disagree"
-        )
+        raise ValueError(f"pilot {pilot.name!r} template and pilotId disagree")
 
     level = pilot.level
     experience = pilot.experience
@@ -411,6 +404,16 @@ def _pilot_combat_progress(
     )
 
 
+def _pilot_combat_progress(
+    state: RuntimeState,
+    unit_name: str,
+) -> tuple[int, int, int]:
+    unit = state.units.get(unit_name)
+    if unit is None:
+        raise ValueError(f"unit {unit_name!r} is not loaded")
+    return _pilot_combat_progress_by_name(state, unit.pilot_name)
+
+
 def pilot_level_after_experience(
     state: RuntimeState,
     pilot_name: str | None,
@@ -426,20 +429,8 @@ def pilot_level_after_experience(
     gain = _require_int32(experience_gain, "experience_gain")
     if pilot_name is None:
         return 0
-    pilot = state.pilots.get(pilot_name)
-    if pilot is None:
-        raise ValueError(f"pilot {pilot_name!r} is not loaded")
-    level, current_experience, _pilot_exp = _pilot_combat_progress(
-        state, pilot.unit_name if pilot.unit_name in state.units else next(
-            (u.name for u in state.units.values() if u.pilot_name == pilot_name),
-            "",
-        )
-    ) if pilot.unit_name is not None or any(
-        u.pilot_name == pilot_name for u in state.units.values()
-    ) else (
-        _require_int32(pilot.level, f"{pilot.name}.level"),
-        _require_int32(pilot.experience, f"{pilot.name}.experience"),
-        _require_int32(pilot.ability.pilot_exp, f"{pilot.name}.ability.pilot_exp"),
+    level, current_experience, _pilot_exp = _pilot_combat_progress_by_name(
+        state, pilot_name
     )
     total_experience = _signed_int32(current_experience + gain)
     level_delta = _trunc_div(total_experience, 100)
