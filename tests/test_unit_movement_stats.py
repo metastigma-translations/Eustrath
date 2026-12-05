@@ -4,7 +4,7 @@ import unittest
 
 from tools.item_info import ITEM_INFOS, SPECIAL_ITEM_ABILITY_INCREMENTS, item_increment_for_ability
 from tools.runtime_state import RuntimeState
-from tools.unit_info import UNIT_INFOS, find_unit_info
+from tools.unit_info import UNIT_INFOS, find_unit_info, find_unit_info_for_instance_name
 from tools.unit_movement_stats import (
     active_pp_level,
     calculate_mobility,
@@ -35,6 +35,31 @@ class UnitMovementStatsTests(unittest.TestCase):
         self.assertIsNotNone(scout)
         self.assertEqual((scout.mobility, scout.movement_type), (6, 2))
         self.assertIsNone(find_unit_info("Scout-1"))
+
+    def test_native_model_name_lookup_accepts_hyphen_instance_suffix(self):
+        self.assertEqual(find_unit_info_for_instance_name("Scout-1").model_name, "Scout")
+        self.assertEqual(
+            find_unit_info_for_instance_name("Scout Altered-3").model_name,
+            "Scout Altered",
+        )
+        self.assertEqual(
+            find_unit_info_for_instance_name("Huben Draknir").model_name,
+            "Huben Draknir",
+        )
+        self.assertIsNone(find_unit_info_for_instance_name("Unknown-1"))
+        self.assertIsNone(find_unit_info_for_instance_name("Scout1"))
+
+    def test_resolve_unit_info_preserves_instance_name_and_resolves_model(self):
+        state = RuntimeState()
+        unit = state.unit("Scout-1")
+        info = resolve_unit_info(unit)
+        self.assertEqual(info.model_name, "Scout")
+        self.assertEqual(unit.name, "Scout-1")
+        self.assertEqual(unit.model_name, "Scout")
+        self.assertEqual(unit.unit_info_name, "Scout")
+        self.assertEqual(unit.unit_info_index, 42)
+        self.assertEqual(unit.base_stats.mobility, 6)
+        self.assertEqual(unit.base_movement_type, 2)
 
     def test_resolve_unit_info_seeds_base_stats_and_zero_upgrade(self):
         state = RuntimeState()
