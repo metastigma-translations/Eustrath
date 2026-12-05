@@ -43,9 +43,9 @@ The ARMv7 getters now resolve all six displayed combat stats:
 
 Unit.isMechanicalUnit is the exact UnitInfo predicate unitId == 15 || unitId > 28. A missing pilot contributes level 0 through Objective-C nil messaging. Equipment bonuses come only from equippedItem; #set $item(...) stores a distinct storedItem reference and does not equip it.
 
-The #upgrade and #enhance commands are connected to the verified adjacent-record transformation. Native upgrade type 2 is accepted only for UnitInfo IDs 0, 2, and 12; enhancement type 1 is accepted only for ID 0. The operation advances the UnitInfo pointer by one 0x30-byte record, refreshes the model-derived base stats, and sets powerUp to 2 or 1. Enhancement also decrements numWeapons when that count is known. Scenario instance names and the six UnitUpgrade values are preserved. Model/sprite and weapon asset reloads are not rendered by the headless runtime, so these command records remain partial. The separate #optimus command has a different native weapon-array transformation and remains unsupported rather than being approximated.
+The #upgrade and #enhance commands reproduce the verified adjacent-record transformation. Native upgrade type 2 is accepted only for UnitInfo IDs 0, 2, and 12; enhancement type 1 is accepted only for ID 0. The operation advances the UnitInfo pointer by one 0x30-byte record, refreshes model-derived base stats and movement type, and sets powerUp to 2 or 1. Enhancement also decrements numWeapons when that count is known. Scenario instance names and all six UnitUpgrade values are preserved.
 
-### `#appear $unit(name)`
+The #optimus command is reconstructed from its separate ARMv7 path and static data. It accepts a UnitInfo unitId of 0 or 1, switches UnitInfo to a separate static Tianerx Optimus record (7,000 HP, 300 energy, 150 armor, 700 barrier, 40 power, 9 mobility, Fly), sets powerUp=3 and numWeapons=6, assigns the native six-entry WeaponInfo table, and copies each WeaponInfo +0x24 value into the active ammo prefix. This is separate from the sequential #upgrade/#enhance table. Sprite/weapon presentation and battle behavior remain outside headless scope, so the state mutation is marked partial.
 
 ### `#appear $unit(name)`
 
@@ -156,7 +156,7 @@ The section completes without structural/runtime diagnostics. It leaves 8 units 
 
 - attribute-qualified and wildcard `#if` conditions;
 - real clock production and native generation of combat/destruction/movement callbacks;
-- `#optimus`, `#move`, `#attack`, `#board`, `#dismount`, `#win`, and `#lose` gameplay effects;
+- `#move`, `#attack`, `#board`, `#dismount`, `#win`, and `#lose` gameplay effects;
 - still-unsupported `#set` attributes and all attribute-qualified `#if` predicates;
 - dialogue layout, image/audio playback, map collision, pathfinding, AI, damage, turn progression, and victory/defeat evaluation.
 
