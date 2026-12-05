@@ -185,6 +185,14 @@ Two more native attack-result leaves are recovered from the ARMv7 executable:
 
 **Boundary:** this does not yet reconstruct the full `calculationWithWeapon:againstUnit:counterWeapon:` damage formula, critical-damage multiplier application, counterattacks, elemental modifiers, or the `#attack` call path.
 
+### Native elemental adjustment lookup
+
+The ARMv7 `Unit.elementalAdjust:ofWeapon:` method begins at `0xdf64`. It reads the Unit's WeaponInfo pointer, advances by `weaponIndex * 0x40`, then indexes the five signed-int values beginning at record offset `+0x28` with `elementalType * 4`. The defender's `Unit.elementalType` getter reads the integer stored in its native UnitInfo record at offset `+0x08`; the valid native type range is 0..4.
+
+`tools/combat_calculation.py` exposes this as `elemental_adjust_for_weapon(state, attacker, defender, weapon_index)`. It resolves the defender's UnitInfo elemental type and reads the matching value from the extracted Tianerx Optimus WeaponInfo records (`values[9..13]`). The helper rejects missing Units, unknown defender definitions, invalid weapon indices, mismatched weapon counts, and non-Optimus weapon tables. The return is an isolated lookup; it does not mutate state or infer any damage formula.
+
+**Boundary:** this identifies one exact input to `calculationWithWeapon:againstUnit:counterWeapon:` but does not calculate initial damage, hit chance, terrain/stat scaling, critical damage, or counterattacks.
+
 ### Positive-damage override: `Unit(Battle).adjustAttackResult:againstUnit:toDamage:`
 
 The native method begins at ARMv7 address `0x278d0`. It receives an existing 0x30-byte AttackResult, the defending Unit, and a replacement damage integer. The caller at `Unit(Battle).attackResultWithWeapon:againstUnit:damage:` (`0x29104`) invokes this method only when the supplied damage object's `intValue` is greater than zero.
