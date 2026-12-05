@@ -79,10 +79,32 @@ UNIT_INFO_BY_NAME: dict[str, UnitInfo] = {
     info.model_name: info for info in UNIT_INFOS
 }
 
+# Unit.optimusUnit: points Unit.unitInfo at this separate static 0x30-byte
+# record. It is not part of Unit.modelNames/UNIT_INFOS, so keep its sentinel
+# index outside the 43-entry sequential table.
+OPTIMUS_UNIT_INFO = UnitInfo(
+    index=len(UNIT_INFOS),
+    model_name="Tianerx Optimus",
+    elemental_type_string="Thunder",
+    elemental_type=1,
+    max_hp=7000,
+    max_energy=300,
+    armor=150,
+    barrier=700,
+    power=40,
+    mobility=9,
+    movement_type=2,
+    auxiliary_0=300,
+    unit_id=1,
+)
+SPECIAL_UNIT_INFOS_BY_NAME: dict[str, UnitInfo] = {
+    OPTIMUS_UNIT_INFO.model_name: OPTIMUS_UNIT_INFO,
+}
+
 
 def find_unit_info(name: str) -> UnitInfo | None:
-    """Find an exact native UnitInfo modelName."""
-    return UNIT_INFO_BY_NAME.get(name)
+    """Find exact native UnitInfo data, including Unit.optimusUnit's special record."""
+    return UNIT_INFO_BY_NAME.get(name) or SPECIAL_UNIT_INFOS_BY_NAME.get(name)
 
 
 def find_unit_info_for_instance_name(name: str) -> UnitInfo | None:
@@ -92,10 +114,13 @@ def find_unit_info_for_instance_name(name: str) -> UnitInfo | None:
     names beginning with a model name followed by a hyphen (for example
     Scout-1). It stores the complete supplied instance name on Unit.
     """
-    exact = UNIT_INFO_BY_NAME.get(name)
+    exact = find_unit_info(name)
     if exact is not None:
         return exact
     for info in UNIT_INFOS:
+        if name.startswith(info.model_name + "-"):
+            return info
+    for info in SPECIAL_UNIT_INFOS_BY_NAME.values():
         if name.startswith(info.model_name + "-"):
             return info
     return None
