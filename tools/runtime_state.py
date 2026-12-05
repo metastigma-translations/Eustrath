@@ -54,6 +54,8 @@ class PilotState:
     unit_name: str | None = None
     script_attributes: dict[str, str] = field(default_factory=dict)
     outburst: bool | None = None
+    is_doom_pilot: bool | None = None
+    is_mad_elemental: bool | None = None
     kill_count: int | None = None
     all_pp_used: bool | None = None
     is_placeholder: bool = False
@@ -110,6 +112,8 @@ class UnitState:
     action_gauge: float | None = None
     attack_type: int | None = None
     attack_preference: int | None = None
+    faction: int | None = None
+    player_controlled: bool | None = None
     move_pattern: int | None = None
     target: UnitTarget = field(default_factory=UnitTarget)
     animating: bool | None = None
