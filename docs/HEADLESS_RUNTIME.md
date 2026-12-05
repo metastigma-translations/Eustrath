@@ -220,3 +220,14 @@ The section completes without structural/runtime diagnostics. It leaves 8 units 
 - dialogue layout, image/audio playback, map collision, pathfinding, AI, damage, turn progression, and victory/defeat evaluation.
 
 Paired, destruction, movement, and time collectors plus the verified `sceneEvents` flush, `go N` dispatch, `save $flag(...)`, and `sys_preserveevent` handling are implemented. Event-producing gameplay callbacks, real clock integration, combat, movement/pathfinding, and stage progression still require additional reconstruction. Unrecognized `#if` qualifiers such as `hpinsbelow`, unsupported `#when` noun matches, the remaining unsupported `#set` attributes, and other unverified commands remain fail-closed so later state cannot be mistaken for a faithful simulation.
+
+## Active-unit finish-turn accounting
+
+The ARMv7 \`GameStage.finishTurn\` tail has a distinct active-Unit accounting path after its preceding attack-resolution branch. It is now exposed as \`apply_finish_turn_unit_effects(state)\` in \`tools/turn_progression.py\`.
+
+- With \`didMove\`, the runtime dispatches the moved collector using the active Unit's final \`cellPosition\`, then mirrors \`Pilot.movePPUsed\` → \`clearPPFlags:count:\` with \`(10, 1)\`. The PP level is preserved; only PP flag 10 is cleared.
+- \`Unit.decreaseActionGauge:\` receives \`10000.0\` when any of \`didMove\`, \`didAttack\`, or \`didRepair\` is true; otherwise it receives \`10.0\`.
+- \`Unit.decreaseActionGauge:\` first checks \`Pilot.activePPLevel:13\`. A nonzero value suppresses the gauge decrement. Otherwise the float32 action gauge is reduced by the argument without an added clamp.
+- The helper preserves native operation order and fails closed when the active Unit, cell position, flags, PP arrays, or action gauge are not sufficiently known.
+
+This is only the unit-accounting tail, not a complete \`GameStage.finishTurn\`. Callers must resolve the normal/area attack branch first. The helper does not calculate combat, display turn results, wait for touch input, stop music, or flush \`sceneEvents\`; those remain separate work.
