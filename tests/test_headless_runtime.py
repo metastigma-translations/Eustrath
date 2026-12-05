@@ -5,6 +5,7 @@ from pathlib import Path
 from tools.headless_runtime import HeadlessScenarioRuntime, state_summary
 from tools.runtime_state import Position, RuntimeState
 from tools.scenario_parser import parse_scenario
+from tools.unit_movement_stats import calculate_max_energy, calculate_max_hp
 
 
 class HeadlessRuntimeTests(unittest.TestCase):
