@@ -33,6 +33,7 @@
 - [x] Implement `#appear` collection/PP transitions and native `Map.unitList` insertion without rendering.
 - [x] Implement `#disappear` live/off-stage and Map.unitList removal transitions without rendering.
 - [x] Record `#ignite` effect requests without simulating the native effect gate, rendering, or timing.
+- [x] Reconstruct the native `#outburst` Map.unitList gate, Unit visibility, effect-20 request, and mounted Pilot outburst state; omit visual wait/rendering.
 - [x] Register `#when` event descriptors in the stage event set without evaluating or flushing them.
 - [ ] Audit remaining `#set` attributes against the executable, including the scenario-only `equipable` assignment which has no native setter selector/string, and any additional setter forms found in scenario assets.
 - [x] Implement the verified `#if` / `#elseif` / `#else` / `#endif` presence-condition subset and nested branch selection.
