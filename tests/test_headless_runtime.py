@@ -340,7 +340,7 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertEqual(hero.base_stats.mobility, 6)
         self.assertEqual(hero.base_movement_type, 0)
 
-    def test_mobility_map_uses_pilot_pp_fly_unlock_from_unit_getter(self):
+    def test_mobility_map_uses_pilot_pp_mobility_and_equipment_fly_mode(self):
         runtime = HeadlessScenarioRuntime()
         hero = runtime.state.unit("Huben Draknir")
         pilot = runtime.state.pilot("Luke")
@@ -361,7 +361,7 @@ class HeadlessRuntimeTests(unittest.TestCase):
         result = runtime.calculate_unit_mobility_map(
             hero.name, [1, 29], 2, 1
         )
-        self.assertEqual(result.remaining_at((1, 0)), 6)
+        self.assertEqual(result.remaining_at((1, 0)), 8)
 
     def test_equipped_item_with_unknown_native_mobility_bonus_fails_closed(self):
         runtime = HeadlessScenarioRuntime()
