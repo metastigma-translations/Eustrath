@@ -1758,10 +1758,10 @@ class BattleTempItemRewardTests(unittest.TestCase):
     def test_finish_battle_deduplicates_equipment_rewards(self):
         runtime = HeadlessScenarioRuntime()
 
-        self.assertTrue(runtime.add_temp_item("Fire Jewel", 2))
+        self.assertTrue(runtime.add_temp_item("Celerity Drive", 15))
         self.assertFalse(runtime.add_temp_item("Fire Jewel", 2))
 
-        self.assertEqual(runtime.state.stage.temp_item_bag, ["Fire Jewel"])
+        self.assertEqual(runtime.state.stage.temp_item_bag, ["Celerity Drive"])
         self.assertEqual(
             len([e for e in runtime.state.scene_events if e.get("type") == "temporary_item_added"]),
             1,
@@ -1788,7 +1788,7 @@ class BattleTempItemRewardTests(unittest.TestCase):
         self.assertEqual(runtime.state.stage.temp_item_bag, [])
 
     def test_kill_returned_equipment_is_added_after_event_collection_in_native_order(self):
-        runtime, report = self.make_kill_report("Fire Jewel", 2)
+        runtime, report = self.make_kill_report("Celerity Drive", 15)
         self.assertTrue(runtime.add_temp_item_from_kill(report))
 
         event_types = [event["type"] for event in runtime.state.scene_events]
@@ -1897,7 +1897,7 @@ class BattleFinishOrchestrationTests(unittest.TestCase):
         report = runtime.finish_battle(doc)
 
         self.assertEqual(report.events.primary_outcome, "destroyed")
-        self.assertEqual(report.temporary_item_name, "Fire Jewel")
+        self.assertEqual(report.temporary_item_name, "Celerity Drive")
         self.assertTrue(report.temporary_item_added)
         self.assertEqual(runtime.state.stage.temp_item_bag, ["Fire Jewel"])
         self.assertEqual(report.experience.display_experience, 120)
