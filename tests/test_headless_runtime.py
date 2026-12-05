@@ -6,7 +6,7 @@ from tools.headless_runtime import HeadlessScenarioRuntime, state_summary
 from tools.runtime_state import Position, RuntimeState, AttackResult, BattleState, PilotState, UnitState
 from tools.pilot_info import resolve_pilot_info
 from tools.scenario_parser import parse_scenario
-from tools.unit_movement_stats import calculate_max_energy, calculate_max_hp
+from tools.unit_movement_stats import calculate_max_energy, calculate_max_hp, resolve_unit_info
 
 
 class HeadlessRuntimeTests(unittest.TestCase):
@@ -2223,6 +2223,182 @@ class TurnResultPresentationRuntimeTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "already completed"):
             runtime.finish_turn_presentation(document)
+
+
+class BattleResourceAndFinishTurnIntegrationTests(unittest.TestCase):
+    def make_runtime(self, *, weapon_index=0, did_attack=True, counter_damage=-1):
+        runtime = HeadlessScenarioRuntime()
+        attacker = runtime.state.unit("Tianerx")
+        attacker.unit_info_name = "Tianerx Optimus"
+        resolve_unit_info(attacker)
+        attacker.weapon_info_set = "tianerx_optimus"
+        attacker.num_weapons = 6
+        attacker.ammo = (-1, -1, -1, -1, -1, 2)
+        attacker.current_energy = 250
+
+        attacker_pilot = runtime.state.pilot("Tiana")
+        resolve_pilot_info(attacker_pilot)
+        attacker_pilot.faction = 0
+        attacker_pilot.player_controlled = True
+        attacker_pilot.will_power_change = 0
+        attacker_pilot.unit_name = attacker.name
+        attacker.pilot_name = attacker_pilot.name
+
+        opponent = runtime.state.unit("Opponent")
+        opponent.unit_info_name = "PyroKnight"
+        resolve_unit_info(opponent)
+        opponent.current_hp = 1000
+        opponent.min_hp = 0
+        opponent.current_energy = calculate_max_energy(runtime.state, opponent.name)
+        opponent_pilot = runtime.state.pilot("Luke")
+        resolve_pilot_info(opponent_pilot)
+        opponent_pilot.faction = 1
+        opponent_pilot.player_controlled = False
+        opponent_pilot.will_power_change = 0
+        opponent_pilot.unit_name = opponent.name
+        opponent.pilot_name = opponent_pilot.name
+
+        runtime.state.stage.live_units = [attacker.name, opponent.name]
+        runtime.state.stage.active_unit = attacker.name
+        runtime.state.stage.active_weapon = weapon_index
+        runtime.state.stage.did_attack = did_attack
+        runtime.state.stage.did_move = False
+        runtime.state.stage.did_repair = False
+        runtime.state.stage.turn_finished_condition_signaled = False
+        runtime.state.stage.battle = BattleState(
+            attack_unit=attacker.name,
+            attack_weapon=weapon_index,
+            opponent_unit=opponent.name,
+            attack_result=AttackResult(
+                damage=0, hp=1000, experience=0, level=0,
+                hit=False, critical=False, destroyed=False,
+            ),
+            counter_result=AttackResult(
+                damage=counter_damage, hp=1000, experience=0, level=0,
+                hit=False, critical=False, destroyed=False,
+            ),
+            is_event=False,
+        )
+        document = parse_scenario("<begin 1>\n<end 1>\n", "turn-combat-branch")
+        return runtime, document, attacker, opponent, attacker_pilot, opponent_pilot
+
+    def test_primary_battle_show_scene_resource_step_consumes_ammo_energy_and_will_once(self):
+        runtime, _doc, attacker, _opponent, pilot, _opponent_pilot = self.make_runtime(
+            weapon_index=5, did_attack=True
+        )
+
+        report = runtime.consume_primary_battle_weapon_resources()
+
+        self.assertEqual(report.weapon_name, "Arch Thunder")
+        self.assertEqual((report.ammo_before, report.ammo_after), (2, 1))
+        self.assertEqual((report.energy_before, report.energy_after), (250, 100))
+        self.assertEqual(report.will_power_change_delta, -15)
+        self.assertEqual(attacker.ammo[5], 1)
+        self.assertEqual(attacker.current_energy, 100)
+        self.assertEqual(pilot.will_power_change, -15)
+        self.assertTrue(runtime.state.stage.battle.primary_weapon_resources_consumed)
+        event = runtime.state.scene_events[-1]
+        self.assertEqual(event["type"], "battle_primary_weapon_resources_consumed")
+        self.assertEqual(event["method"], "Unit.usedWeapon:")
+
+        with self.assertRaisesRegex(ValueError, "already consumed"):
+            runtime.consume_primary_battle_weapon_resources()
+        self.assertEqual(attacker.ammo[5], 1)
+        self.assertEqual(pilot.will_power_change, -15)
+
+    def test_primary_resource_step_requires_precomputed_battle_result(self):
+        runtime, _doc, attacker, _opponent, pilot, _opponent_pilot = self.make_runtime(
+            weapon_index=5
+        )
+        battle = runtime.state.stage.battle
+        battle.attack_result.damage = None
+        before = (attacker.ammo, attacker.current_energy, pilot.will_power_change)
+
+        with self.assertRaisesRegex(ValueError, "must be calculated"):
+            runtime.consume_primary_battle_weapon_resources()
+
+        self.assertEqual(
+            (attacker.ammo, attacker.current_energy, pilot.will_power_change),
+            before,
+        )
+        self.assertFalse(battle.primary_weapon_resources_consumed)
+
+    def test_finish_turn_waits_for_scene_signal_before_selecting_combat_branch(self):
+        runtime, document, _attacker, _opponent, pilot, _opponent_pilot = self.make_runtime(
+            weapon_index=0, did_attack=True
+        )
+        runtime.consume_primary_battle_weapon_resources()
+        before = pilot.will_power_change
+
+        waiting = runtime.finish_turn_combat_branch(document)
+
+        self.assertIsNone(waiting)
+        self.assertEqual(pilot.will_power_change, before)
+        self.assertFalse(any(
+            event.get("type") == "finish_turn_combat_branch_selected"
+            for event in runtime.state.scene_events
+        ))
+
+    def test_normal_attack_after_signal_composes_existing_battle_finish(self):
+        runtime, document, attacker, _opponent, _pilot, _opponent_pilot = self.make_runtime(
+            weapon_index=0, did_attack=True
+        )
+        runtime.consume_primary_battle_weapon_resources()
+        runtime.state.stage.turn_finished_condition_signaled = True
+
+        report = runtime.finish_turn_combat_branch(document)
+
+        self.assertIsNotNone(report)
+        self.assertEqual(report.branch.dispatch_selector, "finishBattle")
+        self.assertTrue(report.branch.supported_here)
+        self.assertTrue(report.resource_costs_verified)
+        self.assertIsNotNone(report.battle_finish)
+        self.assertTrue(report.battle_finish.completed)
+        self.assertEqual(
+            runtime.state.scene_events[-1]["type"],
+            "finish_battle_completed_from_finish_turn",
+        )
+
+    def test_area_attack_after_signal_is_classified_but_not_fabricated(self):
+        runtime, document, attacker, _opponent, pilot, _opponent_pilot = self.make_runtime(
+            weapon_index=5, did_attack=True
+        )
+        runtime.consume_primary_battle_weapon_resources()
+        runtime.state.stage.turn_finished_condition_signaled = True
+        before = (attacker.current_energy, attacker.ammo, pilot.will_power_change)
+
+        report = runtime.finish_turn_combat_branch(document)
+
+        self.assertIsNotNone(report)
+        self.assertEqual(report.branch.dispatch_selector, "finishAreaAttack")
+        self.assertFalse(report.branch.supported_here)
+        self.assertIsNone(report.battle_finish)
+        self.assertIn("0x30-byte", report.unsupported_reason)
+        self.assertEqual(
+            (attacker.current_energy, attacker.ammo, pilot.will_power_change),
+            before,
+        )
+
+    def test_countered_attack_is_not_finalized_without_reverse_resource_use(self):
+        runtime, document, attacker, _opponent, pilot, _opponent_pilot = self.make_runtime(
+            weapon_index=0, did_attack=True, counter_damage=0
+        )
+        runtime.consume_primary_battle_weapon_resources()
+        runtime.state.stage.turn_finished_condition_signaled = True
+        before = (attacker.ammo, attacker.current_energy, pilot.will_power_change)
+
+        report = runtime.finish_turn_combat_branch(document)
+
+        self.assertIsNotNone(report)
+        self.assertEqual(report.branch.dispatch_selector, "finishBattle")
+        self.assertFalse(report.resource_costs_verified)
+        self.assertIsNone(report.battle_finish)
+        self.assertIn("reverse-counter", report.unsupported_reason)
+        self.assertEqual(
+            (attacker.ammo, attacker.current_energy, pilot.will_power_change),
+            before,
+        )
+
 
 
 if __name__ == "__main__":
