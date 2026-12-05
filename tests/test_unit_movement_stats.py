@@ -213,9 +213,9 @@ class UnitMovementStatsTests(unittest.TestCase):
 
     def test_unknown_unit_definition_is_not_guessed(self):
         state = RuntimeState()
-        state.unit("Scout-1")
+        state.unit("Unknown-1")
         with self.assertRaisesRegex(ValueError, "no exact native UnitInfo"):
-            calculate_mobility(state, "Scout-1")
+            calculate_mobility(state, "Unknown-1")
 
     def test_combined_getter_returns_native_order(self):
         state = RuntimeState()
