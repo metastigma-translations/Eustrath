@@ -1,7 +1,7 @@
 # Eustrath — project status and cross-chat handoff
 
 **Status snapshot:** 2026-12-05  
-**Overall port completion:** **34% (weighted estimate)**  
+**Overall port completion:** **34.6% (weighted estimate; 35% rounded)**  
 **Current development target:** headless game-core reconstruction, before the Windows/Linux desktop prototype  
 **Canonical roadmap:** [ROADMAP.md](ROADMAP.md)  
 **Runtime evidence and limitations:** [HEADLESS_RUNTIME.md](HEADLESS_RUNTIME.md)
@@ -14,14 +14,14 @@ The overall percentage measures progress toward a portable, playable game on the
 |---|---|---:|---:|---:|
 | 0 | Preserve and characterize original evidence | 5% | 86% | 4.3 points |
 | 1 | Formalize data formats and portable schemas | 10% | 75% | 7.5 points |
-| 2 | Reconstruct the headless game core | 40% | 55% | 22.0 points |
+| 2 | Reconstruct the headless game core | 40% | 57% | 22.8 points |
 | 3 | Windows/Linux desktop prototype | 30% | 0% | 0 points |
 | 4 | Android platform port | 15% | 0% | 0 points |
-| **Total** | | **100%** | | **33.8 → 34%** |
+| **Total** | | **100%** | | **34.6 → 35%** |
 
 Formula: sum(`stage weight × stage completion`). Round the final result to the nearest whole percentage point. Keep the stage weights fixed unless the project scope itself is deliberately revised; record any such change here and explain it.
 
-### Why Stage 2 is 55%, not the raw checklist ratio
+### Why Stage 2 is 57%, not the raw checklist ratio
 
 The roadmap currently has 41 of 47 Stage 2 checkboxes complete (about 87%). That is useful task tracking, but it overstates completion of the game core because checklist entries are not equal in size and do not prove that the systems work together as a playable mission.
 
@@ -33,10 +33,16 @@ The Stage 2 estimate uses these functional work areas:
 | Scenario parsing, conditionals, event collection and dispatch | 15% | 90% | Verified grammar, predicates, collectors, queue, flush, and actions are implemented; some noun/predicate/value forms remain unsupported. |
 | Unit, pilot, item, stat, and scenario state transitions | 20% | 95% | Many verified state transitions and derived getters are tested; remaining attributes and stage-specific state are not complete. |
 | Map, terrain, mobility, and logical movement | 15% | 80% | Native field costs, occupancy, queue order, path decoding, `#move`, and `#place` are modeled; additional collision/terrain and full integration remain. |
-| Combat, AI, real time, full turn loop, win/lose evaluation | 25% | 0% complete as an integrated subsystem | Standalone helpers now cover `Unit.usedWeapon:` resource costs, the positive-damage `AttackResult` override, `Unit.adjustedHP:` clamping, critical-ratio / roll calculation, the five-slot `Unit.elementalAdjust:ofWeapon:` lookup for the extracted Tianerx Optimus table, and the opposing-Pilot penalty in `Pilot.effectivePP:againstPilot:`. They are not connected to `#attack`; initial damage, critical-damage application, counterattacks, elemental effects, live HP application, AI, clock production, remaining turn branches, and victory/defeat evaluation remain unimplemented. Isolated helpers do not constitute a combat loop. |
+| Combat, AI, real time, full turn loop, win/lose evaluation | 25% | 10% | The score gives limited credit to separately verified combat leaves: `Unit.usedWeapon:` resource accounting, positive-damage `AttackResult` adjustment, `Unit.adjustedHP:` clamping, critical ratio/roll, `Unit.elementalAdjust:ofWeapon:`, and `Pilot.effectivePP:againstPilot:`. This is not a working attack pipeline. Dynamic `weaponInfo:againstUnit:`, initial damage/hit calculation, critical-damage application, counter/area attacks, live HP and kill-event integration, other weapon tables, AI, clock production, remaining turn branches, and victory/defeat evaluation are still missing. The 10% is a deliberately small partial score for verified leaf behavior; it does not count integration. |
 | Complete early-mission integration and deterministic replay | 15% | 0% | The Stage01 opening setup is verified, but a complete mission has not yet been executed headlessly from start to win/lose with deterministic regression coverage. |
 
 These are explicit engineering estimates, not measured percentages emitted by the software. Raise them only when behavior is implemented and supported by original-binary evidence, focused tests, and integrated scenario validation. Do not count a parser or helper as a finished subsystem when its native caller, required branches, or end-to-end integration are still missing.
+
+### Progress change record
+
+- **2026-12-05 — 34.6% overall (35% rounded), Stage 2: 57%.** The earlier score stayed at 33.8% / 34% because the combat work area was treated as binary: no integrated attack loop meant 0% for the whole 25% work area. That understated six separately verified native leaf functions. The work-area score is now 10% to acknowledge those isolated methods while leaving the attack pipeline, AI, clock, full turn loop, and win/lose evaluation unfinished. Stage 2 therefore moves from 55% to 57%; the weighted project score is 4.3 + 7.5 + 22.8 = 34.6%.
+- Future updates must report both the exact weighted score (one decimal place) and the rounded whole percentage. Re-score relevant work areas when verified behavior changes, even when the rounded whole percentage does not move. Do not increase progress merely because a commit, test, or checklist item was added.
+
 
 ## Current verified snapshot
 
@@ -75,4 +81,4 @@ This section is intentionally written as a durable handoff instruction for futur
 7. **Preserve continuity.** Continue the existing PR/branch unless explicitly told otherwise; do not create duplicate PRs, do not merge without explicit instruction, and keep the PR description and project documentation aligned with the actual branch head and tests.
 8. **Be precise about limitations.** Separate binary-confirmed behavior, implemented behavior, test coverage, and unimplemented behavior. Never describe the game as playable until the applicable exit condition is actually met.
 
-**Next session opening line should contain:** `Overall port: 34% — Stage 0: 86%, Stage 1: 75%, Stage 2: 55%, Stage 3: 0%, Stage 4: 0% (weighted; 2026-12-05).`
+**Next session opening line should contain:** `Overall port: 34.6% ≈ 35% — Stage 0: 86%, Stage 1: 75%, Stage 2: 57%, Stage 3: 0%, Stage 4: 0% (weighted; 2026-12-05).`
