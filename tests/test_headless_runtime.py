@@ -1237,6 +1237,65 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertEqual(runtime.state.stage.map_units, ["Tianerx"])
         self.assertIsNone(unit.equipped_item)
 
+    def test_bluewing_commands_record_world_map_show_and_move_requests(self):
+        runtime = HeadlessScenarioRuntime()
+        doc = parse_scenario(
+            "<begin 1>\n"
+            "#bluewing $pos(141 165)\n"
+            "#movebluewing $pos(162 225)\n"
+            "<end 1>\n",
+            "bluewing-ui.txt",
+        )
+        report = runtime.execute_section(doc, "1")
+
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        self.assertEqual(
+            [record.command for record in report.executed],
+            ["bluewing", "movebluewing"],
+        )
+        show, move = [
+            event for event in runtime.state.scene_events
+            if event.get("type") in {"bluewing_show_requested", "bluewing_move_requested"}
+        ]
+        self.assertEqual(show["position"], {"x": 141, "y": 165})
+        self.assertEqual(show["game_stage_method"], "GameStage.showBlueWingAt:")
+        self.assertEqual(
+            show["world_map_methods"],
+            ["setBlueWingPosition:", "showBlueWing"],
+        )
+        self.assertFalse(show["position_applied_to_game_unit"])
+        self.assertFalse(show["ui_rendered"])
+
+        self.assertEqual(move["position"], {"x": 162, "y": 225})
+        self.assertEqual(move["game_stage_method"], "GameStage.moveBlueWingTo:")
+        self.assertEqual(
+            move["world_map_methods"],
+            ["moveBlueWingTo:", "showBlueWing"],
+        )
+        self.assertTrue(move["native_wait_invoked"])
+        self.assertFalse(move["animation_simulated"])
+        self.assertFalse(move["native_wait_simulated"])
+        self.assertFalse(move["position_applied_to_game_unit"])
+        self.assertFalse(move["ui_rendered"])
+        self.assertEqual([record.status for record in report.executed], ["partial", "partial"])
+
+    def test_bluewing_command_rejects_malformed_position_without_recording_ui_request(self):
+        runtime = HeadlessScenarioRuntime()
+        doc = parse_scenario(
+            "<begin 1>\n#bluewing $pos(141 east)\n<end 1>\n",
+            "bluewing-invalid-position.txt",
+        )
+        report = runtime.execute_section(doc, "1")
+
+        self.assertIsNotNone(report.stopped_at)
+        self.assertEqual(report.stopped_at.command, "bluewing")
+        self.assertTrue(report.diagnostics)
+        self.assertFalse(any(
+            event.get("type") == "bluewing_show_requested"
+            for event in runtime.state.scene_events
+        ))
+
     def test_require_definitions_accepts_embedded_native_unit_and_pilot_records(self):
         runtime = HeadlessScenarioRuntime(allow_placeholders=False)
         doc = parse_scenario(
