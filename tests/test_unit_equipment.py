@@ -105,7 +105,9 @@ class UnitEquipmentTests(unittest.TestCase):
     def test_unequip_item_clears_gear_and_refills_hp_energy_without_changing_upgrades(self):
         from tools.unit_equipment import unequip_item
 
-        state, unit = make_state_and_unit()
+        from tools.pilot_info import resolve_pilot_info
+
+        state, unit = self.make_unit()
         pilot = state.pilot("Luke")
         resolve_pilot_info(pilot)
         pilot.level = 8
