@@ -242,6 +242,26 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertIn("final_seen", runtime.state.flags)
         self.assertNotIn("intermediate_seen", runtime.state.flags)
 
+    def test_native_backpointer_grid_decodes_and_applies_route(self):
+        runtime = HeadlessScenarioRuntime()
+        hero = runtime.state.unit("Hero")
+        hero.cell_position = Position(0, 1)
+        runtime.state.stage.live_units = ["Hero"]
+
+        grid = bytearray(4 * 3)
+        grid[1 * 4 + 0] = 1
+        grid[1 * 4 + 1] = 2
+        grid[1 * 4 + 2] = 2
+        grid[2 * 4 + 2] = 4
+
+        applied = runtime.apply_backpointer_movement_path(
+            "Hero", grid, 4, 3, Position(2, 2)
+        )
+        self.assertEqual(applied, [
+            Position(1, 1), Position(2, 1), Position(2, 2),
+        ])
+        self.assertEqual(hero.cell_position, Position(2, 2))
+
     def test_resolved_movement_is_ignored_for_units_outside_live_units(self):
         runtime = HeadlessScenarioRuntime()
         hero = runtime.state.unit("Hero")
