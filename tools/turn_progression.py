@@ -13,7 +13,12 @@ from functools import cmp_to_key
 
 from tools.battle_finish import pilot_will_delta
 from tools.event_dispatch import collect_moved_events
-from tools.pilot_info import pilot_move_pp_used, pilot_turn_pp_used
+from tools.pilot_info import (
+    PilotWillPowerFlushReport,
+    flush_pilot_will_power_change,
+    pilot_move_pp_used,
+    pilot_turn_pp_used,
+)
 from tools.runtime_state import RuntimeState
 from tools.unit_movement_stats import active_pp_level, calculate_max_energy
 
@@ -353,6 +358,93 @@ def apply_finish_turn_unit_effects(state: RuntimeState) -> FinishTurnUnitEffects
         will_power_change_after=will_after,
     )
 
+
+
+@dataclass(frozen=True)
+class UnitTurnResultWillFlush:
+    unit_name: str
+    pilot_name: str
+    report: PilotWillPowerFlushReport
+
+
+@dataclass(frozen=True)
+class TurnResultsFlushReport:
+    flushed: tuple[UnitTurnResultWillFlush, ...]
+    display_requests: tuple[str, ...]
+
+
+def flush_live_unit_will_power_changes(state: RuntimeState) -> TurnResultsFlushReport:
+    """Mirror GameStage.showTurnResults -> Unit.flushAndShowWillPowerChange.
+
+    Each live Unit forwards to its Pilot.flushWillPowerChange, then asks its
+    UnitSprite to show only the actually applied (post-clamp) Will delta.
+    The headless core applies the Pilot state changes and reports display
+    requests separately; it never creates sprites or performs animation.
+    """
+    live_units = state.stage.live_units
+    if not isinstance(live_units, list):
+        raise ValueError("GameStage.liveUnits must be a list")
+
+    flushed: list[UnitTurnResultWillFlush] = []
+    display_requests: list[str] = []
+    for unit_name in live_units:
+        if not isinstance(unit_name, str) or not unit_name:
+            raise ValueError("GameStage.liveUnits contains an invalid Unit name")
+        unit = state.units.get(unit_name)
+        if unit is None:
+            raise ValueError(f"GameStage.liveUnits references unloaded Unit {unit_name!r}")
+        if unit.pilot_name is None:
+            continue
+        pilot = state.pilots.get(unit.pilot_name)
+        if pilot is None:
+            raise ValueError(
+                f"Unit {unit_name!r} references unloaded Pilot {unit.pilot_name!r}"
+            )
+        report = flush_pilot_will_power_change(pilot)
+        flushed.append(UnitTurnResultWillFlush(unit_name, pilot.name, report))
+        if report.displayed_change != 0:
+            display_requests.append(unit_name)
+    return TurnResultsFlushReport(tuple(flushed), tuple(display_requests))
+
+
+def prepare_waiting_user_touch(state: RuntimeState) -> None:
+    """Mirror GameStage.prepareWaitingUserTouch -> BooleanCondition.prepareWaiting."""
+    stage = state.stage
+    if type(stage.user_touch_condition_signaled) is not bool:
+        raise ValueError("GameStage userTouchCondition predicate is unknown")
+    stage.user_touch_condition_signaled = False
+    stage.user_touch_wait_prepared = True
+    stage.turn_results_shown = False
+    stage.turn_presentation_completed = False
+
+
+def mark_turn_results_shown(state: RuntimeState) -> None:
+    """Record completion of the headless showTurnResults state/presentation phase."""
+    stage = state.stage
+    if stage.user_touch_wait_prepared is not True:
+        raise ValueError("prepareWaitingUserTouch must run before showTurnResults")
+    if stage.turn_results_shown:
+        raise ValueError("showTurnResults has already run for this turn")
+    stage.turn_results_shown = True
+
+
+def signal_user_touch(state: RuntimeState) -> None:
+    """Mirror GameStage.signalUserTouch -> BooleanCondition.signal."""
+    stage = state.stage
+    if stage.user_touch_wait_prepared is not True:
+        raise ValueError("prepareWaitingUserTouch must run before signalUserTouch")
+    if stage.turn_results_shown is not True:
+        raise ValueError("showTurnResults must run before signalUserTouch")
+    if stage.turn_presentation_completed:
+        raise ValueError("turn presentation has already completed")
+    stage.user_touch_condition_signaled = True
+
+
+def wait_for_user_touch_signal(state: RuntimeState) -> bool:
+    """Nonblocking readiness check for native waitForUserTouch."""
+    if type(state.stage.user_touch_condition_signaled) is not bool:
+        raise ValueError("GameStage userTouchCondition predicate is unknown")
+    return state.stage.user_touch_condition_signaled
 
 
 @dataclass(frozen=True)
