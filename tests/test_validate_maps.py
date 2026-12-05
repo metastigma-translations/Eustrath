@@ -10,16 +10,16 @@ class ValidateMapsTests(unittest.TestCase):
         self.assertEqual(result.tile_counts, {"pl": 2, "r1": 1, "ws": 1})
 
     def test_resolves_map_short_codes_to_native_field_type_ids(self):
-        result = parse_field_type_grid("pl rd\\nhl fr\\n", "fixture.fd")
+        result = parse_field_type_grid("pl rd\nhl fr\n", "fixture.fd")
         self.assertEqual((result.width, result.height), (2, 2))
         self.assertEqual(result.field_types, (1, 19, 2, 4))
 
     def test_rejects_unknown_native_field_code(self):
         with self.assertRaisesRegex(ValueError, "unknown native field code"):
-            parse_field_type_grid("pl zz\\n", "unknown.fd")
+            parse_field_type_grid("pl zz\n", "unknown.fd")
 
     def test_ignores_blank_lines_when_resolving_field_types(self):
-        result = parse_field_type_grid("\\npl ws\\n\\n", "fixture.fd")
+        result = parse_field_type_grid("\npl ws\n\n", "fixture.fd")
         self.assertEqual(result.field_types, (1, 12,))
 
     def test_ignores_blank_lines(self):
