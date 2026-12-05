@@ -158,6 +158,7 @@ def state_summary(state: RuntimeState) -> dict[str, Any]:
         "collections": {
             "off_stage_units": sorted(state.stage.off_stage_units),
             "live_units": sorted(state.stage.live_units),
+            "map_units": sorted(state.stage.map_units),
             "ally_units": sorted(state.stage.ally_units),
             "ally_pilots": sorted(state.stage.ally_pilots),
             "departed_units": sorted(state.stage.departed_units),
@@ -350,6 +351,9 @@ class HeadlessScenarioRuntime:
             raise ValueError(f"unit {unit_name!r} is already in GameStage.liveUnits")
         _append_unique(self.state.stage.live_units, unit_name)
         _remove(self.state.stage.off_stage_units, unit_name)
+        # Native Map.appearUnit: calls Map.addUnit:, which adds to Map.unitList
+        # and sets Unit.map. Keep that collection distinct from liveUnits.
+        _append_unique(self.state.stage.map_units, unit_name)
         unit.visible = True
         unit.appear_invocations += 1
         if unit.pilot_name:
@@ -359,9 +363,34 @@ class HeadlessScenarioRuntime:
                 pilot.all_pp_used = True
         self.state.scene_events.append({
             "type": "map_appear_requested", "unit": unit_name,
+            "map_add_unit_called": True,
             "pilot_all_pp_used": bool(unit.pilot_name),
         })
-        return "added to liveUnits, removed from offStageUnits, Map.appearUnit requested"
+        return "added to liveUnits and Map.unitList, removed from offStageUnits, Map.appearUnit requested"
+
+    def _apply_disappear(self, unit_name: str) -> str:
+        unit = self._unit(unit_name)
+        if unit_name not in self.state.stage.live_units:
+            self.state.scene_events.append({
+                "type": "unit_disappear_ignored",
+                "unit": unit_name,
+                "reason": "not in GameStage.liveUnits",
+            })
+            return "unit is not live; native GameStage.unitDisappear: skips Map removal"
+        # Map.disappearUnit: invokes Unit.disappear, then Map.removeUnit:;
+        # GameStage.unitDisappear: removes the Unit from liveUnits and adds it
+        # back to offStageUnits. Animation timing is not simulated.
+        _remove(self.state.stage.map_units, unit_name)
+        _remove(self.state.stage.live_units, unit_name)
+        _append_unique(self.state.stage.off_stage_units, unit_name)
+        unit.visible = False
+        self.state.scene_events.append({
+            "type": "map_disappear_requested",
+            "unit": unit_name,
+            "map_remove_unit_called": True,
+            "visual_animation_simulated": False,
+        })
+        return "removed from Map.unitList and liveUnits, added to offStageUnits; Unit.disappear animation not rendered"
 
 
     def _apply_ignite(self, reference_kind: str, reference_name: str) -> str:
@@ -460,8 +489,9 @@ class HeadlessScenarioRuntime:
         unit = self.state.units.get(unit_name)
         if unit is None:
             raise ValueError(f"movement unit {unit_name!r} is not loaded")
-        # GameStage.unit:moveToCell: schedules movement only for liveUnits.
-        if unit_name not in self.state.stage.live_units:
+        # GameStage.unit:moveToCell: gates on Map.includesUnit:, which checks
+        # Map.unitList, not GameStage.liveUnits.
+        if unit_name not in self.state.stage.map_units:
             return []
 
         resolved: list[Position] = []
@@ -509,7 +539,7 @@ class HeadlessScenarioRuntime:
         unit = self.state.units.get(unit_name)
         if unit is None:
             raise ValueError(f"movement unit {unit_name!r} is not loaded")
-        if unit_name not in self.state.stage.live_units:
+        if unit_name not in self.state.stage.map_units:
             return []
         if unit.cell_position is None:
             raise ValueError(f"movement unit {unit_name!r} has no starting cellPosition")
@@ -820,6 +850,8 @@ class HeadlessScenarioRuntime:
                     else:
                         unit_name = refs[0].argument or ""
                     detail = self._apply_appear(unit_name)
+                elif name == "disappear" and len(refs) == 1 and refs[0].name == "unit":
+                    detail = self._apply_disappear(refs[0].argument or "")
                 elif name == "ignite" and len(refs) == 1 and refs[0].name in {"unit", "pilot"}:
                     detail = self._apply_ignite(refs[0].name or "", refs[0].argument or "")
                 elif name in {"save", "delete"}:
@@ -862,8 +894,8 @@ class HeadlessScenarioRuntime:
                 status = "partial" if name == "set" and "raw attribute(s) retained" in detail else "executed"
                 if name == "mount":
                     status = "partial"  # Unit.reset internals / resource stats are not reconstructed.
-                if name == "appear":
-                    status = "partial"  # Map appearance is recorded, not rendered.
+                if name in {"appear", "disappear"}:
+                    status = "partial"  # Map membership changes are mirrored; animations are not rendered.
                 if name in {"ignite", "when"}:
                     status = "partial"  # Effect gate / event evaluation are not simulated.
                 report.executed.append(ExecutionRecord(section_label, node.line, name, status, detail))
