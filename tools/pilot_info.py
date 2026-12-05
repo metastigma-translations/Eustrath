@@ -130,7 +130,9 @@ def resolve_pilot_info(pilot: PilotState) -> PilotInfo:
     if pilot.pilot_id is not None:
         if pilot.pilot_id != info.pilot_id:
             raise ValueError(f"pilot {pilot.name!r} template and pilotId disagree")
+        pilot.is_placeholder = False
         return info
+    pilot.is_placeholder = False
     pilot.pilot_id = info.pilot_id
     for field_name, value in vars(info.ability).items():
         if getattr(pilot.ability, field_name) is None:
