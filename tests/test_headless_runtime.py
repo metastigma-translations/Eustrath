@@ -3,7 +3,7 @@ import tempfile
 from pathlib import Path
 
 from tools.headless_runtime import HeadlessScenarioRuntime, state_summary
-from tools.runtime_state import Position, RuntimeState
+from tools.runtime_state import Position, RuntimeState, AttackResult, BattleState
 from tools.scenario_parser import parse_scenario
 from tools.unit_movement_stats import calculate_max_energy, calculate_max_hp
 
@@ -1557,6 +1557,159 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertEqual(unit.stored_item, "Divine Blessing")
         self.assertEqual(unit.stored_item_id, 29)
         self.assertIsNone(unit.equipped_item)
+
+
+
+class BattleFinishEventDispatchTests(unittest.TestCase):
+    EVENT_SOURCE = """<begin 1>
+#when $unit(Enemy) killing $unit(Hero), save $flag(main_killing)
+#when $unit(Hero) killing $unit(Enemy), save $flag(counter_killing)
+#when $unit(Enemy) killed $unit(Hero), save $flag(main_killed)
+#when $unit(Hero) killed $unit(Enemy), save $flag(counter_killed)
+#when $unit(Enemy) attacked $unit(Hero), save $flag(main_attacked)
+#when $unit(Enemy) missed $unit(Hero), save $flag(main_missed)
+#when $unit(Hero) attacked $unit(Enemy), save $flag(counter_attacked)
+#when $unit(Hero) missed $unit(Enemy), save $flag(counter_missed)
+#when $unit(Enemy) foughtwith $unit(Hero), save $flag(fought)
+<end 1>
+"""
+
+    def make_runtime(self, primary, counter):
+        runtime = HeadlessScenarioRuntime()
+        runtime.state.unit("Hero")
+        runtime.state.unit("Enemy")
+        runtime.state.stage.live_units = ["Hero", "Enemy"]
+        document = parse_scenario(self.EVENT_SOURCE, "battle-finish-events.txt")
+        registration = runtime.execute_section(document, "1")
+        self.assertIsNone(registration.stopped_at, registration.diagnostics)
+        runtime.state.stage.battle = BattleState(
+            attack_unit="Hero",
+            opponent_unit="Enemy",
+            attack_result=primary,
+            counter_result=counter,
+        )
+        return runtime, document
+
+    def result(self, *, damage=10, hit=True, destroyed=False):
+        return AttackResult(
+            damage=damage,
+            hp=100,
+            experience=0,
+            level=0,
+            hit=hit,
+            critical=False,
+            destroyed=destroyed,
+        )
+
+    def test_primary_hit_without_counter_collects_attacked_then_fought(self):
+        runtime, document = self.make_runtime(
+            self.result(hit=True), self.result(damage=-1, hit=False)
+        )
+
+        report = runtime.process_battle_finish_events(document)
+
+        self.assertEqual(report.primary_outcome, "attacked")
+        self.assertFalse(report.countered)
+        self.assertEqual(report.counter_matches, [])
+        self.assertEqual([e["predicate"] for e in report.primary_matches], ["attacked"])
+        self.assertEqual([e["predicate"] for e in report.fought_matches], ["foughtwith"])
+        self.assertEqual(
+            [e["predicate"] for e in runtime.state.stage.scene_event_queue],
+            ["attacked", "foughtwith"],
+        )
+
+    def test_primary_miss_without_counter_collects_missed_then_fought(self):
+        runtime, document = self.make_runtime(
+            self.result(hit=False), self.result(damage=-1, hit=False)
+        )
+
+        report = runtime.process_battle_finish_events(document)
+
+        self.assertEqual(report.primary_outcome, "missed")
+        self.assertEqual([e["predicate"] for e in report.primary_matches], ["missed"])
+        self.assertEqual([e["predicate"] for e in report.fought_matches], ["foughtwith"])
+
+    def test_counter_branch_collects_main_then_reverse_counter_then_fought(self):
+        runtime, document = self.make_runtime(
+            self.result(hit=True), self.result(damage=0, hit=False)
+        )
+
+        report = runtime.process_battle_finish_events(document)
+
+        self.assertTrue(report.countered)
+        self.assertEqual(report.primary_outcome, "attacked")
+        self.assertEqual(report.counter_outcome, "missed")
+        self.assertEqual([e["predicate"] for e in report.primary_matches], ["attacked"])
+        self.assertEqual([e["predicate"] for e in report.counter_matches], ["missed"])
+        self.assertEqual([e["predicate"] for e in report.fought_matches], ["foughtwith"])
+        self.assertEqual(
+            [e["predicate"] for e in runtime.state.stage.scene_event_queue],
+            ["attacked", "missed", "foughtwith"],
+        )
+
+    def test_destroyed_primary_preempts_counter_and_runs_main_kill_order(self):
+        runtime, document = self.make_runtime(
+            self.result(destroyed=True), self.result(damage=20, destroyed=True)
+        )
+
+        report = runtime.process_battle_finish_events(document)
+
+        self.assertEqual(report.primary_outcome, "destroyed")
+        self.assertFalse(report.countered)
+        self.assertEqual(report.counter_outcome, None)
+        self.assertEqual(report.kill_event.subject_unit, "Hero")
+        self.assertEqual(report.kill_event.object_unit, "Enemy")
+        self.assertEqual(runtime.state.stage.destroyed_units, ["Enemy"])
+        self.assertNotIn("Enemy", runtime.state.stage.live_units)
+        self.assertEqual([e["predicate"] for e in report.fought_matches], ["foughtwith"])
+        self.assertEqual(
+            [e["predicate"] for e in runtime.state.stage.scene_event_queue],
+            ["killed", "foughtwith"],
+        )
+
+    def test_destroyed_counter_preempts_hit_miss_pair_callbacks_and_reverses_kill(self):
+        runtime, document = self.make_runtime(
+            self.result(hit=True), self.result(damage=25, hit=True, destroyed=True)
+        )
+
+        report = runtime.process_battle_finish_events(document)
+
+        self.assertTrue(report.countered)
+        self.assertEqual(report.counter_outcome, "destroyed")
+        self.assertEqual(report.kill_event.subject_unit, "Enemy")
+        self.assertEqual(report.kill_event.object_unit, "Hero")
+        self.assertEqual(runtime.state.stage.destroyed_units, ["Hero"])
+        self.assertNotIn("Hero", runtime.state.stage.live_units)
+        self.assertEqual(report.primary_matches, [])
+        self.assertEqual(report.counter_matches, [])
+        self.assertEqual(
+            [e["predicate"] for e in runtime.state.stage.scene_event_queue],
+            ["killed", "foughtwith"],
+        )
+
+    def test_counter_hit_collects_attacked_for_reverse_pair(self):
+        runtime, document = self.make_runtime(
+            self.result(hit=False), self.result(damage=5, hit=True)
+        )
+
+        report = runtime.process_battle_finish_events(document)
+
+        self.assertEqual(report.primary_outcome, "missed")
+        self.assertEqual(report.counter_outcome, "attacked")
+        self.assertEqual([e["predicate"] for e in report.primary_matches], ["missed"])
+        self.assertEqual([e["predicate"] for e in report.counter_matches], ["attacked"])
+
+    def test_unknown_branch_fields_fail_before_queuing_events(self):
+        runtime, document = self.make_runtime(
+            self.result(hit=True), self.result(damage=-1)
+        )
+        runtime.state.stage.battle.attack_result.hit = None
+
+        with self.assertRaisesRegex(ValueError, "hit flag is unknown"):
+            runtime.process_battle_finish_events(document)
+
+        self.assertEqual(runtime.state.stage.scene_event_queue, [])
+        self.assertEqual(runtime.state.stage.destroyed_units, [])
 
 
 
