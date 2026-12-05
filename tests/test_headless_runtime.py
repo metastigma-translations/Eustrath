@@ -138,6 +138,73 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertEqual(runtime.state.stage.event_set[0]["predicate"], "foughtwithdb")
         self.assertIsNone(runtime.state.stage.event_set[0]["runtime_handler"])
 
+    def test_when_go_action_is_parsed_and_dispatched_to_target_section(self):
+        source = "<begin 1>\n#when $unit(Hero) isdestroyed, go 2\n<end 1>\n<begin 2>\n#save $flag(target_ran)\n<end 2>\n"
+        doc = parse_scenario(source, "flush-go.txt")
+        runtime = HeadlessScenarioRuntime()
+        runtime.state.units["Hero"] = runtime.state.unit("Hero")
+        registration = runtime.execute_section(doc, "1")
+        self.assertIsNone(registration.stopped_at)
+        event = runtime.state.stage.event_set[0]
+        self.assertEqual(event["action"], 0)
+        self.assertEqual(event["argument"], "2")
+        runtime.state.stage.scene_event_queue.append(event)
+        flushed = runtime.flush_scene_events(doc)
+        self.assertTrue(flushed.completed, flushed.diagnostics)
+        self.assertEqual(len(flushed.dispatched_events), 1)
+        self.assertEqual(flushed.dispatched_events[0]["action"], 0)
+        self.assertEqual(len(flushed.target_reports), 1)
+        self.assertIn("target_ran", runtime.state.flags)
+        self.assertEqual(runtime.state.stage.event_set, [])
+
+    def test_when_save_action_is_queued_and_sets_flag(self):
+        doc = parse_scenario("<begin 1>\n#when $unit(Hero) isdestroyed, save $flag(triggered)\n<end 1>\n")
+        runtime = HeadlessScenarioRuntime()
+        runtime.state.units["Hero"] = runtime.state.unit("Hero")
+        runtime.execute_section(doc, "1")
+        event = runtime.state.stage.event_set[0]
+        self.assertEqual(event["action"], 1)
+        self.assertEqual(event["argument"], "triggered")
+        runtime.state.stage.scene_event_queue.append(event)
+        flushed = runtime.flush_scene_events(doc)
+        self.assertTrue(flushed.completed, flushed.diagnostics)
+        self.assertIn("triggered", runtime.state.flags)
+        self.assertEqual(runtime.state.stage.event_set, [])
+
+    def test_sys_preserveevent_keeps_registration_after_go_section(self):
+        source = "<begin 1>\n#when $unit(Hero) isdestroyed, go 2\n<end 1>\n<begin 2>\n#save $flag(sys_preserveevent)\n#save $flag(branch_ran)\n<end 2>\n"
+        doc = parse_scenario(source, "preserve-event.txt")
+        runtime = HeadlessScenarioRuntime()
+        runtime.state.units["Hero"] = runtime.state.unit("Hero")
+        runtime.execute_section(doc, "1")
+        event = runtime.state.stage.event_set[0]
+        runtime.state.stage.scene_event_queue.append(event)
+        flushed = runtime.flush_scene_events(doc)
+        self.assertTrue(flushed.completed, flushed.diagnostics)
+        self.assertIn("branch_ran", runtime.state.flags)
+        self.assertNotIn("sys_preserveevent", runtime.state.flags)
+        self.assertEqual(runtime.state.stage.event_set, [event])
+
+    def test_stage_over_clears_scene_event_queue_without_dispatch(self):
+        doc = parse_scenario("<begin 1>\n<end 1>\n")
+        runtime = HeadlessScenarioRuntime()
+        event = {"source_line": 1, "action": 1, "argument": "should_not_be_set"}
+        runtime.state.stage.event_set.append(event)
+        runtime.state.stage.scene_event_queue.append(event)
+        runtime.state.stage.stop_command = 1
+        flushed = runtime.flush_scene_events(doc)
+        self.assertEqual(flushed.stopped_reason, "stage_over")
+        self.assertEqual(flushed.dispatched_events, [])
+        self.assertEqual(runtime.state.stage.scene_event_queue, [])
+        self.assertNotIn("should_not_be_set", runtime.state.flags)
+
+    def test_flag_save_and_delete_commands_mutate_stage_flag_set(self):
+        doc = parse_scenario("<begin 1>\n#save $flag(alpha)\n#delete $flag(alpha)\n<end 1>\n")
+        runtime = HeadlessScenarioRuntime()
+        report = runtime.execute_section(doc, "1")
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(runtime.state.flags, set())
+        self.assertEqual([record.command for record in report.executed], ["save", "delete"])
     def test_missing_definitions_can_be_required(self):
         runtime = HeadlessScenarioRuntime(allow_placeholders=False)
         doc = parse_scenario("<begin 1>\n#join $pilot(Luke)\n<end 1>\n")
