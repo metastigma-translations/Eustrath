@@ -327,6 +327,65 @@ class HeadlessRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "different starting cell"):
             runtime.apply_mobility_map_path("Hero", mobility, (2, 0))
 
+    def test_mobility_map_derives_unit_info_stats_when_inputs_are_omitted(self):
+        runtime = HeadlessScenarioRuntime()
+        hero = runtime.state.unit("Huben Draknir")
+        hero.cell_position = Position(0, 0)
+        runtime.state.stage.map_units = [hero.name]
+
+        result = runtime.calculate_unit_mobility_map(
+            hero.name, [1, 1, 1], 3, 1
+        )
+        self.assertEqual(result.cell_mobility, (7, 6, 5))
+        self.assertEqual(hero.base_stats.mobility, 6)
+        self.assertEqual(hero.base_movement_type, 0)
+
+    def test_mobility_map_uses_pilot_pp_fly_unlock_from_unit_getter(self):
+        runtime = HeadlessScenarioRuntime()
+        hero = runtime.state.unit("Huben Draknir")
+        pilot = runtime.state.pilot("Luke")
+        hero.cell_position = Position(0, 0)
+        hero.pilot_name = pilot.name
+        runtime.state.stage.map_units = [hero.name]
+        levels = [0] * 15
+        flags = [0] * 15
+        levels[4] = 1
+        flags[4] = 1
+        pilot.pp_levels = tuple(levels)
+        pilot.pp_flags = tuple(flags)
+        pilot.all_pp_used = False
+
+        # Cliff costs 128 for Walk and Hover, but 1 for Fly.
+        result = runtime.calculate_unit_mobility_map(
+            hero.name, [1, 29], 2, 1
+        )
+        self.assertEqual(result.remaining_at((1, 0)), 6)
+
+    def test_equipped_item_with_unknown_native_mobility_bonus_fails_closed(self):
+        runtime = HeadlessScenarioRuntime()
+        hero = runtime.state.unit("Huben Draknir")
+        hero.cell_position = Position(0, 0)
+        hero.equipped_item = "Unknown Equipment"
+        runtime.state.stage.map_units = [hero.name]
+        with self.assertRaisesRegex(ValueError, "incrementForAbility:3 is not decoded"):
+            runtime.calculate_unit_mobility_map(
+                hero.name, [1, 1], 2, 1
+            )
+
+    def test_mount_seeds_exact_native_unit_info_before_refilling_hp(self):
+        runtime = HeadlessScenarioRuntime()
+        doc = parse_scenario(
+            "<begin 1>\\n#mount $unit(Huben Draknir) $pilot(Luke)\\n<end 1>\\n"
+        )
+        report = runtime.execute_section(doc, "1")
+        self.assertIsNone(report.stopped_at)
+        unit = runtime.state.units["Huben Draknir"]
+        self.assertEqual(unit.base_stats.max_hp, 2300)
+        self.assertEqual(unit.current_hp, 2300)
+        self.assertEqual(unit.base_stats.mobility, 6)
+        self.assertEqual(unit.base_movement_type, 0)
+        self.assertEqual(unit.upgrades.mobility, 0)
+
     def test_resolved_movement_is_ignored_for_units_outside_map_unit_list(self):
         runtime = HeadlessScenarioRuntime()
         hero = runtime.state.unit("Hero")
