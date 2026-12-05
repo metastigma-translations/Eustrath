@@ -27,6 +27,7 @@ try:
         calculate_mobility, calculate_movement_type, resolve_unit_info,
     )
     from tools.unit_attributes import apply_unit_attribute
+    from tools.unit_equipment import unequip_item
     from tools.validate_maps import parse_field_type_grid
     from tools.event_dispatch import EVENT_CONDITION_IDS, UnsupportedEventMatch, _unit_is_enemy, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
@@ -45,6 +46,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
         calculate_mobility, calculate_movement_type, resolve_unit_info,
     )
     from unit_attributes import apply_unit_attribute
+    from unit_equipment import unequip_item
     from validate_maps import parse_field_type_grid
     from event_dispatch import EVENT_CONDITION_IDS, UnsupportedEventMatch, _unit_is_enemy, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
 
@@ -221,7 +223,7 @@ class HeadlessScenarioRuntime:
 
     SUPPORTED = {
         "join", "mount", "set", "earn", "upgrade", "enhance", "optimus", "appear", "ignite", "when", "save", "delete", "endchat",
-        "if", "elseif", "else", "endif", "move", "outburst", "dismount", "resurrect", "board", "retreat",
+        "if", "elseif", "else", "endif", "move", "outburst", "dismount", "resurrect", "board", "retreat", "depart",
     }
 
     def __init__(
@@ -854,6 +856,69 @@ class HeadlessScenarioRuntime:
         return (
             f"Pilot.unit cleared"
             + (f"; Unit.{detached_from} reciprocal link cleared" if detached_from else "")
+        )
+
+    def _apply_depart(self, pilot_name: str) -> str:
+        """Mirror ScriptInterpreter.departCommand -> GameStage.pilotDepart:."""
+        pilot = self.state.pilots.get(pilot_name)
+        if pilot is None:
+            self.state.scene_events.append({
+                "type": "pilot_depart_ignored",
+                "pilot": pilot_name,
+                "reason": "normal Pilot reference did not resolve",
+            })
+            return "normal Pilot lookup returned nil; no state changed"
+
+        if pilot_name not in self.state.stage.ally_pilots:
+            self.state.scene_events.append({
+                "type": "pilot_depart_ignored",
+                "pilot": pilot_name,
+                "reason": "pilot is not in allyPilots",
+            })
+            return "pilot is not in allyPilots; native GameStage.pilotDepart: skipped"
+
+        unit_name = pilot.unit_name
+        unit = self.state.units.get(unit_name) if unit_name else None
+        if unit_name is not None and unit is None:
+            raise ValueError(
+                f"pilot {pilot_name!r} references unloaded Unit {unit_name!r}; "
+                "cannot reproduce native Unit.equipItem:nil side effects"
+            )
+
+        # The native stage moves the Pilot between roster sets first. If it has
+        # a Unit, it calls Unit.equipItem:nil, adds the Unit to departedUnits,
+        # and removes it from ally/live/destroyed/off-stage collections.
+        # It does NOT call Pilot.dismount or Map.removeUnit:.
+        if unit is not None:
+            unequip_item(self.state, unit.name)
+
+        _remove(self.state.stage.ally_pilots, pilot_name)
+        _append_unique(self.state.stage.departed_pilots, pilot_name)
+
+        if unit is not None:
+            _append_unique(self.state.stage.departed_units, unit.name)
+            _remove(self.state.stage.ally_units, unit.name)
+            _remove(self.state.stage.live_units, unit.name)
+            _remove(self.state.stage.destroyed_units, unit.name)
+            _remove(self.state.stage.off_stage_units, unit.name)
+
+        self.state.scene_events.append({
+            "type": "pilot_departed",
+            "pilot": pilot_name,
+            "unit": unit_name,
+            "pilot_moved_to_departed_roster": True,
+            "unit_moved_to_departed_roster": unit is not None,
+            "equipment_cleared": unit is not None,
+            "map_unit_list_changed": False,
+            "pilot_unit_link_cleared": False,
+        })
+        return (
+            f"Pilot moved from allyPilots to departedPilots"
+            + (
+                f"; Unit {unit.name!r} moved to departedUnits and unequipped"
+                if unit is not None else "; Pilot has no mounted Unit"
+            )
+            + "; Map.unitList and reciprocal Pilot/Unit links preserved"
         )
 
     def _apply_retreat(self) -> str:
@@ -1559,6 +1624,8 @@ class HeadlessScenarioRuntime:
                     detail = self._apply_resurrect(refs[0].argument or "")
                 elif name == "retreat" and not refs:
                     detail = self._apply_retreat()
+                elif name == "depart" and len(refs) == 1 and refs[0].name == "pilot":
+                    detail = self._apply_depart(refs[0].argument or "")
                 elif name in {"save", "delete"}:
                     if len(refs) != 1 or refs[0].name != "flag" or not refs[0].argument:
                         raise ValueError(f"#{name} requires exactly one non-empty $flag(...) reference")
