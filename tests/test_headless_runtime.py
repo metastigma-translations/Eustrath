@@ -3,7 +3,8 @@ import tempfile
 from pathlib import Path
 
 from tools.headless_runtime import HeadlessScenarioRuntime, state_summary
-from tools.runtime_state import Position, RuntimeState, AttackResult, BattleState
+from tools.runtime_state import Position, RuntimeState, AttackResult, BattleState, PilotState, UnitState
+from tools.pilot_info import resolve_pilot_info
 from tools.scenario_parser import parse_scenario
 from tools.unit_movement_stats import calculate_max_energy, calculate_max_hp
 
@@ -1798,6 +1799,150 @@ class BattleTempItemRewardTests(unittest.TestCase):
         )
         self.assertLess(crash_index, acquired_index)
         self.assertEqual(runtime.state.stage.temp_item_bag, ["Fire Jewel"])
+
+
+class BattleFinishOrchestrationTests(unittest.TestCase):
+    def make_pilot(self, name, faction, player_controlled, pp_used=False):
+        pilot = PilotState(name=name)
+        resolve_pilot_info(pilot)
+        pilot.faction = faction
+        pilot.player_controlled = player_controlled
+        pilot.will_power_change = 0
+        if pp_used:
+            pilot.pp_levels = (0,) * 15
+            pilot.pp_flags = (1,) * 15
+        return pilot
+
+    def make_runtime(
+        self, *, primary, counter, attacker_player=True,
+        attacker_item=None, attacker_item_id=None,
+        opponent_item=None, opponent_item_id=None, pp_used=False,
+    ):
+        runtime = HeadlessScenarioRuntime()
+        attacker_pilot = self.make_pilot("Tiana", 0, attacker_player, pp_used)
+        opponent_pilot = self.make_pilot("Luke", 1, False, pp_used)
+        attacker = UnitState(
+            name="Attacker", pilot_name=attacker_pilot.name,
+            stored_item=attacker_item, stored_item_id=attacker_item_id,
+        )
+        opponent = UnitState(
+            name="Opponent", pilot_name=opponent_pilot.name,
+            stored_item=opponent_item, stored_item_id=opponent_item_id,
+        )
+        runtime.state.units = {"Attacker": attacker, "Opponent": opponent}
+        runtime.state.pilots = {
+            attacker_pilot.name: attacker_pilot,
+            opponent_pilot.name: opponent_pilot,
+        }
+        runtime.state.stage.live_units = ["Attacker", "Opponent"]
+        runtime.state.stage.battle = BattleState(
+            attack_unit="Attacker",
+            opponent_unit="Opponent",
+            attack_result=primary,
+            counter_result=counter,
+        )
+        document = parse_scenario("<begin 1>\n<end 1>\n", "battle-finish.txt")
+        return runtime, document, attacker_pilot, opponent_pilot
+
+    def result(
+        self, *, damage, hit=True, critical=False, destroyed=False,
+        experience=0, level=0
+    ):
+        return AttackResult(
+            damage=damage, hit=hit, critical=critical, destroyed=destroyed,
+            experience=experience, level=level,
+        )
+
+    def test_finish_battle_transfers_counter_experience_then_applies_will_and_pp_in_order(self):
+        runtime, doc, attacker, opponent = self.make_runtime(
+            primary=self.result(damage=100, hit=True, critical=False, experience=20, level=4),
+            counter=self.result(damage=0, hit=False, experience=75, level=8),
+            pp_used=True,
+        )
+
+        report = runtime.finish_battle(doc)
+
+        self.assertTrue(report.events.completed)
+        self.assertTrue(report.experience.attacker_player_controlled)
+        self.assertTrue(report.experience.opponent_countered)
+        self.assertEqual(report.experience.experience_before, 20)
+        self.assertEqual(report.experience.experience_after, 75)
+        self.assertEqual(report.experience.level_after, 8)
+        self.assertEqual(report.experience.display_experience, 75)
+        display = next(e for e in runtime.state.scene_events if e.get("type") == "experience_display_requested")
+        self.assertEqual(display["experience"], 75)
+        self.assertEqual(
+            [x.trigger_index for x in report.will_adjustment.primary.applications],
+            [1, 5],
+        )
+        self.assertEqual(
+            [x.trigger_index for x in report.will_adjustment.counter.applications],
+            [0, 3],
+        )
+        remaining_cost = sum((5, 4, 3, 2, 5, 9))
+        self.assertEqual(attacker.will_power_change, 2 - remaining_cost)
+        self.assertEqual(opponent.will_power_change, 0 - remaining_cost)
+        self.assertEqual(attacker.pp_flags, (0,) * 15)
+        self.assertEqual(opponent.pp_flags, (0,) * 15)
+        self.assertFalse(report.temporary_item_added)
+
+    def test_finish_battle_primary_kill_returns_stored_item_and_adds_temp_equipment(self):
+        runtime, doc, attacker, _opponent = self.make_runtime(
+            primary=self.result(damage=300, destroyed=True, experience=120, level=5),
+            counter=self.result(damage=-1, destroyed=False),
+            opponent_item="Fire Jewel",
+            opponent_item_id=2,
+        )
+
+        report = runtime.finish_battle(doc)
+
+        self.assertEqual(report.events.primary_outcome, "destroyed")
+        self.assertEqual(report.temporary_item_name, "Fire Jewel")
+        self.assertTrue(report.temporary_item_added)
+        self.assertEqual(runtime.state.stage.temp_item_bag, ["Fire Jewel"])
+        self.assertEqual(report.experience.display_experience, 120)
+        self.assertEqual(attacker.will_power_change, 3)
+
+    def test_finish_battle_counter_kill_adds_stored_item_only_for_player_controlled_attacker(self):
+        runtime, doc, attacker, _opponent = self.make_runtime(
+            primary=self.result(damage=100, hit=True, critical=False, experience=80, level=6),
+            counter=self.result(damage=200, hit=True, critical=True, destroyed=True, experience=30, level=10),
+            attacker_item="Fire Ore",
+            attacker_item_id=0,
+        )
+
+        report = runtime.finish_battle(doc)
+
+        self.assertEqual(report.events.counter_outcome, "destroyed")
+        self.assertTrue(report.experience.attacker_player_controlled)
+        self.assertEqual(report.experience.experience_after, -1)
+        self.assertIsNone(report.experience.display_experience)
+        self.assertTrue(report.experience.experience_suppressed)
+        self.assertEqual(report.experience.level_after, 10)
+        self.assertEqual(report.temporary_item_name, "Fire Ore")
+        self.assertTrue(report.temporary_item_added)
+        self.assertEqual(runtime.state.stage.temp_item_bag, ["Fire Ore"])
+        # Primary normal hit and counter destruction apply their respective triggers.
+        self.assertEqual(attacker.will_power_change, 1)
+
+    def test_finish_battle_counter_kill_does_not_award_counter_stored_item_to_nonplayer_attacker(self):
+        runtime, doc, _attacker, _opponent = self.make_runtime(
+            primary=self.result(damage=100, hit=True, critical=False, experience=80, level=6),
+            counter=self.result(damage=200, hit=True, critical=True, destroyed=True, experience=30, level=10),
+            attacker_player=False,
+            attacker_item="Fire Ore",
+            attacker_item_id=0,
+        )
+
+        report = runtime.finish_battle(doc)
+
+        self.assertFalse(report.experience.attacker_player_controlled)
+        self.assertEqual(report.experience.experience_after, 80)
+        self.assertEqual(report.experience.display_experience, 80)
+        self.assertIsNone(report.temporary_item_name)
+        self.assertFalse(report.temporary_item_added)
+        self.assertEqual(runtime.state.stage.temp_item_bag, [])
+
 
 
 if __name__ == "__main__":
