@@ -163,6 +163,8 @@ class BattleState:
     counter_weapon: int | None = None
     attack_result: AttackResult = field(default_factory=AttackResult)
     counter_result: AttackResult = field(default_factory=AttackResult)
+    # Native Battle.isEvent byte at instance offset +0x74.
+    is_event: bool = False
 
 
 @dataclass
@@ -209,6 +211,8 @@ class GameStageState:
     did_move: bool | None = None
     did_attack: bool | None = None
     did_repair: bool | None = None
+    # BooleanCondition predicate behind GameStage.turnFinishedCondition.
+    turn_finished_condition_signaled: bool = False
     battle: BattleState | None = None
 
 
