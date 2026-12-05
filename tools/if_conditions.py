@@ -10,8 +10,9 @@ Native checks from the supplied ARMv7 binary:
 
 The Unit.isAttribute:value:withInterpreter: branches for hpisbelow,
 levelisabove, and side use effective Unit HP/maxHP, the mounted Pilot.level,
-and the mounted Pilot.faction. Other attribute names (including the scenario
-typo hpinsbelow) and wildcard nouns remain fail-closed.
+and the mounted Pilot.faction. The observed Pilot side-ally condition uses
+GameStage.pilotIsAlly: (ally-roster membership). Other attribute names
+(including the scenario typo hpinsbelow) and wildcard nouns remain fail-closed.
 """
 from __future__ import annotations
 
@@ -265,11 +266,23 @@ def _evaluate_term(term: ConditionTerm, state: RuntimeState) -> bool:
     # Native ifStatement checks presence before asking the referenced object
     # to evaluate its attribute. Preserve that order for missing entities.
     if term.attribute is not None and result:
-        if term.kind != "unit":
+        if term.kind == "unit":
+            result = _evaluate_unit_attribute(term.name, term.attribute, state)
+        elif term.kind == "pilot":
+            attr_name, raw_value = term.attribute
+            if attr_name != "side" or raw_value.strip().casefold() != "ally":
+                raise UnsupportedCondition(
+                    f"pilot attribute qualifier {attr_name}={raw_value!r} "
+                    "has no verified native condition path"
+                )
+            # ScriptInterpreter.ifStatement dispatches type-4 Pilot nouns
+            # through GameStage.pilotIsAlly:. The headless roster mirrors that
+            # selector; do not substitute Pilot.faction or Unit.faction here.
+            result = term.name in state.stage.ally_pilots
+        else:
             raise UnsupportedCondition(
-                f"attribute-qualified ${term.kind} references have no verified Unit predicate"
+                f"attribute-qualified ${term.kind} references have no verified native predicate"
             )
-        result = _evaluate_unit_attribute(term.name, term.attribute, state)
 
     return not result if term.negated else result
 
