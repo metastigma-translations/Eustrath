@@ -132,6 +132,25 @@ class IfConditionTests(unittest.TestCase):
         with self.assertRaises(UnsupportedCondition):
             evaluate_condition("$unit(Tianerx) is $attr(levelisabove=50)", self.state)
 
+    def test_pilot_side_ally_condition_uses_native_ally_roster(self) -> None:
+        # The type-4 Pilot path in ScriptInterpreter.ifStatement calls
+        # GameStage.pilotIsAlly:, so the predicate is roster membership.
+        # It does not require inventing a Pilot.faction value.
+        pilot = self.state.pilot("Evelin")
+        self.assertIsNone(pilot.faction)
+        self.assertTrue(evaluate_condition(
+            "$pilot(Evelin) is $attr(side=ally)", self.state
+        ))
+        self.assertFalse(evaluate_condition(
+            "$pilot(Elvin) is $attr(side=ally)", self.state
+        ))
+
+    def test_unverified_pilot_attribute_qualifiers_still_fail_closed(self) -> None:
+        with self.assertRaises(UnsupportedCondition):
+            evaluate_condition("$pilot(Evelin) is $attr(side=enemy)", self.state)
+        with self.assertRaises(UnsupportedCondition):
+            evaluate_condition("$pilot(Evelin) is $attr(levelisabove=10)", self.state)
+
     def test_pilot_and_unknown_attribute_qualifiers_fail_closed(self) -> None:
         with self.assertRaises(UnsupportedCondition):
             evaluate_condition("$pilot(Evelin) is $attr(side=ally)", self.state)
