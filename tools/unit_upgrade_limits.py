@@ -50,6 +50,7 @@ UNIT_UPGRADE_LIMITS: tuple[tuple[int, int, int, int, int, int], ...] = (
     (2000, 200, 400, 200, 20, 5),
     (2000, 200, 400, 200, 20, 5),
     (2000, 200, 400, 200, 20, 5),
+    (2000, 200, 400, 200, 20, 5),
 )
 # Unit.upgradeLimit uses this fixed row whenever powerUp == 3.
 OPTIMUS_UNIT_UPGRADE_LIMIT = (3000, 100, 100, 300, 30, 5)

@@ -343,6 +343,7 @@ class UnitMovementStatsTests(unittest.TestCase):
         self.assertEqual(UNIT_UPGRADE_LIMITS[0], (2500, 50, 100, 250, 25, 5))
         self.assertEqual(UNIT_UPGRADE_LIMITS[2], (1000, 30, 50, 100, 10, 5))
         self.assertEqual(UNIT_UPGRADE_LIMITS[16], (4000, 200, 0, 400, 40, 5))
+        self.assertEqual(UNIT_UPGRADE_LIMITS[41], (2000, 200, 400, 200, 20, 5))
         self.assertEqual(UNIT_UPGRADE_LIMITS[42], (2000, 200, 400, 200, 20, 5))
         self.assertEqual(OPTIMUS_UNIT_UPGRADE_LIMIT, (3000, 100, 100, 300, 30, 5))
 
@@ -389,7 +390,7 @@ class UnitMovementStatsTests(unittest.TestCase):
         self.assertEqual(
             (preview.max_hp, preview.max_energy, preview.armor,
              preview.barrier, preview.power, preview.mobility),
-            (250, 50, 100, 150, 10, 1),
+            (1000, 50, 100, 150, 10, 1),
         )
 
     def test_upgrade_status_with_consumable_rejects_unknown_units_and_items(self):
