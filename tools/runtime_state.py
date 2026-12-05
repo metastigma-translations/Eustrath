@@ -165,6 +165,8 @@ class BattleState:
     counter_weapon: int | None = None
     attack_result: AttackResult = field(default_factory=AttackResult)
     counter_result: AttackResult = field(default_factory=AttackResult)
+    # Headless one-shot guard for Battle.showBattleScene -> Unit.usedWeapon:.
+    primary_weapon_resources_consumed: bool = False
     # Native Battle.isEvent byte at instance offset +0x74.
     is_event: bool = False
 
