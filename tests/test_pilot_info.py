@@ -21,6 +21,8 @@ from tools.pilot_info import (
     pilot_ability_cost,
     pilot_consume_temp_act_pps_cost,
     apply_battle_pilot_pp_usage,
+    adjust_pilot_will_power,
+    flush_pilot_will_power_change,
 )
 
 
@@ -116,6 +118,86 @@ class PilotInfoTests(unittest.TestCase):
             pilot_pp_level(34, 0, 1)
         with self.assertRaisesRegex(ValueError, "0..14"):
             pilot_pp_level(0, 15, 1)
+
+
+class PilotWillPowerFlushTests(unittest.TestCase):
+    def make_pilot(self, name="Luke"):
+        pilot = PilotState(name=name)
+        resolve_pilot_info(pilot)
+        return pilot
+
+    def test_normal_pilot_flush_clamps_to_native_20_180_range_and_returns_actual_delta(self):
+        pilot = self.make_pilot()
+        pilot.will_power = 150
+        pilot.will_power_change = 80
+
+        report = flush_pilot_will_power_change(pilot)
+
+        self.assertEqual(report.will_power_before, 150)
+        self.assertEqual(report.pending_will_change, 80)
+        self.assertEqual(report.will_power_after, 180)
+        self.assertEqual(report.displayed_change, 30)
+        self.assertEqual(pilot.will_power, 180)
+        self.assertEqual(pilot.will_power_change, 0)
+        self.assertFalse(report.ignored_special_pilot)
+
+    def test_normal_pilot_flush_enforces_minimum_will(self):
+        pilot = self.make_pilot()
+        pilot.will_power = 40
+        pilot.will_power_change = -100
+
+        report = flush_pilot_will_power_change(pilot)
+
+        self.assertEqual(pilot.will_power, 20)
+        self.assertEqual(report.displayed_change, -20)
+        self.assertEqual(pilot.will_power_change, 0)
+
+    def test_outburst_pilot_uses_native_150_300_will_range(self):
+        pilot = self.make_pilot()
+        pilot.outburst = True
+        pilot.will_power = 220
+        pilot.will_power_change = 120
+
+        report = flush_pilot_will_power_change(pilot)
+
+        self.assertEqual(pilot.will_power, 300)
+        self.assertEqual(report.displayed_change, 80)
+        self.assertEqual(pilot.will_power_change, 0)
+
+    def test_doom_pilot_and_mad_elemental_ignore_pending_will_but_clear_it(self):
+        for name in ("Ascard", "Mad Elemental"):
+            with self.subTest(pilot=name):
+                pilot = self.make_pilot(name)
+                before = pilot.will_power
+                pilot.will_power_change = 75
+
+                report = flush_pilot_will_power_change(pilot)
+
+                self.assertEqual(pilot.will_power, before)
+                self.assertEqual(report.displayed_change, 0)
+                self.assertTrue(report.ignored_special_pilot)
+                self.assertEqual(pilot.will_power_change, 0)
+
+    def test_adjust_will_power_uses_signed_int32_addition(self):
+        pilot = self.make_pilot()
+        pilot.will_power = (1 << 31) - 10
+        result = adjust_pilot_will_power(pilot, 20)
+
+        # The int32 addition wraps negative, then native minimum clamp applies.
+        self.assertEqual(result, 20)
+        self.assertEqual(pilot.will_power, (1 << 31) - 10)
+
+    def test_malformed_pending_will_fails_without_clearing_it(self):
+        pilot = self.make_pilot()
+        pilot.will_power = 100
+        pilot.will_power_change = None
+
+        with self.assertRaisesRegex(ValueError, "signed 32-bit integer"):
+            flush_pilot_will_power_change(pilot)
+
+        self.assertEqual(pilot.will_power, 100)
+        self.assertIsNone(pilot.will_power_change)
+
 
 
 class PilotBattlePPUseTests(unittest.TestCase):
