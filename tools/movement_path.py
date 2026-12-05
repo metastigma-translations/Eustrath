@@ -7,7 +7,10 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from tools.runtime_state import Position
+try:
+    from tools.runtime_state import Position
+except ModuleNotFoundError:  # pragma: no cover - direct script execution
+    from runtime_state import Position
 
 
 def _cell(value: Position | tuple[int, int] | list[int], label: str) -> Position:
