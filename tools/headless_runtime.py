@@ -596,14 +596,10 @@ class HeadlessScenarioRuntime:
             positions.append(map_unit.cell_position)
 
         unit_placed = build_unit_placement_grid(width, height, positions)
-        if mobility is None or movement_type is None:
-            derived_mobility, derived_movement_type = calculate_unit_movement_stats(
-                self.state, unit_name
-            )
-            if mobility is None:
-                mobility = derived_mobility
-            if movement_type is None:
-                movement_type = derived_movement_type
+        if mobility is None:
+            mobility = calculate_mobility(self.state, unit_name)
+        if movement_type is None:
+            movement_type = calculate_movement_type(self.state, unit_name)
         return build_mobility_map(
             terrain_types,
             width,
