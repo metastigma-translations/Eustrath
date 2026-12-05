@@ -283,6 +283,48 @@ class HeadlessRuntimeTests(unittest.TestCase):
         ])
         self.assertEqual(hero.cell_position, Position(2, 2))
 
+    def test_calculated_mobility_map_uses_all_current_map_units_as_occupants(self):
+        runtime = HeadlessScenarioRuntime()
+        hero = runtime.state.unit("Hero")
+        enemy = runtime.state.unit("Enemy")
+        hero.cell_position = Position(0, 0)
+        enemy.cell_position = Position(1, 0)
+        runtime.state.stage.map_units = ["Hero", "Enemy"]
+        # Both units are map members; liveUnits is not the native movement gate.
+        runtime.state.stage.live_units = []
+
+        result = runtime.calculate_unit_mobility_map(
+            "Hero", [1, 1, 1], 3, 1, mobility=4, movement_type=0
+        )
+        self.assertEqual(result.remaining_at((0, 0)), 5)
+        self.assertEqual(result.remaining_at((1, 0)), 0)
+        self.assertEqual(result.remaining_at((2, 0)), 0)
+
+    def test_calculated_mobility_map_fails_closed_for_unknown_map_unit_position(self):
+        runtime = HeadlessScenarioRuntime()
+        hero = runtime.state.unit("Hero")
+        enemy = runtime.state.unit("Enemy")
+        hero.cell_position = Position(0, 0)
+        runtime.state.stage.map_units = ["Hero", "Enemy"]
+        with self.assertRaisesRegex(ValueError, "no cellPosition"):
+            runtime.calculate_unit_mobility_map(
+                "Hero", [1, 1], 2, 1, mobility=2, movement_type=0
+            )
+
+    def test_apply_mobility_map_path_requires_reachable_destination(self):
+        runtime = HeadlessScenarioRuntime()
+        hero = runtime.state.unit("Hero")
+        hero.cell_position = Position(0, 0)
+        runtime.state.stage.map_units = ["Hero"]
+        mobility = runtime.calculate_unit_mobility_map(
+            "Hero", [1, 1, 1], 3, 1, mobility=1, movement_type=0
+        )
+        moved = runtime.apply_mobility_map_path("Hero", mobility, (1, 0))
+        self.assertEqual(moved, [Position(1, 0)])
+        self.assertEqual(hero.cell_position, Position(1, 0))
+        blocked = runtime.apply_mobility_map_path("Hero", mobility, (2, 0))
+        self.assertEqual(blocked, [])
+
     def test_resolved_movement_is_ignored_for_units_outside_map_unit_list(self):
         runtime = HeadlessScenarioRuntime()
         hero = runtime.state.unit("Hero")
