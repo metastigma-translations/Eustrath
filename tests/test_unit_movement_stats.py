@@ -19,6 +19,11 @@ class UnitMovementStatsTests(unittest.TestCase):
         self.assertEqual(len(UNIT_INFOS), 43)
         huben = find_unit_info("Huben Draknir")
         self.assertIsNotNone(huben)
+        self.assertEqual(huben.model_name, "Huben Draknir")
+        self.assertEqual(huben.elemental_type_string, "Dragon")
+        self.assertEqual(huben.elemental_type, 3)
+        self.assertEqual(huben.unit_id, 2)
+        self.assertEqual(huben.auxiliary_0, 265)
         self.assertEqual(
             (
                 huben.max_hp, huben.max_energy, huben.armor, huben.barrier,
