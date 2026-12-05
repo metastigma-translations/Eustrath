@@ -43,10 +43,10 @@ These are explicit engineering estimates, not measured percentages emitted by th
 - Repository: [metastigma-translations/Eustrath](https://github.com/metastigma-translations/Eustrath)
 - Active PR: [#2 — Reconstruct native events and movement mechanics](https://github.com/metastigma-translations/Eustrath/pull/2)
 - Branch: `research/special-event-collectors`
-- Latest code milestone: `aea298bdcf27a03a2e8a1f52c35a899d9bb3bd34` (a later status-only documentation commit may advance the branch head)
+- Latest code milestone: `3383bba89aee24e9f7f0f55507d693980b88eefb` (a later status-only documentation commit may advance the branch head)
 - PR #2 is **open, Draft, and not merged**. PR #1 is merged.
-- Both CI events passed on the latest code milestone: push run [#47536242602](https://github.com/metastigma-translations/Eustrath/actions/runs/47536242602) and pull_request run [#47536247022](https://github.com/metastigma-translations/Eustrath/actions/runs/47536247022).
-- Each run executed **257 tests** successfully and passed `python -m compileall -q tools tests`. These runs include weapon-resource, positive-damage result-adjustment, adjusted-HP, and critical-ratio/roll tests.
+- Both CI events passed on the latest code milestone: push run [#47537422046](https://github.com/metastigma-translations/Eustrath/actions/runs/47537422046) and pull_request run [#47537426269](https://github.com/metastigma-translations/Eustrath/actions/runs/47537426269).
+- Each run executed **263 tests** successfully and passed `python -m compileall -q tools tests`. The added elemental-adjustment coverage checks all five native elemental slots across the six extracted Tianerx Optimus weapons and fail-closed cases.
 - The current tested Stage01 slice processes its opening 37 commands, resolves 8 Unit instances and their mounted Pilots, creates 8 live/map Units, and registers 6 event descriptors. This is an opening-state pass, not a playable mission. Standalone helpers now mirror the confirmed Tianerx Optimus `Unit.usedWeapon:` resource subroutine, the positive-only `AttackResult` override at `0x278d0`, `Unit.adjustedHP:` minHP/maxHP clamping, the critical-ratio / zero-based roll path, and `Unit.elementalAdjust:ofWeapon:` at `0xdf64`. These leaves remain disconnected from scenario `#attack`; the full initial-damage formula, hit chance, critical-damage application, counters/area attacks, and complete turn integration are still outstanding.
 
 The repository/PR/CI fields above are a snapshot. At the start of every resumed session, check the live branch head, PR state, and latest CI again; never assume these recorded values are still current.
