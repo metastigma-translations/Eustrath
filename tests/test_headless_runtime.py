@@ -201,10 +201,10 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertEqual(runtime.state.stage.event_set, [first])
     def test_resolved_movement_updates_waypoints_and_collects_final_position_at_finish_turn(self):
         source = (
-            "<begin 1>\\n"
-            "#when $unit(Hero) moved $pos(1 0), save $flag(intermediate_seen)\\n"
-            "#when $unit(Hero) moved $pos(2 0), save $flag(final_seen)\\n"
-            "<end 1>\\n"
+            "<begin 1>\n"
+            "#when $unit(Hero) moved $pos(1 0), save $flag(intermediate_seen)\n"
+            "#when $unit(Hero) moved $pos(2 0), save $flag(final_seen)\n"
+            "<end 1>\n"
         )
         doc = parse_scenario(source, "resolved-movement.txt")
         runtime = HeadlessScenarioRuntime()
