@@ -608,7 +608,20 @@ class HeadlessScenarioRuntime:
             return []
         if unit.cell_position is None:
             raise ValueError(f"movement unit {unit_name!r} has no starting cellPosition")
-        target = destination if isinstance(destination, Position) else Position(*destination)
+        if isinstance(destination, Position):
+            target = destination
+        elif isinstance(destination, (tuple, list)) and len(destination) == 2:
+            x, y = destination
+            if (
+                isinstance(x, bool) or isinstance(y, bool)
+                or not isinstance(x, int) or not isinstance(y, int)
+            ):
+                raise ValueError("movement destination must contain two integer coordinates")
+            target = Position(x, y)
+        else:
+            raise ValueError("movement destination must be Position or a two-integer coordinate pair")
+        if unit.cell_position != mobility_map.start:
+            raise ValueError("mobility map was calculated from a different starting cell")
         if mobility_map.remaining_at(target) <= 0:
             return []
         waypoints = reconstruct_backpointer_path(
