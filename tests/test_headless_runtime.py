@@ -2413,6 +2413,8 @@ class PrimaryBattleAttackCompositionTests(unittest.TestCase):
         attacker.attack_adjust = 17
         attacker.ammo = (9, 8, 7, 6, 5, -1)
         attacker.current_energy = 300
+        attacker.current_hp = 2500
+        attacker.min_hp = 0
         attacker.cell_position = Position(0, 0)
         attacker_pilot = runtime.state.pilot("Tiana")
         resolve_pilot_info(attacker_pilot)
@@ -2588,7 +2590,7 @@ class PrimaryBattleAttackCompositionTests(unittest.TestCase):
         battle.attack_result.destroyed = False
         before = (battle.counter_result, defender.ammo, defender.current_energy)
 
-        with self.assertRaisesRegex(ValueError, "ordinary primary attack builder"):
+        with self.assertRaisesRegex(ValueError, "no reconstructed weapon table"):
             runtime.resolve_counter_battle_attack(
                 FieldTypeGrid("<unsupported-counter>", 2, 1, (1, 1)),
                 hit_die_roll=0,
