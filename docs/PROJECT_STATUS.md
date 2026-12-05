@@ -43,17 +43,17 @@ These are explicit engineering estimates, not measured percentages emitted by th
 - Repository: [metastigma-translations/Eustrath](https://github.com/metastigma-translations/Eustrath)
 - Active PR: [#2 — Reconstruct native events and movement mechanics](https://github.com/metastigma-translations/Eustrath/pull/2)
 - Branch: `research/special-event-collectors`
-- Head at this snapshot: `faf0479bf3dd6eb5efccf238c0983175f3f203ac`
+- Latest code milestone: `30c91228a438e54419e2f62295bfa02f57fd83d0` (the following status-only documentation commit may advance the branch head)
 - PR #2 is **open, Draft, and not merged**. PR #1 is merged.
-- Both CI events passed on the recorded head: push run [#47532069211](https://github.com/metastigma-translations/Eustrath/actions/runs/47532069211) and pull_request run [#47532073076](https://github.com/metastigma-translations/Eustrath/actions/runs/47532073076).
-- Each of those runs executed 233 tests successfully and passed `python -m compileall -q tools tests`. The current combat-resource change is awaiting its own paired CI runs.
-- The current tested Stage01 slice processes its opening 37 commands, resolves 8 Unit instances and their mounted Pilots, creates 8 live/map Units, and registers 6 event descriptors. This is an opening-state pass, not a playable mission. A standalone helper now mirrors the confirmed `Unit.usedWeapon:` resource subroutine for Tianerx Optimus; scenario `#attack` remains unsupported.
+- Both CI events passed on the latest code milestone: push run [#47534135129](https://github.com/metastigma-translations/Eustrath/actions/runs/47534135129) and pull_request run [#47534140970](https://github.com/metastigma-translations/Eustrath/actions/runs/47534140970).
+- Each run executed **241 tests** successfully and passed `python -m compileall -q tools tests`. These runs include the new weapon-resource tests.
+- The current tested Stage01 slice processes its opening 37 commands, resolves 8 Unit instances and their mounted Pilots, creates 8 live/map Units, and registers 6 event descriptors. This is an opening-state pass, not a playable mission. A standalone helper now mirrors the confirmed `Unit.usedWeapon:` resource subroutine for Tianerx Optimus (positive ammo decrement, EN cost/PP14 discount, and pending Pilot will-power change); scenario `#attack` remains unsupported.
 
 The repository/PR/CI fields above are a snapshot. At the start of every resumed session, check the live branch head, PR state, and latest CI again; never assume these recorded values are still current.
 
 ## Largest remaining blockers
 
-1. Reconstruct native attack and damage calculation, counters, weapon/ammo effects, destruction, and area attacks.
+1. Reconstruct the complete native attack/damage pipeline, counters, hit/critical calculation, non-Optimus weapon tables and costs, HP effects, destruction, and area attacks; connect the verified Optimus `Unit.usedWeapon:` resource helper to the actual attack path.
 2. Complete the turn loop, including time progression, action selection, remaining finish-turn branches, and event callbacks.
 3. Reconstruct AI, remaining map collision/terrain rules, and stage-specific setup/actions.
 4. Execute at least one complete early mission headlessly, with deterministic replay and regression tests.
