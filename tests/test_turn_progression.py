@@ -44,8 +44,8 @@ class FinishTurnUnitEffectsTests(unittest.TestCase):
         self.assertTrue(report.movement_pp_flag_cleared)
         self.assertEqual(pilot.pp_flags[10], 0)
         self.assertEqual(pilot.pp_levels[10], 0)
-        self.assertEqual(report.action_gauge_cost, 10000.0)
-        self.assertEqual(unit.action_gauge, 5000.0)
+        self.assertEqual(report.action_gauge_cost, 8000.0)
+        self.assertEqual(unit.action_gauge, 7000.0)
         self.assertEqual(len(state.stage.scene_event_queue), 1)
         self.assertEqual(state.stage.scene_event_queue[0], event)
 
@@ -66,7 +66,7 @@ class FinishTurnUnitEffectsTests(unittest.TestCase):
         self.assertEqual(report.moved_event_lines, ())
         self.assertTrue(report.movement_pp_flag_cleared)
         self.assertEqual(pilot.pp_flags[10], 0)
-        self.assertEqual(unit.action_gauge, 2000.0)
+        self.assertEqual(unit.action_gauge, 4000.0)
 
     def test_pp13_suppresses_only_action_gauge_decrement(self):
         state, unit, pilot = self._active_unit_state()
@@ -82,10 +82,10 @@ class FinishTurnUnitEffectsTests(unittest.TestCase):
         self.assertTrue(report.movement_pp_flag_cleared)
         self.assertEqual(pilot.pp_flags[10], 0)
         self.assertTrue(report.action_gauge_suppressed_by_pp13)
-        self.assertEqual(report.action_gauge_cost, 10000.0)
+        self.assertEqual(report.action_gauge_cost, 8000.0)
         self.assertEqual(unit.action_gauge, 15000.0)
 
-    def test_no_action_uses_native_ten_point_gauge_decrement(self):
+    def test_no_action_uses_native_six_thousand_point_gauge_decrement(self):
         state = RuntimeState()
         unit = state.unit("Scout-1")
         unit.action_gauge = 42.5
@@ -96,8 +96,8 @@ class FinishTurnUnitEffectsTests(unittest.TestCase):
 
         report = apply_finish_turn_unit_effects(state)
 
-        self.assertEqual(report.action_gauge_cost, 10.0)
-        self.assertEqual(unit.action_gauge, 32.5)
+        self.assertEqual(report.action_gauge_cost, 6000.0)
+        self.assertEqual(unit.action_gauge, -5957.5)
         self.assertFalse(report.action_gauge_suppressed_by_pp13)
 
     def test_attack_or_repair_also_uses_full_action_gauge_decrement(self):
@@ -145,8 +145,6 @@ class FinishTurnUnitEffectsTests(unittest.TestCase):
         self.assertIsNone(report.action_gauge_cost)
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
     def test_move_finish_turn_calls_native_move_pp_cleanup_and_preserves_other_slots(self):
@@ -172,8 +170,67 @@ if __name__ == "__main__":
         self.assertEqual(pilot.pp_flags, tuple(expected_flags))
         self.assertEqual(pilot.pp_levels, before_levels)
         self.assertTrue(report.movement_pp_flag_cleared)
-        self.assertEqual(unit.action_gauge, 5000.0)
+        self.assertEqual(unit.action_gauge, 7000.0)
 
+    def test_move_plus_attack_uses_native_full_action_cost(self):
+        state, unit, pilot = self._active_unit_state()
+        state.stage.did_attack = True
+        report = apply_finish_turn_unit_effects(state)
+        self.assertEqual(report.action_gauge_cost, 10000.0)
+        self.assertEqual(unit.action_gauge, 5000.0)
+        self.assertEqual(pilot.pp_flags[10], 0)
+
+    def test_no_action_triggers_native_will_index_ten_before_gauge_decrement(self):
+        from tools.battle_finish import pilot_will_delta
+        from tools.pilot_info import resolve_pilot_info
+
+        state = RuntimeState()
+        unit = state.unit("Scout-1")
+        pilot = state.pilot("Luke")
+        resolve_pilot_info(pilot)
+        pilot.will_power_change = 7
+        pilot.pp_levels = (0,) * 15
+        pilot.pp_flags = (0,) * 15
+        unit.pilot_name = pilot.name
+        unit.action_gauge = 12000.0
+        state.stage.active_unit = unit.name
+        state.stage.did_move = False
+        state.stage.did_attack = False
+        state.stage.did_repair = False
+
+        report = apply_finish_turn_unit_effects(state)
+
+        delta = pilot_will_delta(pilot, 10)
+        self.assertEqual(report.will_trigger_index, 10)
+        self.assertEqual(report.will_power_change_delta, delta)
+        self.assertEqual(report.will_power_change_before, 7)
+        self.assertEqual(report.will_power_change_after, 7 + delta)
+        self.assertEqual(pilot.will_power_change, 7 + delta)
+        self.assertEqual(report.action_gauge_cost, 6000.0)
+        self.assertEqual(unit.action_gauge, 6000.0)
+
+    def test_idle_will_trigger_fails_closed_before_mutating_state(self):
+        from tools.pilot_info import resolve_pilot_info
+
+        state = RuntimeState()
+        unit = state.unit("Scout-1")
+        pilot = state.pilot("Luke")
+        resolve_pilot_info(pilot)
+        pilot.will_power_change = None
+        pilot.pp_levels = (0,) * 15
+        pilot.pp_flags = (0,) * 15
+        unit.pilot_name = pilot.name
+        unit.action_gauge = 12000.0
+        state.stage.active_unit = unit.name
+        state.stage.did_move = False
+        state.stage.did_attack = False
+        state.stage.did_repair = False
+
+        with self.assertRaisesRegex(ValueError, "signed 32-bit integer"):
+            apply_finish_turn_unit_effects(state)
+
+        self.assertEqual(unit.action_gauge, 12000.0)
+        self.assertIsNone(pilot.will_power_change)
 
 
 class ActiveUnitSelectionTests(unittest.TestCase):
@@ -548,3 +605,7 @@ class PlayATurnPreparationTests(unittest.TestCase):
             prepare_active_unit_turn(state, auto_play_mode=auto_play)
 
         self.assertEqual((unit.current_energy, pilot.pp_flags, state.stage.did_move), before)
+
+
+if __name__ == "__main__":
+    unittest.main()
