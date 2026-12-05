@@ -13,6 +13,8 @@ from tools.pilot_info import (
     PILOT_BATTLE_PP_USED_INDICES,
     clear_pilot_pp_flags,
     pilot_battle_pp_used,
+    PILOT_TURN_PP_USED_INDICES,
+    pilot_turn_pp_used,
     PILOT_ABILITY_COSTS,
     pilot_ability_cost,
     pilot_consume_temp_act_pps_cost,
@@ -154,6 +156,38 @@ class PilotBattlePPUseTests(unittest.TestCase):
         pilot.pp_flags = (1,) * 14 + (256,)
         with self.assertRaisesRegex(ValueError, "unsigned byte"):
             pilot_battle_pp_used(pilot)
+
+
+class PilotTurnPPUseTests(unittest.TestCase):
+    def make_pilot(self):
+        pilot = PilotState(name="Tiana")
+        resolve_pilot_info(pilot)
+        pilot.pp_levels = tuple(range(15))
+        pilot.pp_flags = (1,) * 15
+        return pilot
+
+    def test_turn_pp_used_clears_exact_native_three_index_vector(self):
+        pilot = self.make_pilot()
+        levels_before = pilot.pp_levels
+
+        cleared = pilot_turn_pp_used(pilot)
+
+        self.assertEqual(PILOT_TURN_PP_USED_INDICES, (5, 8, 13))
+        self.assertEqual(cleared, (5, 8, 13))
+        expected = [1] * 15
+        for index in (5, 8, 13):
+            expected[index] = 0
+        self.assertEqual(pilot.pp_flags, tuple(expected))
+        self.assertEqual(pilot.pp_levels, levels_before)
+
+    def test_turn_pp_used_fails_closed_for_malformed_flags(self):
+        pilot = self.make_pilot()
+        before_levels = pilot.pp_levels
+        pilot.pp_flags = (1,) * 14
+        with self.assertRaisesRegex(ValueError, "15-entry"):
+            pilot_turn_pp_used(pilot)
+        self.assertEqual(pilot.pp_levels, before_levels)
+        self.assertEqual(pilot.pp_flags, (1,) * 14)
 
 
 class PilotTempActPPConsumptionTests(unittest.TestCase):
