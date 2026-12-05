@@ -89,6 +89,7 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertEqual(runtime.state.pilots["Luke"].will_power, 125)
         self.assertEqual(runtime.state.pilots["Luke"].level, 8)
         self.assertEqual(runtime.state.units["PyroKnight"].stored_item, "Fire Jewel")
+        self.assertEqual(runtime.state.units["PyroKnight"].stored_item_id, 2)
         self.assertEqual(runtime.state.units["Scout-1"].boss_unit_name, "PyroKnight")
         self.assertEqual(runtime.state.units["Scout-4"].boss_unit_name, "PyroKnight")
 
@@ -597,6 +598,29 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertEqual(len(report.executed), 1)
         self.assertNotIn("private dialogue", str(report.summary(runtime.state)))
 
+
+    def test_native_unit_info_is_resolved_when_scenario_first_creates_instance(self):
+        runtime = HeadlessScenarioRuntime()
+        doc = parse_scenario(
+            "<begin 1>\n#appear $unit(Scout-2)\n<end 1>\n",
+            "unit-create.txt",
+        )
+        report = runtime.execute_section(doc, "1")
+        self.assertIsNone(report.stopped_at)
+        unit = runtime.state.units["Scout-2"]
+        self.assertFalse(unit.is_placeholder)
+        self.assertEqual(unit.name, "Scout-2")
+        self.assertEqual(unit.model_name, "Scout")
+        self.assertEqual(unit.unit_info_name, "Scout")
+        self.assertEqual(unit.unit_info_index, 42)
+        self.assertEqual(unit.base_stats.max_hp, 1400)
+        self.assertEqual(
+            (
+                unit.upgrades.max_hp, unit.upgrades.max_energy, unit.upgrades.armor,
+                unit.upgrades.barrier, unit.upgrades.power, unit.upgrades.mobility,
+            ),
+            (0, 0, 0, 0, 0, 0),
+        )
 
 if __name__ == "__main__":
     unittest.main()

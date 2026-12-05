@@ -109,6 +109,7 @@ class UnitState:
     equipped_item: str | None = None
     equipped_item_id: int | None = None
     stored_item: str | None = None
+    stored_item_id: int | None = None
     action_gauge: float | None = None
     attack_type: int | None = None
     attack_preference: int | None = None

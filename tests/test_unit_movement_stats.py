@@ -71,7 +71,27 @@ class UnitMovementStatsTests(unittest.TestCase):
         self.assertEqual(unit.base_stats.max_energy, 150)
         self.assertEqual(unit.base_stats.mobility, 7)
         self.assertEqual(unit.base_movement_type, 1)
-        self.assertEqual(unit.upgrades.mobility, 0)
+        self.assertEqual(
+            (
+                unit.upgrades.max_hp, unit.upgrades.max_energy, unit.upgrades.armor,
+                unit.upgrades.barrier, unit.upgrades.power, unit.upgrades.mobility,
+            ),
+            (0, 0, 0, 0, 0, 0),
+        )
+
+    def test_unit_info_resolution_preserves_explicit_upgrade_slots(self):
+        state = RuntimeState()
+        unit = state.unit("Tianerx")
+        unit.upgrades.armor = 17
+        info = resolve_unit_info(unit)
+        self.assertEqual(info.model_name, "Tianerx")
+        self.assertEqual(
+            (
+                unit.upgrades.max_hp, unit.upgrades.max_energy, unit.upgrades.armor,
+                unit.upgrades.barrier, unit.upgrades.power, unit.upgrades.mobility,
+            ),
+            (0, 0, 17, 0, 0, 0),
+        )
 
     def test_mobility_combines_base_upgrade_and_active_pilot_pp_index_10(self):
         state = RuntimeState()

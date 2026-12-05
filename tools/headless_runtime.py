@@ -19,6 +19,7 @@ try:
     from tools.movement_path import reconstruct_backpointer_path
     from tools.mobility_map import MobilityMap, build_mobility_map, build_unit_placement_grid
     from tools.unit_info import find_unit_info_for_instance_name
+    from tools.item_info import find_item_info
     from tools.pilot_info import find_pilot_info, resolve_pilot_info
     from tools.unit_movement_stats import calculate_unit_movement_stats, calculate_mobility, calculate_movement_type, resolve_unit_info
     from tools.unit_attributes import apply_unit_attribute
@@ -31,6 +32,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from movement_path import reconstruct_backpointer_path
     from mobility_map import MobilityMap, build_mobility_map, build_unit_placement_grid
     from unit_info import find_unit_info_for_instance_name
+    from item_info import find_item_info
     from pilot_info import find_pilot_info, resolve_pilot_info
     from unit_movement_stats import calculate_unit_movement_stats, calculate_mobility, calculate_movement_type, resolve_unit_info
     from unit_attributes import apply_unit_attribute
@@ -149,6 +151,7 @@ def state_summary(state: RuntimeState) -> dict[str, Any]:
                 },
                 "raw_attributes": dict(sorted(unit.script_attributes.items())),
                 "stored_item": unit.stored_item,
+                "stored_item_id": unit.stored_item_id,
                 "visible": unit.visible,
                 "reset_calls": unit.reset_invocations,
             }
@@ -222,6 +225,13 @@ class HeadlessScenarioRuntime:
                 newly_created.append(True)
         elif newly_created is not None:
             newly_created.append(False)
+
+        # Unit.initWithName: resolves exact modelName first, then the native
+        # modelName + "-" instance prefix (e.g. Scout-1). Do this when the
+        # instance is first materialized, not only later during mount/getters.
+        definition_name = unit.unit_info_name or unit.name
+        if find_unit_info_for_instance_name(definition_name) is not None:
+            resolve_unit_info(unit)
         return unit
 
     def _pilot(self, name: str) -> PilotState:
@@ -364,8 +374,12 @@ class HeadlessScenarioRuntime:
                 f"{len(unsupported_attributes)} unsupported attribute(s) retained raw"
             )
         for item_name in operation.items:
-            # Unit.storeItem: is a single-object property setter.
+            # Unit.storeItem: retains the scenario's stored-item reference.
+            # Resolve the native ItemInfo identity where the embedded table
+            # contains this name, but do not conflate it with equippedItem.
+            item_info = find_item_info(item_name)
             unit.stored_item = item_name
+            unit.stored_item_id = item_info.item_id if item_info is not None else None
             unit.script_item_refs.append(item_name)
         if operation.items:
             applied.append(f"{len(operation.items)} item reference(s) stored")

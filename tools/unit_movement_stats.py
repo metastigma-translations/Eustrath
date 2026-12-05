@@ -60,10 +60,12 @@ def resolve_unit_info(unit: UnitState) -> UnitInfo:
     if unit.base_movement_type is None:
         unit.base_movement_type = info.movement_type
 
-    # Unit.initWithIndex: zeroes the six-int UnitUpgrade struct before loading
-    # other fields. Preserve an explicitly supplied upgrade, otherwise seed 0.
-    if unit.upgrades.mobility is None:
-        unit.upgrades.mobility = 0
+    # Unit.initWithIndex: zeroes the complete six-int UnitUpgrade struct
+    # before loading other fields. Preserve explicit values supplied by a
+    # recovered save/fixture; initialize every still-unknown slot to native 0.
+    for field_name in ("max_hp", "max_energy", "armor", "barrier", "power", "mobility"):
+        if getattr(unit.upgrades, field_name) is None:
+            setattr(unit.upgrades, field_name, 0)
     return info
 
 
