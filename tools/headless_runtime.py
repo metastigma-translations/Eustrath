@@ -221,7 +221,7 @@ class HeadlessScenarioRuntime:
 
     SUPPORTED = {
         "join", "mount", "set", "earn", "upgrade", "enhance", "optimus", "appear", "ignite", "when", "save", "delete", "endchat",
-        "if", "elseif", "else", "endif", "move", "outburst",
+        "if", "elseif", "else", "endif", "move", "outburst", "dismount", "resurrect",
     }
 
     def __init__(
@@ -774,6 +774,72 @@ class HeadlessScenarioRuntime:
             f"native destination resolved to ({actual_destination.x}, {actual_destination.y}) "
             "but it is outside the Unit's reachable mobility map; no position change applied"
         )
+
+    def _apply_dismount(self, pilot_name: str) -> str:
+        """Mirror GameStage.dismountPilot: -> Pilot.dismount reciprocal links."""
+        pilot = self.state.pilots.get(pilot_name)
+        if pilot is None:
+            self.state.scene_events.append({
+                "type": "pilot_dismount_ignored",
+                "pilot": pilot_name,
+                "reason": "normal Pilot reference did not resolve",
+            })
+            return "normal Pilot lookup returned nil; no state changed"
+
+        unit_name = pilot.unit_name
+        unit = self.state.units.get(unit_name) if unit_name else None
+        detached_from = None
+        if unit is not None:
+            # Pilot.dismount first checks Unit.pilot == self; if that does not
+            # match, it checks Unit.passenger == self. It then always clears
+            # Pilot.unit, even if neither reciprocal Unit link matches.
+            if unit.pilot_name == pilot_name:
+                unit.pilot_name = None
+                detached_from = "pilot"
+            elif unit.passenger_name == pilot_name:
+                unit.passenger_name = None
+                detached_from = "passenger"
+        pilot.unit_name = None
+        self.state.scene_events.append({
+            "type": "pilot_dismounted",
+            "pilot": pilot_name,
+            "unit": unit_name,
+            "detached_from": detached_from,
+            "native_dismount_called": unit is not None,
+        })
+        return (
+            f"Pilot.unit cleared"
+            + (f"; Unit.{detached_from} reciprocal link cleared" if detached_from else "")
+        )
+
+    def _apply_resurrect(self, unit_name: str) -> str:
+        """Mirror the native destroyedUnits -> liveUnits collection transition."""
+        unit = self.state.units.get(unit_name)
+        if unit is None:
+            self.state.scene_events.append({
+                "type": "unit_resurrect_ignored",
+                "unit": unit_name,
+                "reason": "normal Unit reference did not resolve",
+            })
+            return "normal Unit lookup returned nil; no state changed"
+        if unit_name not in self.state.stage.destroyed_units:
+            self.state.scene_events.append({
+                "type": "unit_resurrect_ignored",
+                "unit": unit_name,
+                "reason": "unit is not in destroyedUnits",
+            })
+            return "unit is not in destroyedUnits; native collection transition skipped"
+
+        _remove(self.state.stage.destroyed_units, unit_name)
+        _append_unique(self.state.stage.live_units, unit_name)
+        self.state.scene_events.append({
+            "type": "unit_resurrected",
+            "unit": unit_name,
+            "removed_from_destroyed_units": True,
+            "added_to_live_units": True,
+            "map_unit_list_changed": False,
+        })
+        return "removed from destroyedUnits and added to liveUnits"
 
     def _apply_outburst(self, unit_name: str) -> str:
         """Mirror GameStage.unitOutburst: and the logical Unit.doOutburst effects."""
@@ -1384,6 +1450,10 @@ class HeadlessScenarioRuntime:
                     detail = self._apply_ignite(refs[0].name or "", refs[0].argument or "")
                 elif name == "outburst" and len(refs) == 1 and refs[0].name == "unit":
                     detail = self._apply_outburst(refs[0].argument or "")
+                elif name == "dismount" and len(refs) == 1 and refs[0].name == "pilot":
+                    detail = self._apply_dismount(refs[0].argument or "")
+                elif name == "resurrect" and len(refs) == 1 and refs[0].name == "unit":
+                    detail = self._apply_resurrect(refs[0].argument or "")
                 elif name in {"save", "delete"}:
                     if len(refs) != 1 or refs[0].name != "flag" or not refs[0].argument:
                         raise ValueError(f"#{name} requires exactly one non-empty $flag(...) reference")
