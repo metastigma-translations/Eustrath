@@ -16,11 +16,13 @@ try:
     from tools.scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
     from tools.scenario_semantics import build_scenario_plan, semantic_command
     from tools.if_conditions import evaluate_condition
+    from tools.event_dispatch import EVENT_CONDITION_IDS, collect_pair_events
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from runtime_state import RuntimeState, UnitState, PilotState, Position
     from scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
     from scenario_semantics import build_scenario_plan, semantic_command
     from if_conditions import evaluate_condition
+    from event_dispatch import EVENT_CONDITION_IDS, collect_pair_events
 
 
 @dataclass
@@ -134,6 +136,7 @@ def state_summary(state: RuntimeState) -> dict[str, Any]:
             "departed_pilots": sorted(state.stage.departed_pilots),
             "registered_event_count": len(state.stage.event_set),
             "event_registrations": list(state.stage.event_set),
+            "queued_scene_event_count": len(state.stage.scene_event_queue),
         },
         "scene_event_count": len(state.scene_events),
     }
@@ -361,6 +364,7 @@ class HeadlessScenarioRuntime:
 
         registration = {
             "source_line": directive.line,
+            "condition_id": EVENT_CONDITION_IDS.get((trigger.predicate or "").lower()),
             "subject": reference_value(trigger.subject),
             "predicate": trigger.predicate or None,
             "object": reference_value(trigger.object),
@@ -369,11 +373,23 @@ class HeadlessScenarioRuntime:
             "raw_expression": trigger.raw_expression,
             "condition_evaluated": False,
         }
-        # The original GameStage owns eventSet and exposes addEvent:. We keep
-        # the registration in source order but do not evaluate or flush it.
+        # The original GameStage owns eventSet and exposes addEvent:. Keep
+        # registrations in source order; pair-event matching is exposed
+        # separately and does not flush or execute target sections.
         self.state.stage.event_set.append(registration)
         self.state.scene_events.append({"type": "event_registration_added", **registration})
-        return "event descriptor retained in GameStage.eventSet; evaluation/flush is not simulated"
+        detail = "event descriptor retained in GameStage.eventSet"
+        if registration["condition_id"] is None:
+            detail += "; predicate spelling has no verified native condition ID"
+        return detail + "; pair matching is a separate injected callback"
+
+    def collect_pair_event(
+        self, predicate: str, subject_unit_name: str, object_unit_name: str
+    ) -> list[dict[str, object]]:
+        """Queue matching paired #when registrations for one native callback."""
+        return collect_pair_events(
+            self.state, predicate, subject_unit_name, object_unit_name
+        )
 
     def execute_section(self, document: ScenarioDocument, section_label: str) -> ExecutionReport:
         report = ExecutionReport(document.source, section_label)

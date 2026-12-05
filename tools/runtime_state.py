@@ -85,6 +85,9 @@ class UnitState:
     min_hp: int | None = None
     repair_module: int | None = None
     pilot_name: str | None = None
+    # Derived from the original UnitInfo through Unit.isSameModel:; unknown
+    # until a unit definition/data source supplies it.
+    model_name: str | None = None
     passenger_name: str | None = None
     num_weapons: int | None = None
     ammo: tuple[int, ...] | None = None
@@ -160,6 +163,9 @@ class GameStageState:
     # Event descriptors added by the scenario interpreter. The headless core
     # stores these records but does not evaluate/flush them yet.
     event_set: list[dict[str, object]] = field(default_factory=list)
+    # Native sceneEvents is a set-like queue; keep event registrations separate
+    # from pending matches so a queued event can be flushed later.
+    scene_event_queue: list[dict[str, object]] = field(default_factory=list)
     item_bag: list[str] = field(default_factory=list)
     active_unit: str | None = None
     active_weapon: int | None = None

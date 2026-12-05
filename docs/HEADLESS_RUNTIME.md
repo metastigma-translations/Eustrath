@@ -48,13 +48,19 @@ The ARMv7 `ScriptInterpreter.ifStatement` body dispatches the basic noun checks 
 
 The native expression scanner uses comma as AND and colon as OR. It folds the expression as it scans and short-circuits a false AND or true OR, so later terms are not evaluated after the result is determined. A postfix `not` negates its immediately preceding condition. The headless runtime implements those checks and executes nested conditional branches, including `#elseif` selection.
 
-Conditions qualified by `$attr(...)` are intentionally rejected while their native runtime-derived inputs are incomplete. This includes `hpisbelow` (which uses `hp` and the computed `maxHP` getter), `side` (which depends on faction resolution), and `levelisabove` (which reads a runtime level through the native object graph). Wildcard unit nouns such as `any-enemy` are also refused until `Noun.matchesUnit:` is reproduced. An unsupported active condition stops the section; an expression in an inactive parent branch is not evaluated.
+Conditions qualified by `$attr(...)` are intentionally rejected while their native runtime-derived inputs are incomplete. This includes `hpisbelow` (which uses `hp` and the computed `maxHP` getter), `side` (which depends on faction resolution), and `levelisabove` (which reads a runtime level through the native object graph). These are separate from event noun matching. An unsupported active condition stops the section; an expression in an inactive parent branch is not evaluated.
 
 ### `#when ... , go N`
 
 The native `ScriptInterpreter.whenStatement` constructs an event object and sets its subject, condition, object, action, and argument. It then calls `GameStage.addEvent:`; that method adds the event to the stage's `eventSet`.
 
-The headless runner retains the parsed subject, predicate, optional object, target section, and observed runtime collector method in `GameStageState.event_set`. It does **not** evaluate the condition, fire the event, flush the event set, or transition to the target section. Unknown predicate spellings such as `foughtwithdb` remain stored without being reinterpreted.
+The headless runner retains the parsed subject, predicate, optional object, target section, numeric condition ID (when known), and observed runtime collector method in `GameStageState.event_set`.
+
+The native binary assigns paired predicates `provokedwith=1`, `foughtwith=2`, `missed=3`, `attacked=4`, `killing=5`, and `killed=6`. Their collectors filter `eventSet` by condition ID and test the registered nouns with `Noun.matchesUnit:` before adding matching event objects to the `sceneEvents` queue. The native helper's argument order is non-intuitive: `GameEvent.subject` is tested against the callback's `object` Unit, and `GameEvent.object` against the callback's `subject` Unit. The headless `collect_pair_event(...)` API reproduces this matching and queue insertion for these paired predicates.
+
+The Noun matcher reproduces exact named units, pilot-on-unit references, `any-enemy` / `any-ally`, and `any-<model>` when the needed facts are available. The original `Unit.isEnemyUnit` treats an unpiloted unit as enemy and otherwise asks the mounted Pilot; `Pilot.isEnemy` returns `faction != 0`. Therefore a missing pilot faction causes a fail-closed error rather than an invented classification. `any-<model>` requires an explicit `UnitState.model_name`; ambiguous template-pilot references also fail closed. `all-enemy(s)` and `all-ally(ies)` return false in `Noun.matchesUnit:` and are handled by a separate `collectDestroyed` path, which is not yet implemented.
+
+This is only the native registration-to-queue matching step. The runner does **not** yet generate these callbacks from combat/movement, run `collectDestroyed`, evaluate `timeelapsed`, reproduce the special moved-region collector, flush `sceneEvents`, or execute `go N` target sections. Unknown predicate spellings such as `foughtwithdb` and the misspelled `isdestoryed` remain stored without being reinterpreted.
 
 ### `#endchat`
 
@@ -70,6 +76,10 @@ python tools/run_headless.py path/to/decoded/Stage01.txt --section 1
 ~~~
 
 Use `--require-definitions` to refuse placeholder unit/pilot records. The JSON report lists only state and command summaries; it does not print dialogue or command payloads.
+
+### Event matcher coverage and limits
+
+The event matcher has focused tests for exact unit references, mounted-pilot references, enemy/ally wildcards, model-name wildcards, native subject/object matching order, and de-duplicated queue insertion. It is an externally injected callback, not a combat simulator: a future battle/movement implementation must call it when the corresponding native event occurs. The six paired condition IDs are known from the original collector wrappers; `isdestroyed`, `timeelapsed`, and `moved` are deliberately excluded from this generic path.
 
 ## Current tested Stage01 result
 
@@ -88,9 +98,9 @@ The section completes without structural/runtime diagnostics. It leaves 8 unit r
 ## Deliberately not executed yet
 
 - attribute-qualified and wildcard `#if` conditions;
-- event condition matching, dispatch, flushing, and `go N` target execution;
+- destroyed/time/moved event collection, `sceneEvents` flushing, action dispatch, and `go N` target execution;
 - `#move`, `#attack`, `#board`, `#dismount`, `#win`, and `#lose` gameplay effects;
 - attribute setter side effects (raw values are retained but not interpreted);
 - dialogue layout, image/audio playback, map collision, pathfinding, AI, damage, turn progression, and victory/defeat evaluation.
 
-Event dispatch requires additional disassembly. Attribute predicates require the exact runtime-derived values and links; unit/pilot definitions remain absent from the archive. Unsupported active commands and conditions stop execution so later state cannot be mistaken for a faithful simulation.
+Paired-event matching now covers the verified native Noun subset, but event-producing gameplay callbacks and the flush/action/target-section path still require additional reconstruction. Attribute predicates require the exact runtime-derived values and links; unit/pilot definitions remain absent from the archive. Unsupported active commands and conditions stop execution so later state cannot be mistaken for a faithful simulation.
