@@ -22,7 +22,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
     from scenario_semantics import build_scenario_plan, semantic_command
     from if_conditions import evaluate_condition
-    from event_dispatch import EVENT_CONDITION_IDS, collect_pair_events, collect_destroyed_events, collect_moved_events
+    from event_dispatch import EVENT_CONDITION_IDS, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
 
 
 @dataclass
@@ -167,6 +167,18 @@ def state_summary(state: RuntimeState) -> dict[str, Any]:
         "scene_event_count": len(state.scene_events),
     }
 
+
+@dataclass
+class KillEventReport:
+    subject_unit: str
+    object_unit: str
+    killing_matches: list[dict[str, object]] = field(default_factory=list)
+    pre_kill_flush: EventFlushReport | None = None
+    killed_matches: list[dict[str, object]] = field(default_factory=list)
+
+    @property
+    def completed(self) -> bool:
+        return self.pre_kill_flush is None or self.pre_kill_flush.completed
 
 class HeadlessScenarioRuntime:
     """Executes the confirmed stage-setup subset without rendering/audio.
@@ -432,6 +444,47 @@ class HeadlessScenarioRuntime:
     def collect_timeelapsed_events(self, time_tick: float) -> list[dict[str, object]]:
         """Apply one externally measured native timeTick to #when $time events."""
         return collect_timeelapsed_events(self.state, time_tick)
+    def killed_unit(self, unit_name: str) -> None:
+        """Apply the collection changes in native GameStage.killedUnit:.
+
+        The native method adds the Unit to destroyedUnits, asks the effect
+        executor to run unitGotDestroyed:, then removes it from liveUnits.
+        This records the effect request but does not render its animation.
+        """
+        if unit_name not in self.state.units:
+            raise ValueError(f"killed unit {unit_name!r} is not loaded")
+        self.state.stage.destroyed_units.append(unit_name)
+        self.state.scene_events.append({
+            "type": "native_effect_requested",
+            "method": "unitGotDestroyed:",
+            "unit": unit_name,
+        })
+        self.state.stage.live_units = [
+            live_name for live_name in self.state.stage.live_units if live_name != unit_name
+        ]
+
+    def process_kill_with_subject_object(
+        self, document: ScenarioDocument, subject_unit_name: str, object_unit_name: str
+    ) -> KillEventReport:
+        """Mirror GameStage.processKillWithSubject:object: at the event/state layer.
+
+        Native order is: collect `killing` for the supplied pair; flush pending
+        scene events; invoke crashUnit: for the callback's object Unit; then
+        collect `killed` for the same pair. The visual crash animation is not
+        simulated, but killedUnit:'s confirmed stage collection transition is.
+        """
+        report = KillEventReport(subject_unit_name, object_unit_name)
+        report.killing_matches = self.collect_pair_event("killing", subject_unit_name, object_unit_name)
+        report.pre_kill_flush = self.flush_scene_events(document)
+        self.state.scene_events.append({
+            "type": "unit_crash_animation_requested",
+            "method": "crashUnit:",
+            "unit": object_unit_name,
+        })
+        self.killed_unit(object_unit_name)
+        report.killed_matches = self.collect_pair_event("killed", subject_unit_name, object_unit_name)
+        return report
+
 
     def _is_stage_over(self) -> bool:
         """Mirror isStageOver: endingName || nextScenarioName || gameOver || isGameStopped."""
