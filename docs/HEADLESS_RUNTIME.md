@@ -258,11 +258,24 @@ On a hit, the method calls the previously reconstructed AttackResult consumer. I
 - Read the defender Pilot's `pilotExp` getter. ARMv7 `Pilot.pilotExp` at `0xb600` reads the signed-short PilotAbility field at `+0x10`.
 - Let `diff = defenderPilot.level - attackerPilot.level`. If `diff >= 0`, raw experience is `unitExp + trunc((diff + 2) * defenderPilot.pilotExp / 3)`. If `diff < 0`, raw experience is `trunc((unitExp + defenderPilot.pilotExp) / (1 - diff))`.
 - If the AttackResult destroyed flag is false, divide the raw value by five using signed truncation toward zero. If destroyed is true, award the full raw value. In both cases the award is `max(10, value)`.
-- ARMv7 `Pilot.levelAfterExperience:` at `0xc24c` returns `min(100, currentLevel + trunc((currentExperience + awardedExperience) / 100))`. It does not mutate Pilot.level or Pilot.experience.
+- ARMv7 `Pilot.levelAfterExperience:` at `0xc24c` returns `min(100, currentLevel + trunc((currentExperience + adjustedGain) / 1000))`, where `adjustedGain = awardedExperience + trunc(awardedExperience * activePPLevel:6 / 2)`. This is a projection getter; it does not mutate Pilot.level or Pilot.experience. The later `Pilot.addExperience:` path applies that PP6-adjusted gain to live Pilot experience, calls `setLevel:clearExp:NO` when the accumulated total reaches 1000, caps the stored level at 99, and retains the remainder as current experience.
 
 `tools/attack_result.py` exposes the deterministic composition as `attack_result_with_weapon(..., hit_die_roll, critical_die_roll, counter_weapon)`. The hit die is required; the critical die is required only after a hit. It supports the five ordinary Tianerx Optimus weapons and the verified calculation values `counterWeapon=-1/-2/-3`. Both hit and critical outcomes are injectable so tests can reproduce the native branch boundaries exactly.
 
 **Boundary:** this method returns the native projected AttackResult but still does not apply the projected HP to live `Unit.currentHP`, consume weapon resources, perform follow-up counter/area attacks or their complete sequencing, dispatch destruction/kill events, mutate actual Pilot EXP/level (the returned record contains only projected values), or connect to scenario `#attack`. Arch Thunder's target-dependent WeaponInfo branch and other weapon tables remain unsupported.
+
+### Native Battle result application: `Battle.applyAttackResult:by:target:`
+
+The native method starts at ARMv7 `0x27d90`. Its argument order supplies the AttackResult, attacking Unit, and target Unit. It performs these operations in sequence:
+
+1. Send `adjustHP:` to the target with negative `AttackResult.damage`. `Unit.adjustHP:` updates live `currentHP` using the `adjustedHP:` bounds already reconstructed.
+2. Read the attacking Unit's mounted Pilot and send `addExperience:` with the address of the AttackResult experience word. `Pilot.addExperience:` scales the award by PP6 (`gain + trunc(gain * activePPLevel:6 / 2)`), writes the adjusted award back into the AttackResult, adds it to Pilot experience, and calls `setLevel:clearExp:NO` whenever the total reaches 1000. The experience remainder is retained, and the returned level replaces AttackResult.level.
+3. The level setter caps stored Pilot level at 99 and recalculates all 15 PP levels. It refills the mounted Unit's HP and EN only when each resource was full before the level transition; partially depleted values are preserved.
+4. If the AttackResult destroyed byte is set, the method sends `incrementKillCount` to the attacking Pilot.
+
+The headless `apply_attack_result(...)` helper commits those effects to RuntimeState. Its six focused tests cover target HP, PP6-adjusted gain, level transition and cap, PP recalculation, the conditional full-resource refill, kill-count increment, nil-Pilot behavior and fail-closed inputs.
+
+**Boundary:** this is the result-consumer method only. It does not run `Battle.finishBattle`'s later event collection, destruction dispatch, complete counter/area orchestration or scenario `#attack` caller. `Unit.usedWeapon:` resource costs are also still a separate helper and are not sequenced into this operation.
 
 ### Native effective Pilot PP
 
