@@ -937,7 +937,7 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertIsNone(pilot.unit_name)
         self.assertIsNone(unit.passenger_name)
 
-    def test_resurrect_moves_destroyed_unit_back_to_live_units_only(self):
+    def test_resurrect_moves_destroyed_unit_to_off_stage_until_appear(self):
         runtime = HeadlessScenarioRuntime()
         unit = runtime.state.unit("Tianerx")
         runtime.state.stage.destroyed_units.append(unit.name)
@@ -950,13 +950,36 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertIsNone(report.stopped_at)
         self.assertEqual(report.diagnostics, [])
         self.assertEqual(runtime.state.stage.destroyed_units, [])
-        self.assertEqual(runtime.state.stage.live_units, ["Tianerx"])
+        self.assertEqual(runtime.state.stage.off_stage_units, ["Tianerx"])
+        self.assertEqual(runtime.state.stage.live_units, [])
         self.assertEqual(runtime.state.stage.map_units, [])
         self.assertTrue(any(
             event.get("type") == "unit_resurrected"
+            and event.get("added_to_off_stage_units") is True
+            and event.get("live_units_changed") is False
             and event.get("map_unit_list_changed") is False
             for event in runtime.state.scene_events
         ))
+
+    def test_resurrected_unit_enters_live_and_map_collections_only_after_appear(self):
+        runtime = HeadlessScenarioRuntime()
+        unit = runtime.state.unit("Tianerx")
+        runtime.state.stage.destroyed_units.append(unit.name)
+        doc = parse_scenario(
+            "<begin 1>\n"
+            "#resurrect $unit(Tianerx)\n"
+            "#appear $unit(Tianerx)\n"
+            "<end 1>\n",
+            "resurrect-then-appear.txt",
+        )
+        report = runtime.execute_section(doc, "1")
+
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        self.assertEqual(runtime.state.stage.destroyed_units, [])
+        self.assertEqual(runtime.state.stage.off_stage_units, [])
+        self.assertEqual(runtime.state.stage.live_units, ["Tianerx"])
+        self.assertEqual(runtime.state.stage.map_units, ["Tianerx"])
 
     def test_resurrect_is_ignored_when_unit_is_not_in_destroyed_collection(self):
         runtime = HeadlessScenarioRuntime()
