@@ -449,7 +449,8 @@ class AttackResultWithWeaponTests(unittest.TestCase):
         self.assertTrue(result.hit)
         self.assertFalse(result.destroyed)
         self.assertEqual(result.experience, 28)
-        self.assertEqual(result.level, 19)  # 11 + trunc((850 + 28) / 100)
+        # PP6 is inactive in this fixture; 850 + 28 is below 1,000 EXP.
+        self.assertEqual(result.level, 11)
         self.assertEqual(state.pilots[attacker.pilot_name].experience, before_exp)
         self.assertEqual(state.pilots[attacker.pilot_name].level, before_level)
         self.assertEqual(defender.current_hp, 2500)
@@ -564,7 +565,7 @@ class ApplyAttackResultMutationTests(unittest.TestCase):
         self.assertEqual(pilot.level, 12)
         self.assertEqual(application.defender_hp_after, 2400)
         self.assertEqual(defender.current_hp, 2400)
-        self.assertEqual(pilot.pp_levels[6], 1)
+        self.assertEqual(pilot.pp_levels[6], pilot_pp_level(0, 6, 12))
         self.assertEqual(attacker.current_hp, calculate_max_hp(state, attacker.name))
         self.assertEqual(attacker.current_energy, calculate_max_energy(state, attacker.name))
         self.assertFalse(application.pilot_levelled_up is False)
@@ -573,15 +574,21 @@ class ApplyAttackResultMutationTests(unittest.TestCase):
         state, attacker, defender, pilot = self.make_state()
         pilot.level = 11
         pilot.experience = 980
-        attacker.current_hp = calculate_max_hp(state, attacker.name) - 1
-        attacker.current_energy = calculate_max_energy(state, attacker.name) - 1
+        hp_before = calculate_max_hp(state, attacker.name) - 1
+        energy_before = calculate_max_energy(state, attacker.name) - 1
+        attacker.current_hp = hp_before
+        attacker.current_energy = energy_before
         result = AttackResult(
             damage=0, hp=2500, experience=28, level=11,
             hit=True, critical=False, destroyed=False,
         )
         apply_attack_result(state, attacker.name, defender.name, result)
-        self.assertEqual(attacker.current_hp, calculate_max_hp(state, attacker.name) - 1)
-        self.assertEqual(attacker.current_energy, calculate_max_energy(state, attacker.name) - 1)
+        # Non-full resources are preserved as absolute values; only their
+        # maxima increase with the Pilot level.
+        self.assertEqual(attacker.current_hp, hp_before)
+        self.assertEqual(attacker.current_energy, energy_before)
+        self.assertGreater(calculate_max_hp(state, attacker.name), hp_before)
+        self.assertGreater(calculate_max_energy(state, attacker.name), energy_before)
 
     def test_destroyed_target_increments_attacker_kill_count(self):
         state, attacker, defender, pilot = self.make_state()

@@ -712,6 +712,7 @@ def apply_attack_result(
     result_experience_after = experience_before
     result_level_after = 0
     levelled_up = False
+    level_set_called = False
     pp_levels_after = None
     attached_unit = None
     attached_hp_after = None
@@ -747,6 +748,7 @@ def apply_attack_result(
         pilot_level_after = pilot_level_before
         pilot_experience_after = total_experience
         if total_experience >= 1000:
+            level_set_called = True
             level_delta = _trunc_div(total_experience, 1000)
             proposed_level = _signed_int32(pilot_level_before + level_delta)
             pilot_level_after = min(99, proposed_level)
@@ -832,7 +834,7 @@ def apply_attack_result(
     if pilot_name is not None:
         pilot = state.pilots[pilot_name]
         pilot.experience = pilot_experience_after
-        if levelled_up:
+        if level_set_called:
             pilot.level = pilot_level_after
             pilot.pp_levels = pp_levels_after
             if attached_unit is not None:
@@ -844,7 +846,7 @@ def apply_attack_result(
         # Native addExperience: returns zero when total EXP is below 1000;
         # after a level transition, setLevel:clearExp:NO returns the
         # clamped current Pilot.level.
-        result_level_after = pilot.level if levelled_up else 0
+        result_level_after = pilot.level if level_set_called else 0
         result.level = result_level_after
 
     return AttackResultApplication(
