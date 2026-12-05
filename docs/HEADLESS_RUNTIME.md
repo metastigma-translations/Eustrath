@@ -236,6 +236,17 @@ The returned native fields are preserved:
 
 `tools/combat_calculation.py` exposes the ordinary path as `calculate_attack_with_weapon(...)`. The helper returns an immutable value and does not mutate live HP, ammunition, EN, Pilot will, battle state, or event queues. It does not roll the hit chance, select/apply the critical result, update AttackResult, run the counterattack sequence, dispatch kill events, or implement scenario `#attack`. Other weapon tables and Arch Thunder remain unsupported.
 
+### Native AttackResult consumer: `attackResultAgainstUnit:withWeapon:calculation:`
+
+The native method begins at ARMv7 `0x2791c`. It zero-initializes a 0x30-byte AttackResult, copies the seven words of the 0x1c-byte AttackCalculation into offsets `+0x14..+0x2c`, then calls `rollCriticalWithWeapon:againstUnit:`:
+- when critical is false, `AttackResult.damage` is calculation `+0x00` and the selected raw damage word at AttackResult `+0x20` is calculation `+0x0c`;
+- when critical is true, `AttackResult.damage` is calculation `+0x04` and AttackResult `+0x20` is calculation `+0x10`;
+- the other copied tail values remain in place, including the hit-chance word at AttackResult `+0x1c`, defender `effectiveBarrier` at `+0x28`, and the weapon flag word at `+0x2c`.
+
+It then calls defender `Unit.adjustedHP:` with the negative selected damage and stores the returned projected HP at `+0x04`. The method sets hit byte `+0x10` to true, critical byte `+0x11` to the critical-roll result, and destroyed byte `+0x12` when the returned HP is not positive. Experience and level remain zero at this point; later battle-result processing fills them.
+
+`tools/attack_result.py` exposes this call as `attack_result_against_unit(..., die_roll)`. The critical die is injected for reproducible tests. The method is called only after the separate hit chance succeeds: it does not itself roll/check hit chance, perform the counterattack sequence, mutate the defender's live `current_hp`, or dispatch kill events. The returned `AttackResult` now preserves the copied words at `+0x14`, `+0x18`, `+0x1c`, `+0x20`, `+0x24`, `+0x28`, and `+0x2c`.
+
 ### Native effective Pilot PP
 
 The ARMv7 `Pilot.effectivePP:againstPilot:` method at `0xcc04` reads the opposing Pilot's `activePPLevel:4` and the receiver's `activePPLevel:4`, computes `max(0, opposingPP4 - ownPP4)`, then subtracts that penalty from the receiver's `activePPLevel:index + activePPLevel:5`. The final value is clamped at zero:
@@ -264,7 +275,7 @@ The method performs these confirmed mutations:
 
 1. Compute `delta = replacementDamage - currentResult.damage`.
 2. Replace `AttackResult.damage` at offset `+0x00`.
-3. Write the raw word at `+0x20` as `replacementDamage + AttackResult[+0x28] + defender.armor`. The two trailing words remain explicitly named by offset; their broader semantic meaning is not assumed.
+3. Write the raw word at `+0x20` as `replacementDamage + AttackResult[+0x28] + defender.armor`. The consumer path now establishes that `AttackResult[+0x28]` is the defender's `effectiveBarrier` copied from AttackCalculation; the helper still retains the native offset-based field name.
 4. Subtract the same damage delta from the already-calculated result HP at `+0x04`.
 5. If the adjusted HP is not positive, set the destroyed byte at `+0x12` and clamp result HP to zero; otherwise clear the destroyed byte.
 
