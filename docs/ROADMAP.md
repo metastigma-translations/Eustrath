@@ -37,6 +37,7 @@
 - [x] Reconstruct `#board` passenger Pilot boarding, replacement/detachment, and ally-roster propagation from an allied host.
 - [x] Reconstruct `#dismount` reciprocal Pilot/Unit links for primary pilots and passengers.
 - [x] Reconstruct `#resurrect` destroyedUnits → offStageUnits transition; require a separate `#appear` for liveUnits/Map.unitList insertion.
+- [x] Reconstruct `#retreat` enemy filtering via `Unit.isEnemyUnit`, liveUnits → offStageUnits transfer, and Map.disappearUnit requests.
 - [x] Register `#when` event descriptors in the stage event set without evaluating or flushing them.
 - [ ] Audit remaining `#set` attributes against the executable, including the scenario-only `equipable` assignment which has no native setter selector/string, and any additional setter forms found in scenario assets.
 - [x] Implement the verified `#if` / `#elseif` / `#else` / `#endif` presence-condition subset and nested branch selection.
