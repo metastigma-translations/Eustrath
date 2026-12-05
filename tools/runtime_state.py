@@ -105,6 +105,7 @@ class UnitState:
     cell_position: Position | None = None
     stay_until_time: float | None = None
     equipped_item: str | None = None
+    equipped_item_id: int | None = None
     stored_item: str | None = None
     action_gauge: float | None = None
     attack_type: int | None = None
