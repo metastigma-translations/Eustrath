@@ -899,6 +899,83 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertIsNone(request["pilot"])
         self.assertFalse(request["pilot_outburst_set"])
 
+    def test_dismount_clears_main_pilot_reciprocal_unit_links(self):
+        runtime = HeadlessScenarioRuntime()
+        doc = parse_scenario(
+            "<begin 1>\n"
+            "#mount $unit(Tianerx) $pilot(Luke)\n"
+            "#dismount $pilot(Luke)\n"
+            "<end 1>\n",
+            "dismount-main-pilot.txt",
+        )
+        report = runtime.execute_section(doc, "1")
+
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        self.assertIsNone(runtime.state.pilots["Luke"].unit_name)
+        self.assertIsNone(runtime.state.units["Tianerx"].pilot_name)
+        self.assertTrue(any(
+            event.get("type") == "pilot_dismounted"
+            and event.get("detached_from") == "pilot"
+            for event in runtime.state.scene_events
+        ))
+
+    def test_dismount_clears_passenger_reciprocal_unit_links(self):
+        runtime = HeadlessScenarioRuntime()
+        pilot = runtime.state.pilot("Luke")
+        unit = runtime.state.unit("Tianerx")
+        pilot.unit_name = unit.name
+        unit.passenger_name = pilot.name
+        doc = parse_scenario(
+            "<begin 1>\n#dismount $pilot(Luke)\n<end 1>\n",
+            "dismount-passenger.txt",
+        )
+        report = runtime.execute_section(doc, "1")
+
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        self.assertIsNone(pilot.unit_name)
+        self.assertIsNone(unit.passenger_name)
+
+    def test_resurrect_moves_destroyed_unit_back_to_live_units_only(self):
+        runtime = HeadlessScenarioRuntime()
+        unit = runtime.state.unit("Tianerx")
+        runtime.state.stage.destroyed_units.append(unit.name)
+        doc = parse_scenario(
+            "<begin 1>\n#resurrect $unit(Tianerx)\n<end 1>\n",
+            "resurrect.txt",
+        )
+        report = runtime.execute_section(doc, "1")
+
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        self.assertEqual(runtime.state.stage.destroyed_units, [])
+        self.assertEqual(runtime.state.stage.live_units, ["Tianerx"])
+        self.assertEqual(runtime.state.stage.map_units, [])
+        self.assertTrue(any(
+            event.get("type") == "unit_resurrected"
+            and event.get("map_unit_list_changed") is False
+            for event in runtime.state.scene_events
+        ))
+
+    def test_resurrect_is_ignored_when_unit_is_not_in_destroyed_collection(self):
+        runtime = HeadlessScenarioRuntime()
+        runtime.state.unit("Tianerx")
+        doc = parse_scenario(
+            "<begin 1>\n#resurrect $unit(Tianerx)\n<end 1>\n",
+            "resurrect-not-destroyed.txt",
+        )
+        report = runtime.execute_section(doc, "1")
+
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        self.assertEqual(runtime.state.stage.live_units, [])
+        ignored = next(
+            event for event in runtime.state.scene_events
+            if event.get("type") == "unit_resurrect_ignored"
+        )
+        self.assertEqual(ignored["reason"], "unit is not in destroyedUnits")
+
     def test_require_definitions_accepts_embedded_native_unit_and_pilot_records(self):
         runtime = HeadlessScenarioRuntime(allow_placeholders=False)
         doc = parse_scenario(
