@@ -32,6 +32,7 @@ try:
     from tools.unit_equipment import unequip_item
     from tools.validate_maps import parse_field_type_grid
     from tools.event_dispatch import EVENT_CONDITION_IDS, UnsupportedEventMatch, _unit_is_enemy, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
+    from tools.turn_progression import ActiveUnitSelectionReport, FinishTurnUnitEffects, select_next_active_unit, wait_for_turn_finished_signal, apply_signaled_finish_turn_effects
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from runtime_state import RuntimeState, UnitState, PilotState, Position, AttackResult, BattleState
     from attack_result import apply_battle_scene_results, BattleSceneResultsApplication
@@ -53,6 +54,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from unit_equipment import unequip_item
     from validate_maps import parse_field_type_grid
     from event_dispatch import EVENT_CONDITION_IDS, UnsupportedEventMatch, _unit_is_enemy, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
+    from turn_progression import ActiveUnitSelectionReport, FinishTurnUnitEffects, select_next_active_unit, wait_for_turn_finished_signal, apply_signaled_finish_turn_effects
 
 
 @dataclass
@@ -1839,6 +1841,38 @@ class HeadlessScenarioRuntime:
             "condition": "turnFinishedCondition",
             "predicate": False,
         })
+
+    def wait_till_turn_finished(self) -> bool:
+        """Expose the native condition wait as a nonblocking event-pump check."""
+        return wait_for_turn_finished_signal(self.state)
+
+    def apply_signaled_finish_turn_accounting(
+        self,
+    ) -> FinishTurnUnitEffects | None:
+        """Apply the reconstructed active-Unit finishTurn tail after signaling."""
+        report = apply_signaled_finish_turn_effects(self.state)
+        if report is not None:
+            self.state.scene_events.append({
+                "type": "finish_turn_unit_accounting_applied",
+                "active_unit": report.active_unit,
+                "action_gauge_after": report.action_gauge_after,
+            })
+        return report
+
+    def find_next_active_unit(self) -> ActiveUnitSelectionReport:
+        """Run the verified GameStage queue sort and global time step."""
+        report = select_next_active_unit(self.state)
+        self.state.scene_events.append({
+            "type": "active_unit_selection",
+            "active_unit": report.active_unit,
+            "ordered_units": list(report.ordered_units),
+            "remaining_turn": report.remaining_turn,
+            "time_tick": report.time_tick,
+            "stage_time": report.stage_time,
+            "game_over": report.game_over,
+            "stage_over": report.stage_over,
+        })
+        return report
 
     def finish_battle_scene(self) -> BattleSceneFinishReport:
         """Mirror Battle.battleSceneFinished (ARMv7 0x27ccc) and its GameStage tail.
