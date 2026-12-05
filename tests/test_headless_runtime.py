@@ -375,7 +375,7 @@ class HeadlessRuntimeTests(unittest.TestCase):
     def test_mount_seeds_exact_native_unit_info_before_refilling_hp(self):
         runtime = HeadlessScenarioRuntime()
         doc = parse_scenario(
-            "<begin 1>\\n#mount $unit(Huben Draknir) $pilot(Luke)\\n<end 1>\\n"
+            "<begin 1>\n#mount $unit(Huben Draknir) $pilot(Luke)\n<end 1>\n"
         )
         report = runtime.execute_section(doc, "1")
         self.assertIsNone(report.stopped_at)
