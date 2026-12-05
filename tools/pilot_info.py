@@ -173,6 +173,8 @@ def set_pilot_level(pilot: PilotState, level: int, *, clear_experience: bool) ->
 # Pilot.battlePPUsed passes this exact native index vector to
 # clearPPFlags:count: (ARMv7 0xbc7c). The values are not a contiguous range.
 PILOT_BATTLE_PP_USED_INDICES = (0, 1, 2, 3, 4, 6, 9, 12, 14)
+# Pilot.turnPPUsed clears these three temporary action PP slots (ARMv7 0xbc98).
+PILOT_TURN_PP_USED_INDICES = (5, 8, 13)
 
 
 def clear_pilot_pp_flags(
@@ -214,6 +216,15 @@ def clear_pilot_pp_flags(
         updated[slot] = 0
     pilot.pp_flags = tuple(updated)
     return indices
+
+
+def pilot_turn_pp_used(pilot: PilotState) -> tuple[int, ...]:
+    """Mirror Pilot.turnPPUsed (ARMv7 0xbc98).
+
+    Native call: clearPPFlags(PILOT_TURN_PP_USED_INDICES, 3), clearing PP
+    flags 5, 8 and 13 without changing the corresponding PP levels.
+    """
+    return clear_pilot_pp_flags(pilot, PILOT_TURN_PP_USED_INDICES)
 
 
 def pilot_battle_pp_used(pilot: PilotState) -> tuple[int, ...]:
