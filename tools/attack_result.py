@@ -60,6 +60,8 @@ def adjust_attack_result_to_damage(
     All arithmetic is performed as signed 32-bit ARM integer arithmetic.
     """
     new_damage = _require_int32(target_damage, "target_damage")
+    if new_damage <= 0:
+        raise ValueError("the native damage-override caller only dispatches positive values")
     old_damage = _require_int32(result.damage, "AttackResult.damage")
     old_hp = _require_int32(result.hp, "AttackResult.hp")
     trailing_bonus = _require_int32(result.native_word_0x28, "AttackResult.native_word_0x28")

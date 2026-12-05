@@ -70,6 +70,15 @@ class AttackResultAdjustmentTests(unittest.TestCase):
         self.assertEqual(result.hp, 100)
         self.assertFalse(result.destroyed)
 
+    def test_nonpositive_override_is_not_in_the_verified_native_call_branch(self):
+        state, defender = self.make_state()
+        result = AttackResult(damage=100, hp=900, native_word_0x28=0)
+        before = (result.damage, result.hp, result.destroyed)
+        for override in (0, -1):
+            with self.assertRaises(ValueError):
+                adjust_attack_result_to_damage(state, defender.name, result, override)
+            self.assertEqual((result.damage, result.hp, result.destroyed), before)
+
     def test_unknown_native_tail_word_fails_without_mutating_result(self):
         state, defender = self.make_state()
         result = AttackResult(damage=100, hp=900, native_word_0x20=77)
