@@ -1,6 +1,6 @@
 import unittest
 
-from tools.combat_resources import use_weapon_resources
+from tools.combat_resources import use_weapon_resources, unit_is_area_weapon
 from tools.runtime_state import PilotState, RuntimeState, UnitState
 from tools.unit_movement_stats import resolve_unit_info
 from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
@@ -104,6 +104,50 @@ class WeaponResourceTests(unittest.TestCase):
         unit.current_energy = None
         with self.assertRaises(ValueError):
             use_weapon_resources(state, unit.name, 0)
+
+
+class AreaWeaponClassificationTests(unittest.TestCase):
+    def make_state(self):
+        state = RuntimeState()
+        unit = UnitState(name="Tianerx")
+        unit.unit_info_name = "Tianerx Optimus"
+        resolve_unit_info(unit)
+        unit.weapon_info_set = "tianerx_optimus"
+        unit.num_weapons = len(OPTIMUS_TIANERX_WEAPONS)
+        unit.ammo = (-1,) * 6
+        state.units[unit.name] = unit
+        return state, unit
+
+    def test_native_area_predicate_identifies_only_arch_thunder(self):
+        state, unit = self.make_state()
+
+        classified = [
+            unit_is_area_weapon(state, unit.name, index)
+            for index in range(unit.num_weapons)
+        ]
+
+        self.assertEqual(
+            [item.weapon_name for item in classified if item.is_area_weapon],
+            ["Arch Thunder"],
+        )
+        self.assertEqual([item.is_area_weapon for item in classified],
+                         [False, False, False, False, False, True])
+        self.assertEqual([item.native_area_marker for item in classified],
+                         [1, 1, 1, 6, 8, 0])
+
+    def test_area_classification_fails_closed_for_unknown_table(self):
+        state, unit = self.make_state()
+        unit.weapon_info_set = None
+        with self.assertRaisesRegex(ValueError, "no reconstructed weapon table"):
+            unit_is_area_weapon(state, unit.name, 5)
+
+    def test_area_classification_rejects_bad_weapon_index(self):
+        state, unit = self.make_state()
+        for index in (-1, 6, True):
+            with self.subTest(index=index):
+                with self.assertRaises(ValueError):
+                    unit_is_area_weapon(state, unit.name, index)
+
 
 
 if __name__ == "__main__":
