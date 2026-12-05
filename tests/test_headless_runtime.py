@@ -1072,6 +1072,84 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertEqual(host.passenger_name, "Evelin")
         self.assertNotIn("Evelin", runtime.state.stage.ally_pilots)
 
+    def test_retreat_moves_unpiloted_enemies_and_faction_enemy_units_off_stage(self):
+        runtime = HeadlessScenarioRuntime()
+        unpiloted = runtime.state.unit("Tianerx")
+        enemy = runtime.state.unit("Huben Draknir")
+        enemy_pilot = runtime.state.pilot("EnemyPilot")
+        enemy_pilot.faction = 1
+        enemy.pilot_name = enemy_pilot.name
+        ally = runtime.state.unit("PyroKnight")
+        ally_pilot = runtime.state.pilot("AllyPilot")
+        ally_pilot.faction = 0
+        ally.pilot_name = ally_pilot.name
+
+        runtime.state.stage.live_units.extend([unpiloted.name, enemy.name, ally.name])
+        runtime.state.stage.map_units.extend([unpiloted.name, enemy.name, ally.name])
+        for unit in (unpiloted, enemy, ally):
+            unit.visible = True
+
+        report = runtime.execute_section(
+            parse_scenario("<begin 1>\n#retreat\n<end 1>\n", "retreat-enemies.txt"),
+            "1",
+        )
+
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        self.assertEqual(runtime.state.stage.live_units, ["PyroKnight"])
+        self.assertEqual(
+            runtime.state.stage.off_stage_units,
+            ["Tianerx", "Huben Draknir"],
+        )
+        self.assertEqual(runtime.state.stage.map_units, ["PyroKnight"])
+        self.assertFalse(unpiloted.visible)
+        self.assertFalse(enemy.visible)
+        self.assertTrue(ally.visible)
+        summary = next(
+            event for event in runtime.state.scene_events
+            if event.get("type") == "enemies_retreated"
+        )
+        self.assertEqual(summary["units"], ["Tianerx", "Huben Draknir"])
+        self.assertEqual(summary["map_units_removed"], 2)
+
+    def test_retreat_does_not_remove_units_with_unknown_pilot_faction_partially(self):
+        runtime = HeadlessScenarioRuntime()
+        enemy = runtime.state.unit("Tianerx")
+        unknown_pilot = runtime.state.pilot("UnknownFactionPilot")
+        enemy.pilot_name = unknown_pilot.name
+        runtime.state.stage.live_units.append(enemy.name)
+        runtime.state.stage.map_units.append(enemy.name)
+
+        report = runtime.execute_section(
+            parse_scenario("<begin 1>\n#retreat\n<end 1>\n", "retreat-unknown-faction.txt"),
+            "1",
+        )
+
+        self.assertIsNotNone(report.stopped_at)
+        self.assertEqual(report.stopped_at.command, "retreat")
+        self.assertEqual(runtime.state.stage.live_units, ["Tianerx"])
+        self.assertEqual(runtime.state.stage.off_stage_units, [])
+        self.assertEqual(runtime.state.stage.map_units, ["Tianerx"])
+
+    def test_retreat_with_no_enemies_keeps_allies_live(self):
+        runtime = HeadlessScenarioRuntime()
+        ally = runtime.state.unit("Tianerx")
+        pilot = runtime.state.pilot("AllyPilot")
+        pilot.faction = 0
+        ally.pilot_name = pilot.name
+        runtime.state.stage.live_units.append(ally.name)
+        runtime.state.stage.map_units.append(ally.name)
+
+        report = runtime.execute_section(
+            parse_scenario("<begin 1>\n#retreat\n<end 1>\n", "retreat-no-enemies.txt"),
+            "1",
+        )
+
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(runtime.state.stage.live_units, ["Tianerx"])
+        self.assertEqual(runtime.state.stage.off_stage_units, [])
+        self.assertEqual(runtime.state.stage.map_units, ["Tianerx"])
+
     def test_require_definitions_accepts_embedded_native_unit_and_pilot_records(self):
         runtime = HeadlessScenarioRuntime(allow_placeholders=False)
         doc = parse_scenario(
