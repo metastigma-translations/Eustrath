@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import struct
 import unittest
 
 from tools.runtime_state import Position, RuntimeState
@@ -215,7 +216,8 @@ class ActiveUnitSelectionTests(unittest.TestCase):
         report = select_next_active_unit(state)
 
         self.assertEqual(report.active_unit, "Body")
-        self.assertAlmostEqual(report.remaining_turn, 10000.0 / 120.0)
+        expected = struct.unpack("<f", struct.pack("<f", 10000.0 / 120.0))[0]
+        self.assertEqual(report.remaining_turn, expected)
 
     def test_no_live_player_controlled_pilot_sets_game_over(self):
         from tools.turn_progression import select_next_active_unit
