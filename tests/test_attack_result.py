@@ -6,6 +6,7 @@ from tools.attack_result import (
     attack_result_against_unit,
     attack_result_with_weapon,
     apply_attack_result,
+    apply_battle_scene_results,
     calculate_attack_experience_award,
     pilot_level_after_experience,
     roll_attack_hit,
@@ -13,7 +14,7 @@ from tools.attack_result import (
     roll_critical_with_weapon,
 )
 from tools.runtime_state import (
-    AttackResult, PilotAbility, PilotState, RuntimeState, UnitState,
+    AttackResult, BattleState, PilotAbility, PilotState, RuntimeState, UnitState,
 )
 from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
 from tools.unit_movement_stats import resolve_unit_info, calculate_max_hp, calculate_max_energy
@@ -661,6 +662,83 @@ class ApplyAttackResultMutationTests(unittest.TestCase):
         self.assertEqual(
             (defender.current_hp, result.experience, result.level), before
         )
+
+
+class BattleSceneResultsApplicationTests(unittest.TestCase):
+    def make_state(self):
+        state, attacker, defender, _grid = AttackResultWithWeaponTests().make_state()
+        attacker_pilot = state.pilots[attacker.pilot_name]
+        attacker_pilot.template_name = "Tiana"
+        attacker_pilot.pilot_id = 0
+        defender_pilot = state.pilots[defender.pilot_name]
+        defender_pilot.template_name = "Luke"
+        defender_pilot.pilot_id = 1
+        attacker.current_hp = 2500
+        attacker.min_hp = 0
+        attacker.current_energy = calculate_max_energy(state, attacker.name)
+        state.stage.battle = BattleState(
+            attack_unit=attacker.name,
+            opponent_unit=defender.name,
+            attack_result=AttackResult(
+                damage=100, hp=1, experience=0, level=11,
+                hit=True, critical=False, destroyed=False,
+            ),
+            counter_result=AttackResult(
+                damage=-1, hp=0, experience=0, level=0,
+                hit=False, critical=False, destroyed=False,
+            ),
+        )
+        return state, attacker, defender
+
+    def test_scene_finished_applies_primary_result_and_skips_negative_counter_sentinel(self):
+        state, attacker, opponent = self.make_state()
+
+        applied = apply_battle_scene_results(state)
+
+        self.assertFalse(applied.opponent_countered)
+        self.assertIsNone(applied.counter_application)
+        self.assertEqual(opponent.current_hp, 2400)
+        self.assertEqual(attacker.current_hp, 2500)
+        self.assertEqual(state.pilots[attacker.pilot_name].experience, 850)
+
+    def test_scene_finished_applies_counter_result_in_reverse_unit_order(self):
+        state, attacker, opponent = self.make_state()
+        state.stage.battle.counter_result = AttackResult(
+            damage=25, hp=1, experience=0, level=8,
+            hit=True, critical=False, destroyed=False,
+        )
+
+        applied = apply_battle_scene_results(state)
+
+        self.assertTrue(applied.opponent_countered)
+        self.assertIsNotNone(applied.counter_application)
+        self.assertEqual(applied.counter_application.attacker_unit_name, opponent.name)
+        self.assertEqual(applied.counter_application.defender_unit_name, attacker.name)
+        self.assertEqual(opponent.current_hp, 2400)
+        self.assertEqual(attacker.current_hp, 2475)
+
+    def test_zero_damage_counter_result_still_takes_native_counter_branch(self):
+        state, attacker, opponent = self.make_state()
+        state.stage.battle.counter_result = AttackResult(
+            damage=0, hp=attacker.current_hp, experience=0, level=8,
+            hit=False, critical=False, destroyed=False,
+        )
+
+        applied = apply_battle_scene_results(state)
+
+        self.assertTrue(applied.opponent_countered)
+        self.assertIsNotNone(applied.counter_application)
+        self.assertEqual(attacker.current_hp, 2500)
+
+    def test_unknown_counter_result_word_fails_before_primary_mutation(self):
+        state, _attacker, opponent = self.make_state()
+        state.stage.battle.counter_result.damage = None
+        before_hp = opponent.current_hp
+
+        with self.assertRaises(ValueError):
+            apply_battle_scene_results(state)
+
+        self.assertEqual(opponent.current_hp, before_hp)
 
 
 if __name__ == "__main__":
