@@ -6,16 +6,18 @@ raw script dictionary and are reported as unsupported by the caller.
 """
 from __future__ import annotations
 
-from tools.runtime_state import (
-    PilotState,
-    Position,
-    Region,
-    RuntimeState,
-    UnitState,
-    UnitTarget,
-)
-from tools.unit_movement_stats import calculate_movement_type, resolve_unit_info
-from tools.pilot_info import resolve_pilot_info, set_pilot_level
+try:
+    from tools.runtime_state import (
+        PilotState, Position, Region, RuntimeState, UnitState, UnitTarget,
+    )
+    from tools.unit_movement_stats import calculate_movement_type, resolve_unit_info
+    from tools.pilot_info import resolve_pilot_info, set_pilot_level
+except ModuleNotFoundError:  # pragma: no cover - direct script execution
+    from runtime_state import (
+        PilotState, Position, Region, RuntimeState, UnitState, UnitTarget,
+    )
+    from unit_movement_stats import calculate_movement_type, resolve_unit_info
+    from pilot_info import resolve_pilot_info, set_pilot_level
 
 
 def _integer(raw_value: str, attribute: str) -> int:
