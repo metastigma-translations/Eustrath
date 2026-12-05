@@ -5,6 +5,7 @@ from tools.attack_result import (
     adjust_attack_result_to_damage,
     attack_result_against_unit,
     attack_result_with_weapon,
+    apply_attack_result,
     calculate_attack_experience_award,
     pilot_level_after_experience,
     roll_attack_hit,
@@ -15,7 +16,7 @@ from tools.runtime_state import (
     AttackResult, PilotAbility, PilotState, RuntimeState, UnitState,
 )
 from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
-from tools.unit_movement_stats import resolve_unit_info
+from tools.unit_movement_stats import resolve_unit_info, calculate_max_hp, calculate_max_energy
 from tools.combat_calculation import AttackCalculation, calculate_attack_with_weapon
 from tools.runtime_state import Position
 from tools.validate_maps import FieldTypeGrid
@@ -474,15 +475,18 @@ class AttackResultWithWeaponTests(unittest.TestCase):
         self.assertEqual(award.raw_experience, 763)
         self.assertEqual(award.awarded_experience, 152)
 
-    def test_level_after_experience_uses_total_exp_and_caps_at_100_without_mutating(self):
+    def test_level_after_experience_uses_pp6_and_thousand_point_threshold(self):
         state, attacker, _defender, _grid = self.make_state()
         pilot = state.pilots[attacker.pilot_name]
-        self.assertEqual(
-            pilot_level_after_experience(state, pilot.name, 28), 19
-        )
-        self.assertEqual(
-            pilot_level_after_experience(state, pilot.name, 50000), 100
-        )
+        # PP6 is inactive: 850 + 28 = 878, so no level is gained.
+        self.assertEqual(pilot_level_after_experience(state, pilot.name, 28), 11)
+        # 50,000 EXP advances by 50 levels at a 1,000 EXP threshold.
+        self.assertEqual(pilot_level_after_experience(state, pilot.name, 50000), 61)
+        # PP6=2 adds half again per level: 100,000 -> 200,000 adjusted EXP.
+        levels = list(pilot.pp_levels)
+        levels[6] = 2
+        pilot.pp_levels = tuple(levels)
+        self.assertEqual(pilot_level_after_experience(state, pilot.name, 100000), 100)
         self.assertEqual((pilot.level, pilot.experience), (11, 850))
 
     def test_nil_pilot_experience_helpers_follow_objective_c_nil(self):
@@ -518,6 +522,110 @@ class AttackResultWithWeaponTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             roll_attack_hit(dummy_calc, 100)
+
+
+
+class ApplyAttackResultMutationTests(unittest.TestCase):
+    def make_state(self):
+        state, attacker, defender, _grid = AttackResultWithWeaponTests().make_state()
+        attacker_info_pilot = state.pilots[attacker.pilot_name]
+        attacker_info_pilot.template_name = "Tiana"
+        attacker_info_pilot.pilot_id = 0
+        defender_info_pilot = state.pilots[defender.pilot_name]
+        defender_info_pilot.template_name = "Luke"
+        defender_info_pilot.pilot_id = 1
+        attacker_info_pilot.unit_name = attacker.name
+        defender_info_pilot.unit_name = defender.name
+        return state, attacker, defender, attacker_info_pilot
+
+    def test_battle_mutator_applies_live_hp_pp6_experience_level_and_full_refill(self):
+        state, attacker, defender, pilot = self.make_state()
+        pilot.level = 11
+        pilot.experience = 980
+        levels = list(pilot.pp_levels)
+        levels[6] = 1
+        pilot.pp_levels = tuple(levels)
+        attacker.current_hp = calculate_max_hp(state, attacker.name)
+        attacker.current_energy = calculate_max_energy(state, attacker.name)
+        defender.current_hp = 2500
+        result = AttackResult(
+            damage=100, hp=1, experience=28, level=11,
+            hit=True, critical=False, destroyed=False,
+        )
+
+        application = apply_attack_result(
+            state, attacker.name, defender.name, result
+        )
+
+        # PP6=1 scales 28 to 42; 980+42 crosses 1,000, leaving 22 EXP.
+        self.assertEqual(result.experience, 42)
+        self.assertEqual(result.level, 12)
+        self.assertEqual(pilot.experience, 22)
+        self.assertEqual(pilot.level, 12)
+        self.assertEqual(application.defender_hp_after, 2400)
+        self.assertEqual(defender.current_hp, 2400)
+        self.assertEqual(pilot.pp_levels[6], 1)
+        self.assertEqual(attacker.current_hp, calculate_max_hp(state, attacker.name))
+        self.assertEqual(attacker.current_energy, calculate_max_energy(state, attacker.name))
+        self.assertFalse(application.pilot_levelled_up is False)
+
+    def test_battle_mutator_only_refills_resources_that_were_full_before_levelup(self):
+        state, attacker, defender, pilot = self.make_state()
+        pilot.level = 11
+        pilot.experience = 980
+        attacker.current_hp = calculate_max_hp(state, attacker.name) - 1
+        attacker.current_energy = calculate_max_energy(state, attacker.name) - 1
+        result = AttackResult(
+            damage=0, hp=2500, experience=28, level=11,
+            hit=True, critical=False, destroyed=False,
+        )
+        apply_attack_result(state, attacker.name, defender.name, result)
+        self.assertEqual(attacker.current_hp, calculate_max_hp(state, attacker.name) - 1)
+        self.assertEqual(attacker.current_energy, calculate_max_energy(state, attacker.name) - 1)
+
+    def test_destroyed_target_increments_attacker_kill_count(self):
+        state, attacker, defender, pilot = self.make_state()
+        pilot.level = 11
+        pilot.experience = 100
+        defender.current_hp = 1
+        result = AttackResult(
+            damage=5000, hp=0, experience=10, level=11,
+            hit=True, critical=False, destroyed=True,
+        )
+        apply_attack_result(state, attacker.name, defender.name, result)
+        self.assertEqual(defender.current_hp, 0)
+        self.assertEqual(pilot.kill_count, 1)
+        self.assertEqual(result.level, 0)
+
+    def test_nil_attacker_pilot_leaves_experience_word_and_skips_kill_count(self):
+        state, attacker, defender, _pilot = self.make_state()
+        attacker.pilot_name = None
+        result = AttackResult(
+            damage=100, hp=99, experience=55, level=11,
+            hit=True, critical=False, destroyed=True,
+        )
+        apply_attack_result(state, attacker.name, defender.name, result)
+        self.assertEqual(defender.current_hp, 2400)
+        self.assertEqual(result.experience, 55)
+        self.assertEqual(result.level, 0)
+
+    def test_missing_current_hp_or_unknown_pilot_fails_before_mutation(self):
+        state, attacker, defender, pilot = self.make_state()
+        result = AttackResult(
+            damage=100, hp=1, experience=30, level=11,
+            hit=True, critical=False, destroyed=False,
+        )
+        defender.current_hp = None
+        with self.assertRaises(ValueError):
+            apply_attack_result(state, attacker.name, defender.name, result)
+        defender.current_hp = 2500
+        attacker.pilot_name = "Missing Pilot"
+        before = (defender.current_hp, result.experience, result.level)
+        with self.assertRaises(ValueError):
+            apply_attack_result(state, attacker.name, defender.name, result)
+        self.assertEqual(
+            (defender.current_hp, result.experience, result.level), before
+        )
 
 
 if __name__ == "__main__":

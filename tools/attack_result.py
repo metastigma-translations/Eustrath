@@ -5,10 +5,16 @@ from dataclasses import dataclass
 
 from tools.runtime_state import AttackResult, RuntimeState
 from tools.combat_calculation import AttackCalculation, calculate_attack_with_weapon
-from tools.pilot_info import find_pilot_info
+from tools.pilot_info import find_pilot_info, pilot_pp_level
 from tools.unit_info import find_unit_info_for_instance_name
 from tools.validate_maps import FieldTypeGrid
-from tools.unit_movement_stats import calculate_armor, calculate_max_hp
+from tools.unit_movement_stats import (
+    active_pp_level,
+    calculate_armor,
+    calculate_max_energy,
+    calculate_max_hp,
+    is_mechanical_unit,
+)
 from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
 
 
@@ -414,6 +420,21 @@ def _pilot_combat_progress(
     return _pilot_combat_progress_by_name(state, unit.pilot_name)
 
 
+def _pp6_adjusted_experience_gain(
+    state: RuntimeState,
+    pilot_name: str,
+    base_gain: int,
+) -> int:
+    """Mirror Pilot.addExperience:/levelAfterExperience: PP6 scaling."""
+    gain = _require_int32(base_gain, "experience_gain")
+    pp6 = _require_int32(
+        active_pp_level(state, pilot_name, 6),
+        f"{pilot_name}.activePPLevel:6",
+    )
+    product = _signed_int32(gain * pp6)
+    return _signed_int32(gain + _trunc_div(product, 2))
+
+
 def pilot_level_after_experience(
     state: RuntimeState,
     pilot_name: str | None,
@@ -421,19 +442,22 @@ def pilot_level_after_experience(
 ) -> int:
     """Mirror Pilot.levelAfterExperience: (ARMv7 0xc24c).
 
-    Native result: min(100, currentLevel +
-    trunc((currentExperience + experienceGain) / 100)).
-    The method is a getter and does not mutate Pilot.level/experience.
-    Objective-C nil messaging returns zero for a nil Pilot.
+    The getter scales the supplied gain by activePPLevel:6:
+      adjustedGain = gain + trunc(gain * activePPLevel:6 / 2)
+    It then returns min(100, level + trunc((currentExp + adjustedGain)/1000)).
+    It does not mutate Pilot.level or Pilot.experience. Sending the message
+    to a nil Pilot follows Objective-C nil behavior and returns zero.
     """
-    gain = _require_int32(experience_gain, "experience_gain")
     if pilot_name is None:
         return 0
     level, current_experience, _pilot_exp = _pilot_combat_progress_by_name(
         state, pilot_name
     )
-    total_experience = _signed_int32(current_experience + gain)
-    level_delta = _trunc_div(total_experience, 100)
+    adjusted_gain = _pp6_adjusted_experience_gain(
+        state, pilot_name, experience_gain
+    )
+    total_experience = _signed_int32(current_experience + adjusted_gain)
+    level_delta = _trunc_div(total_experience, 1000)
     projected_level = _signed_int32(level + level_delta)
     return min(100, projected_level)
 
@@ -583,3 +607,262 @@ def attack_result_with_weapon(
         state, attacker.pilot_name, award.awarded_experience
     )
     return result
+
+
+
+@dataclass(frozen=True)
+class AttackResultApplication:
+    """Observed effects of Battle.applyAttackResult:by:target:."""
+
+    attacker_unit_name: str
+    defender_unit_name: str
+    defender_hp_before: int
+    defender_hp_after: int
+    attacker_pilot_name: str | None
+    pilot_experience_before: int | None
+    pilot_experience_after: int | None
+    pilot_level_before: int | None
+    pilot_level_after: int | None
+    result_experience_before: int
+    result_experience_after: int
+    result_level_after: int
+    kill_count_before: int | None
+    kill_count_after: int | None
+    pilot_levelled_up: bool
+
+
+def _pilot_attached_unit(
+    state: RuntimeState,
+    pilot_name: str,
+):
+    pilot = state.pilots.get(pilot_name)
+    if pilot is None:
+        raise ValueError(f"pilot {pilot_name!r} is not loaded")
+    if pilot.unit_name is not None:
+        unit = state.units.get(pilot.unit_name)
+        if unit is None:
+            raise ValueError(
+                f"pilot {pilot_name!r} references unloaded Unit {pilot.unit_name!r}"
+            )
+        return unit
+    matches = [
+        unit
+        for unit in state.units.values()
+        if unit.pilot_name == pilot_name or unit.passenger_name == pilot_name
+    ]
+    if len(matches) > 1:
+        raise ValueError(
+            f"pilot {pilot_name!r} is attached to multiple Units in runtime state"
+        )
+    return matches[0] if matches else None
+
+
+def apply_attack_result(
+    state: RuntimeState,
+    attacker_unit_name: str,
+    defender_unit_name: str,
+    result: AttackResult,
+) -> AttackResultApplication:
+    """Mirror Battle.applyAttackResult:by:target: (ARMv7 0x27d90).
+
+    Native order:
+    1. Target Unit.adjustHP: receives -AttackResult.damage and commits currentHP.
+    2. Attacker Unit.pilot receives addExperience: with the address of
+       AttackResult.experience. Pilot.addExperience: mutates that word using
+       activePPLevel:6, adds it to Pilot.experience, and on >=1000 EXP calls
+       setLevel:clearExp:NO. Its return value replaces AttackResult.level.
+    3. If AttackResult.destroyed is true, the attacker Pilot's kill count is
+       incremented.
+
+    setLevel:clearExp: caps actual Pilot.level at 99, recalculates all fifteen
+    PP levels through _pilotPPLevel, and refills the mounted Unit's HP/EN only
+    when those resources were full before the level transition. A nil attacker
+    Pilot follows Objective-C nil messaging: EXP stays unchanged, level is set
+    to zero by Battle, and kill-count increment is a no-op.
+
+    This method intentionally stops before Battle's later kill/event and
+    counterattack orchestration.
+    """
+    attacker = state.units.get(attacker_unit_name)
+    if attacker is None:
+        raise ValueError(f"attacker unit {attacker_unit_name!r} is not loaded")
+    defender = state.units.get(defender_unit_name)
+    if defender is None:
+        raise ValueError(f"defender unit {defender_unit_name!r} is not loaded")
+    if not isinstance(result.destroyed, bool):
+        raise ValueError("AttackResult.destroyed must be known")
+
+    damage = _require_int32(result.damage, "AttackResult.damage")
+    experience_before = _require_int32(
+        result.experience, "AttackResult.experience"
+    )
+    hp_before = _require_int32(defender.current_hp, f"{defender_unit_name}.current_hp")
+    hp_after = adjusted_hp(
+        state, defender_unit_name, _signed_int32(-damage)
+    )
+    hp_after = _require_int32(hp_after, "adjusted target currentHP")
+
+    pilot_name = attacker.pilot_name
+    pilot_experience_before = None
+    pilot_experience_after = None
+    pilot_level_before = None
+    pilot_level_after = None
+    kill_count_before = None
+    kill_count_after = None
+    result_experience_after = experience_before
+    result_level_after = 0
+    levelled_up = False
+    pp_levels_after = None
+    attached_unit = None
+    attached_hp_after = None
+    attached_energy_after = None
+    pilot_id = None
+
+    if pilot_name is not None:
+        pilot = state.pilots.get(pilot_name)
+        if pilot is None:
+            raise ValueError(
+                f"attacker unit {attacker_unit_name!r} references unloaded pilot {pilot_name!r}"
+            )
+        pilot_info = find_pilot_info(pilot.template_name or pilot.name)
+        if pilot_info is None:
+            raise ValueError(
+                f"pilot {pilot_name!r} has no resolved native PilotInfo"
+            )
+        if pilot.pilot_id is not None and pilot.pilot_id != pilot_info.pilot_id:
+            raise ValueError(
+                f"pilot {pilot_name!r} template and pilotId disagree"
+            )
+        pilot_id = pilot_info.pilot_id
+        pilot_level_before, pilot_experience_before, _pilot_exp = (
+            _pilot_combat_progress_by_name(state, pilot_name)
+        )
+        result_experience_after = _pp6_adjusted_experience_gain(
+            state, pilot_name, experience_before
+        )
+        total_experience = _signed_int32(
+            pilot_experience_before + result_experience_after
+        )
+
+        pilot_level_after = pilot_level_before
+        pilot_experience_after = total_experience
+        if total_experience >= 1000:
+            level_delta = _trunc_div(total_experience, 1000)
+            proposed_level = _signed_int32(pilot_level_before + level_delta)
+            pilot_level_after = min(99, proposed_level)
+            pilot_experience_after = _signed_int32(
+                total_experience - _signed_int32(level_delta * 1000)
+            )
+            levelled_up = pilot_level_after != pilot_level_before
+
+            attached_unit = _pilot_attached_unit(state, pilot_name)
+            if attached_unit is not None:
+                if attached_unit.current_hp is None:
+                    raise ValueError(
+                        f"Unit {attached_unit.name!r} current HP is unknown during Pilot level transition"
+                    )
+                if attached_unit.current_energy is None:
+                    raise ValueError(
+                        f"Unit {attached_unit.name!r} current energy is unknown during Pilot level transition"
+                    )
+                hp_max_before = _require_int32(
+                    calculate_max_hp(state, attached_unit.name),
+                    f"{attached_unit.name}.maxHP before Pilot level transition",
+                )
+                energy_max_before = _require_int32(
+                    calculate_max_energy(state, attached_unit.name),
+                    f"{attached_unit.name}.maxEnergy before Pilot level transition",
+                )
+                was_full_hp = attached_unit.current_hp == hp_max_before
+                was_full_energy = attached_unit.current_energy == energy_max_before
+                hp_increase = 0
+                energy_increase = 0
+                # Unit.maxHP/maxEnergy read the primary Unit.pilot only;
+                # a passenger Pilot level transition does not alter these
+                # Unit getters, though the native setter still calls fillHP/
+                # fillEnergy when their pre-transition full checks are true.
+                if attached_unit.pilot_name == pilot_name:
+                    hp_increase = (30 if is_mechanical_unit(state, attached_unit.name) else 10) * (
+                        pilot_level_after - pilot_level_before
+                    )
+                    energy_increase = pilot_level_after - pilot_level_before
+                hp_max_after = _require_int32(
+                    _signed_int32(hp_max_before + hp_increase),
+                    f"{attached_unit.name}.maxHP after Pilot level transition",
+                )
+                energy_max_after = _require_int32(
+                    _signed_int32(energy_max_before + energy_increase),
+                    f"{attached_unit.name}.maxEnergy after Pilot level transition",
+                )
+                attached_hp_after = (
+                    hp_max_after if was_full_hp else attached_unit.current_hp
+                )
+                attached_energy_after = (
+                    energy_max_after if was_full_energy else attached_unit.current_energy
+                )
+
+            pp_levels_after = tuple(
+                pilot_pp_level(pilot_id, index, pilot_level_after)
+                for index in range(15)
+            )
+            kill_count_before = pilot.kill_count
+            if result.destroyed:
+                kill_count_base = 0 if pilot.kill_count is None else _require_int32(
+                    pilot.kill_count, f"{pilot_name}.kill_count"
+                )
+                kill_count_after = _signed_int32(kill_count_base + 1)
+            else:
+                kill_count_after = pilot.kill_count
+
+        else:
+            kill_count_before = pilot.kill_count
+            kill_count_after = (
+                _signed_int32((0 if pilot.kill_count is None else _require_int32(
+                    pilot.kill_count, f"{pilot_name}.kill_count"
+                )) + 1)
+                if result.destroyed
+                else pilot.kill_count
+            )
+
+    # Commit only after every required native input has been validated.
+    defender.current_hp = hp_after
+    result.experience = result_experience_after
+    result.level = result_level_after
+
+    if pilot_name is not None:
+        pilot = state.pilots[pilot_name]
+        pilot.experience = pilot_experience_after
+        if levelled_up:
+            pilot.level = pilot_level_after
+            pilot.pp_levels = pp_levels_after
+            if attached_unit is not None:
+                attached_unit.current_hp = attached_hp_after
+                attached_unit.current_energy = attached_energy_after
+        if result.destroyed:
+            pilot.kill_count = kill_count_after
+
+        # Native addExperience: returns zero when total EXP is below 1000;
+        # after a level transition, setLevel:clearExp:NO returns the
+        # clamped current Pilot.level.
+        result_level_after = pilot.level if levelled_up else 0
+        result.level = result_level_after
+
+    return AttackResultApplication(
+        attacker_unit_name=attacker_unit_name,
+        defender_unit_name=defender_unit_name,
+        defender_hp_before=hp_before,
+        defender_hp_after=hp_after,
+        attacker_pilot_name=pilot_name,
+        pilot_experience_before=pilot_experience_before,
+        pilot_experience_after=pilot_experience_after,
+        pilot_level_before=pilot_level_before,
+        pilot_level_after=pilot.level if pilot_name is not None else None,
+        result_experience_before=experience_before,
+        result_experience_after=result.experience,
+        result_level_after=result.level,
+        kill_count_before=kill_count_before,
+        kill_count_after=(
+            state.pilots[pilot_name].kill_count if pilot_name is not None else None
+        ),
+        pilot_levelled_up=levelled_up,
+    )
