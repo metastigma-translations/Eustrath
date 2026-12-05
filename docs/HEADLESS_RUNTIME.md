@@ -64,7 +64,7 @@ The separate native collectors use condition IDs `moved=0`, `isdestroyed=7`, and
 
 `collect_moved_events(unit_name, to_cell)` mirrors the supported part of `GameStage.collectMovedWithUnit:toCell:`. It receives a resolved destination cell from the movement layer; it does not move units, calculate paths, or update map state. Registered unit/pilot nouns are matched against that Unit, and `$region(x y width height)` or `$pos(x y)` targets are checked against the cell. The native rectangle check includes its origin and excludes its maximum x/y edges; point targets require exact coordinate equality. The separate native `all-*` movement branch remains unsupported and raises rather than guessing.
 
-The timer remains deliberately unimplemented. `GameStage.timeElapsed` uses both `timeTick` and `stageTime` and calls `Unit.timeElapsed:` while updating the registered time noun. The exact arithmetic has not yet been reproduced, so the runtime does not assume that `$time(N)` means seconds, milliseconds, or a simple absolute timestamp. It is not sent through the pair-event matcher.
+`collect_timeelapsed_events(time_tick)` mirrors the native `GameStage.timeElapsed` countdown step. The ARMv7 code reads `GameStage.timeTick`, subtracts that delta from the remaining numeric value stored in the `$time(N)` subject noun, writes the result back through `Noun.setValue:`, and adds the event to `sceneEvents` when the remaining value is zero or below. The caller supplies the measured delta; this API does not create a clock or assume wall-clock units. It queues matches but deliberately does not call `flushSceneEvents` or execute `go N`. The separate `Unit.timeElapsed:` method updates unit action timing and is not part of this event collector.
 
 These APIs perform only native registration-to-queue matching. They do not generate death or movement callbacks, flush `sceneEvents`, or execute `go N` target sections. Unknown predicate spellings such as `foughtwithdb` and the misspelled `isdestoryed` remain stored without being reinterpreted.
 
@@ -85,7 +85,7 @@ Use `--require-definitions` to refuse placeholder unit/pilot records. The JSON r
 
 ### Event matcher coverage and limits
 
-The 17 focused tests cover paired-event matching, exact/any/all destruction conditions, moved unit/pilot/model matching, region and point targets, native model case sensitivity, fail-closed unknown data, and queue de-duplication. The destruction and movement collectors consume externally updated state/callback inputs; they are not combat or movement simulators. `timeelapsed` remains excluded until the native timer arithmetic is reconstructed.
+The 21 focused tests cover paired-event matching, exact/any/all destruction conditions, moved unit/pilot/model matching, region and point targets, time countdown and deadline behavior, native model case sensitivity, fail-closed unknown data, and queue de-duplication. The destruction and movement collectors consume externally updated state/callback inputs; they are not combat or movement simulators. The timer collector consumes an externally measured `timeTick`; clock production and queue flushing remain outside this stage.
 
 ## Current tested Stage01 result
 
@@ -104,9 +104,9 @@ The section completes without structural/runtime diagnostics. It leaves 8 unit r
 ## Deliberately not executed yet
 
 - attribute-qualified and wildcard `#if` conditions;
-- timeelapsed evaluation, `sceneEvents` flushing, action dispatch, and `go N` target execution;
+- real clock production, `sceneEvents` flushing, action dispatch, and `go N` target execution;
 - `#move`, `#attack`, `#board`, `#dismount`, `#win`, and `#lose` gameplay effects;
 - attribute setter side effects (raw values are retained but not interpreted);
 - dialogue layout, image/audio playback, map collision, pathfinding, AI, damage, turn progression, and victory/defeat evaluation.
 
-Paired, destruction, and movement registration collectors now cover the verified subsets, but event-producing gameplay callbacks, native timer arithmetic, and the flush/action/target-section path still require additional reconstruction. Attribute predicates require the exact runtime-derived values and links; unit/pilot definitions remain absent from the archive. Unsupported active commands and conditions stop execution so later state cannot be mistaken for a faithful simulation.
+Paired, destruction, movement, and time registration collectors now cover the verified subsets, but event-producing gameplay callbacks, real clock integration, and the flush/action/target-section path still require additional reconstruction. Attribute predicates require the exact runtime-derived values and links; unit/pilot definitions remain absent from the archive. Unsupported active commands and conditions stop execution so later state cannot be mistaken for a faithful simulation.
