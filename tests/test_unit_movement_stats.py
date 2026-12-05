@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 
+from tools.item_info import ITEM_INFOS, SPECIAL_ITEM_ABILITY_INCREMENTS, item_increment_for_ability
 from tools.runtime_state import RuntimeState
 from tools.unit_info import UNIT_INFOS, find_unit_info
 from tools.unit_movement_stats import (
@@ -68,15 +69,49 @@ class UnitMovementStatsTests(unittest.TestCase):
         pilot.all_pp_used = True
         self.assertEqual(calculate_mobility(state, "Tianerx"), 7)
 
-    def test_equipment_bonus_is_required_only_when_an_item_is_equipped(self):
+    def test_native_item_table_decodes_mobility_and_movement_type_equipment(self):
+        self.assertEqual(len(ITEM_INFOS), 29)
+        self.assertEqual(item_increment_for_ability(15, 3), 1)
+        self.assertEqual(item_increment_for_ability(16, 3), 2)
+        self.assertEqual(item_increment_for_ability(17, 4), 1)
+        self.assertEqual(item_increment_for_ability(18, 4), 2)
+        self.assertEqual(item_increment_for_ability(15, 4), 0)
+        self.assertEqual(item_increment_for_ability(18, 3), 0)
+        self.assertEqual(len(SPECIAL_ITEM_ABILITY_INCREMENTS), 32)
+        self.assertEqual(item_increment_for_ability(29, 3), 1)
+        self.assertEqual(item_increment_for_ability(29, 4), 0)
+        self.assertEqual(item_increment_for_ability(29, 10), 14)
+
+    def test_equipment_ability_3_adds_native_mobility_increment(self):
         state = RuntimeState()
         unit = state.unit("Tianerx")
-        self.assertEqual(calculate_mobility(state, "Tianerx"), 7)
+        unit.equipped_item = "Celerity Drive"
+        self.assertEqual(calculate_mobility(state, "Tianerx"), 8)
+        unit.equipped_item = "Lightning Drive"
+        self.assertEqual(calculate_mobility(state, "Tianerx"), 9)
 
-        unit.equipped_item = "Mobility Chip"
-        with self.assertRaisesRegex(ValueError, "incrementForAbility:3 is not decoded"):
+    def test_equipment_ability_3_and_pilot_pp_10_stack_with_upgrades(self):
+        state = RuntimeState()
+        unit = state.unit("Tianerx")
+        pilot = state.pilot("Luke")
+        unit.pilot_name = pilot.name
+        unit.upgrades.mobility = 2
+        unit.equipped_item = "Lightning Drive"
+        levels = [0] * 15
+        flags = [0] * 15
+        levels[10] = 3
+        flags[10] = 1
+        pilot.pp_levels = tuple(levels)
+        pilot.pp_flags = tuple(flags)
+        pilot.all_pp_used = False
+        self.assertEqual(calculate_mobility(state, "Tianerx"), 14)
+
+    def test_unknown_equipment_fails_closed_without_a_verified_override(self):
+        state = RuntimeState()
+        unit = state.unit("Tianerx")
+        unit.equipped_item = "Unknown Equipment"
+        with self.assertRaisesRegex(ValueError, "does not match the decoded native item table"):
             calculate_mobility(state, "Tianerx")
-
         unit.equipped_item_mobility_increment = 4
         self.assertEqual(calculate_mobility(state, "Tianerx"), 11)
 
@@ -91,9 +126,9 @@ class UnitMovementStatsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "bossUnit mobility cycle"):
             calculate_mobility(state, subordinate.name)
 
-    def test_movement_type_uses_base_mode_and_active_pp_index_4(self):
+    def test_movement_type_uses_equipment_ability_4_not_pilot_pp(self):
         state = RuntimeState()
-        unit = state.unit("Tianerx")  # base Hover = 1
+        unit = state.unit("Huben Draknir")  # base Walk = 0
         pilot = state.pilot("Luke")
         unit.pilot_name = pilot.name
         pilot.all_pp_used = False
@@ -103,11 +138,13 @@ class UnitMovementStatsTests(unittest.TestCase):
         flags[4] = 1
         pilot.pp_levels = tuple(levels)
         pilot.pp_flags = tuple(flags)
-        self.assertEqual(calculate_movement_type(state, unit.name), 2)
+        # PP ability 4 is not consulted by Unit.movementType.
+        self.assertEqual(calculate_movement_type(state, unit.name), 0)
 
-        levels[4] = 1
-        pilot.pp_levels = tuple(levels)
+        unit.equipped_item = "Celestial Feather"
         self.assertEqual(calculate_movement_type(state, unit.name), 1)
+        unit.equipped_item = "Celestial Wing"
+        self.assertEqual(calculate_movement_type(state, unit.name), 2)
 
     def test_movement_type_as_boss_overrides_unit_info_and_pilot(self):
         state = RuntimeState()
