@@ -12,8 +12,9 @@ from dataclasses import dataclass
 from functools import cmp_to_key
 
 from tools.event_dispatch import collect_moved_events
+from tools.pilot_info import pilot_turn_pp_used
 from tools.runtime_state import RuntimeState
-from tools.unit_movement_stats import active_pp_level
+from tools.unit_movement_stats import active_pp_level, calculate_max_energy
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,172 @@ def _float32(value: object, description: str) -> float:
     if not math.isfinite(result):
         raise ValueError(f"{description} is outside the native float32 range")
     return result
+
+
+@dataclass(frozen=True)
+class UnitBecameActiveReport:
+    unit_name: str
+    max_energy: int
+    current_energy_before: int
+    energy_recovery: int
+    current_energy_after: int
+
+
+@dataclass(frozen=True)
+class TurnStartReport:
+    active_unit: str
+    pilot_name: str | None
+    became_active: UnitBecameActiveReport
+    turn_pp_flags_cleared: tuple[int, ...]
+    player_controlled: bool
+    auto_play_mode: bool | None
+    dispatch_selector: str
+    action_flags_reset: bool
+    wait_condition_prepared: bool
+
+
+def _signed_int32(value: int) -> int:
+    value &= 0xFFFFFFFF
+    return value - 0x100000000 if value & 0x80000000 else value
+
+
+def _plan_unit_became_active(
+    state: RuntimeState, unit_name: str
+) -> UnitBecameActiveReport:
+    """Calculate native Unit.becameActive energy recovery without mutating state."""
+    unit = state.units.get(unit_name)
+    if unit is None:
+        raise ValueError(f"active Unit {unit_name!r} is not loaded")
+    current = unit.current_energy
+    if isinstance(current, bool) or not isinstance(current, int):
+        raise ValueError(f"active Unit {unit_name!r} currentEnergy is unknown")
+    if not -(1 << 31) <= current < (1 << 31):
+        raise ValueError(f"active Unit {unit_name!r} currentEnergy is outside int32")
+
+    maximum = calculate_max_energy(state, unit_name)
+    if isinstance(maximum, bool) or not isinstance(maximum, int):
+        raise ValueError(f"active Unit {unit_name!r} maxEnergy is invalid")
+    if not -(1 << 31) <= maximum < (1 << 31):
+        raise ValueError(f"active Unit {unit_name!r} maxEnergy is outside int32")
+
+    # ARMv7 code adds 15 then arithmetic-shifts right by four, i.e. ceil(max/16)
+    # for the normal nonnegative maxEnergy range. Keep the 32-bit add behavior.
+    recovery = _signed_int32(maximum + 15) >> 4
+    updated = _signed_int32(current + recovery)
+    if updated > maximum:
+        updated = maximum
+
+    return UnitBecameActiveReport(
+        unit_name=unit_name,
+        max_energy=maximum,
+        current_energy_before=current,
+        energy_recovery=recovery,
+        current_energy_after=updated,
+    )
+
+
+def apply_unit_became_active(
+    state: RuntimeState, unit_name: str
+) -> UnitBecameActiveReport:
+    """Apply Unit.becameActive (ARMv7 0xe658): recover ceil(maxEnergy / 16)."""
+    report = _plan_unit_became_active(state, unit_name)
+    state.units[unit_name].current_energy = report.current_energy_after
+    return report
+
+
+def prepare_active_unit_turn(
+    state: RuntimeState,
+    *,
+    auto_play_mode: bool | None = None,
+) -> TurnStartReport:
+    """Mirror the state-changing and dispatch-selection prefix of GameStage.playATurn.
+
+    Native order:
+      1. activeUnit.becameActive (one-sixteenth max EN, rounded upward);
+      2. unless isResuming, active Pilot.turnPPUsed (clear PP flags 5, 8, 13);
+      3. reset didMove/didAttack/didRepair;
+      4. prepare turnFinishedCondition;
+      5. choose startPlayerTurn or runNonPlayerTurn.
+
+    UI/player scripts and AI callbacks are returned as a dispatch request only;
+    this helper never pretends that an action callback has executed.
+    """
+    stage = state.stage
+    active_name = stage.active_unit
+    if not isinstance(active_name, str) or not active_name:
+        raise ValueError("GameStage.activeUnit must be a non-empty unit name")
+    if type(stage.is_resuming) is not bool:
+        raise ValueError("GameStage.isResuming state is unknown")
+
+    unit = state.units.get(active_name)
+    if unit is None:
+        raise ValueError(f"active Unit {active_name!r} is not loaded")
+    pilot = None
+    if unit.pilot_name is not None:
+        pilot = state.pilots.get(unit.pilot_name)
+        if pilot is None:
+            raise ValueError(
+                f"active Unit {active_name!r} references unloaded Pilot "
+                f"{unit.pilot_name!r}"
+            )
+
+    player_controlled = False
+    if pilot is not None:
+        if type(pilot.player_controlled) is not bool:
+            raise ValueError(
+                f"Pilot {pilot.name!r} player-controlled state is unknown"
+            )
+        player_controlled = pilot.player_controlled
+
+    if player_controlled:
+        if type(auto_play_mode) is not bool:
+            raise ValueError(
+                "DarkTouch.autoPlayMode must be supplied for a player-controlled Pilot"
+            )
+        dispatch = "runNonPlayerTurn" if auto_play_mode else "startPlayerTurn"
+    else:
+        dispatch = "runNonPlayerTurn"
+
+    # Preflight EN and PP data before any of the playATurn state is committed.
+    became_active = _plan_unit_became_active(state, active_name)
+    if pilot is not None and not stage.is_resuming:
+        flags = pilot.pp_flags
+        if flags is None or len(flags) != 15:
+            raise ValueError(
+                f"Pilot {pilot.name!r} needs a decoded 15-entry PP flag array"
+            )
+        for index, value in enumerate(flags):
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, int)
+                or not 0 <= value <= 255
+            ):
+                raise ValueError(
+                    f"Pilot {pilot.name!r} pp_flags[{index}] is not an unsigned byte"
+                )
+
+    # Commit in the same order as native GameStage.playATurn.
+    unit.current_energy = became_active.current_energy_after
+    pp_cleared = (
+        pilot_turn_pp_used(pilot)
+        if pilot is not None and not stage.is_resuming else ()
+    )
+    stage.did_move = False
+    stage.did_attack = False
+    stage.did_repair = False
+    stage.turn_finished_condition_signaled = False
+
+    return TurnStartReport(
+        active_unit=active_name,
+        pilot_name=pilot.name if pilot is not None else None,
+        became_active=became_active,
+        turn_pp_flags_cleared=pp_cleared,
+        player_controlled=player_controlled,
+        auto_play_mode=auto_play_mode if player_controlled else None,
+        dispatch_selector=dispatch,
+        action_flags_reset=True,
+        wait_condition_prepared=True,
+    )
 
 
 def apply_finish_turn_unit_effects(state: RuntimeState) -> FinishTurnUnitEffects:
