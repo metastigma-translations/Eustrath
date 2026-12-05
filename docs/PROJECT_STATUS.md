@@ -23,7 +23,7 @@ Formula: sum(`stage weight × stage completion`). Round the final result to the 
 
 ### Why Stage 2 is 55%, not the raw checklist ratio
 
-The roadmap currently has 40 of 46 Stage 2 checkboxes complete (about 87%). That is useful task tracking, but it overstates completion of the game core because checklist entries are not equal in size and do not prove that the systems work together as a playable mission.
+The roadmap currently has 39 of 45 Stage 2 checkboxes complete (about 87%). That is useful task tracking, but it overstates completion of the game core because checklist entries are not equal in size and do not prove that the systems work together as a playable mission.
 
 The Stage 2 estimate uses these functional work areas:
 
@@ -43,17 +43,17 @@ These are explicit engineering estimates, not measured percentages emitted by th
 - Repository: [metastigma-translations/Eustrath](https://github.com/metastigma-translations/Eustrath)
 - Active PR: [#2 — Reconstruct native events and movement mechanics](https://github.com/metastigma-translations/Eustrath/pull/2)
 - Branch: `research/special-event-collectors`
-- Latest code milestone: `d517f83f93fb80b0e1a056ec2d893ad1d943f67c` (a later status-only documentation commit may advance the branch head)
+- Latest code milestone: `aea298bdcf27a03a2e8a1f52c35a899d9bb3bd34` (a later status-only documentation commit may advance the branch head)
 - PR #2 is **open, Draft, and not merged**. PR #1 is merged.
-- Both CI events passed on the latest code milestone: push run [#47535330560](https://github.com/metastigma-translations/Eustrath/actions/runs/47535330560) and pull_request run [#47535336679](https://github.com/metastigma-translations/Eustrath/actions/runs/47535336679).
-- Each run executed **248 tests** successfully and passed `python -m compileall -q tools tests`. These runs include the weapon-resource and positive-damage result-adjustment tests.
-- The current tested Stage01 slice processes its opening 37 commands, resolves 8 Unit instances and their mounted Pilots, creates 8 live/map Units, and registers 6 event descriptors. This is an opening-state pass, not a playable mission. Standalone helpers now mirror the confirmed Tianerx Optimus `Unit.usedWeapon:` resource subroutine, the positive-only `AttackResult` override at `0x278d0`, `Unit.adjustedHP:` minHP/maxHP clamping, and the Tianerx Optimus critical-ratio / zero-based roll path. These leaves remain disconnected from scenario `#attack`; the initial damage formula, critical-damage application, counters, and complete turn integration are still outstanding.
+- Both CI events passed on the latest code milestone: push run [#47536242602](https://github.com/metastigma-translations/Eustrath/actions/runs/47536242602) and pull_request run [#47536247022](https://github.com/metastigma-translations/Eustrath/actions/runs/47536247022).
+- Each run executed **257 tests** successfully and passed `python -m compileall -q tools tests`. These runs include weapon-resource, positive-damage result-adjustment, adjusted-HP, and critical-ratio/roll tests.
+- The current tested Stage01 slice processes its opening 37 commands, resolves 8 Unit instances and their mounted Pilots, creates 8 live/map Units, and registers 6 event descriptors. This is an opening-state pass, not a playable mission. Standalone helpers now mirror the confirmed Tianerx Optimus `Unit.usedWeapon:` resource subroutine, the positive-only `AttackResult` override at `0x278d0`, `Unit.adjustedHP:` minHP/maxHP clamping, and the Tianerx Optimus critical-ratio / zero-based roll path. These leaves remain disconnected from scenario `#attack`; hit/initial damage, critical-damage application, counters/area attacks, and complete turn integration are still outstanding.
 
 The repository/PR/CI fields above are a snapshot. At the start of every resumed session, check the live branch head, PR state, and latest CI again; never assume these recorded values are still current.
 
 ## Largest remaining blockers
 
-1. Reconstruct the complete native attack/damage pipeline, counters, hit/critical calculation, non-Optimus weapon tables and costs, HP effects, destruction, and area attacks; connect both verified leaf helpers (Optimus resource consumption and positive-damage result adjustment) to the complete attack path, after reconstructing the initial damage and counter branches.
+1. Reconstruct the complete native attack/damage pipeline, counters, hit/critical calculation, non-Optimus weapon tables and costs, HP effects, destruction, and area attacks; complete hit and initial-damage calculation, apply critical damage and the verified adjustedHP path, reconstruct counter/area attacks and other WeaponInfo tables, then connect the verified Optimus resource helper and result override to the real attack path.
 2. Complete the turn loop, including time progression, action selection, remaining finish-turn branches, and event callbacks.
 3. Reconstruct AI, remaining map collision/terrain rules, and stage-specific setup/actions.
 4. Execute at least one complete early mission headlessly, with deterministic replay and regression tests.
