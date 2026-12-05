@@ -188,6 +188,7 @@ def state_summary(state: RuntimeState) -> dict[str, Any]:
         },
         "collections": {
             "off_stage_units": sorted(state.stage.off_stage_units),
+            "temp_item_bag": list(state.stage.temp_item_bag),
             "live_units": sorted(state.stage.live_units),
             "map_units": sorted(state.stage.map_units),
             "ally_units": sorted(state.stage.ally_units),
@@ -209,6 +210,11 @@ class KillEventReport:
     killing_matches: list[dict[str, object]] = field(default_factory=list)
     pre_kill_flush: EventFlushReport | None = None
     killed_matches: list[dict[str, object]] = field(default_factory=list)
+    # GameStage.crashUnit: returns [objectUnit storedItem] to
+    # processKillWithSubject:object:, and Battle.finishBattle later forwards it
+    # to GameStage.addTempItem:.
+    returned_item_name: str | None = None
+    returned_item_id: int | None = None
 
     @property
     def completed(self) -> bool:
@@ -1510,16 +1516,76 @@ class HeadlessScenarioRuntime:
         simulated, but killedUnit:'s confirmed stage collection transition is.
         """
         report = KillEventReport(subject_unit_name, object_unit_name)
+        object_unit = self.state.units.get(object_unit_name)
+        if object_unit is None:
+            raise ValueError(f"killed object Unit {object_unit_name!r} is not loaded")
+        # GameStage.crashUnit: reads Unit.storedItem before killedUnit: mutates
+        # the live/destroyed collections; processKillWithSubject:object:
+        # returns that exact Item object to its caller.
+        report.returned_item_name = object_unit.stored_item
+        report.returned_item_id = object_unit.stored_item_id
         report.killing_matches = self.collect_pair_event("killing", subject_unit_name, object_unit_name)
         report.pre_kill_flush = self.flush_scene_events(document)
         self.state.scene_events.append({
             "type": "unit_crash_animation_requested",
             "method": "crashUnit:",
             "unit": object_unit_name,
+            "returned_item": report.returned_item_name,
         })
         self.killed_unit(object_unit_name)
         report.killed_matches = self.collect_pair_event("killed", subject_unit_name, object_unit_name)
         return report
+
+    def add_temp_item(self, item_name: str, item_id: int | None = None) -> bool:
+        """Mirror GameStage.addTempItem: for the returned stored Item.
+
+        GameStage.tempItemBag is an NSCountedSet. The native method adds every
+        consumable occurrence, but checks containsObject: first for equipment
+        so an equipment item is present at most once. addAcquiredItem: is a UI
+        notification; this headless implementation records the request only.
+        """
+        if not isinstance(item_name, str) or not item_name:
+            raise ValueError("temporary item name must be non-empty")
+        resolved_id = find_item_id(item_name)
+        if resolved_id is None:
+            raise ValueError(f"temporary item {item_name!r} has no native ItemInfo ID")
+        if item_id is not None:
+            if (
+                isinstance(item_id, bool)
+                or not isinstance(item_id, int)
+                or item_id != resolved_id
+            ):
+                raise ValueError("temporary item name and native ItemInfo ID disagree")
+        equipment = is_equipment_item(resolved_id)
+        if equipment and item_name in self.state.stage.temp_item_bag:
+            self.state.scene_events.append({
+                "type": "temporary_item_duplicate_ignored",
+                "item": item_name,
+                "item_id": resolved_id,
+            })
+            return False
+        self.state.stage.temp_item_bag.append(item_name)
+        self.state.scene_events.append({
+            "type": "temporary_item_added",
+            "item": item_name,
+            "item_id": resolved_id,
+            "equipment": equipment,
+            "count": self.state.stage.temp_item_bag.count(item_name),
+        })
+        self.state.scene_events.append({
+            "type": "native_effect_requested",
+            "method": "addAcquiredItem:",
+            "item": item_name,
+        })
+        return True
+
+    def add_temp_item_from_kill(self, report: KillEventReport) -> bool:
+        """Apply the later Battle.finishBattle addTempItem: call for a kill result."""
+        if not isinstance(report, KillEventReport):
+            raise ValueError("report must be a KillEventReport")
+        if report.returned_item_name is None:
+            return False
+        return self.add_temp_item(report.returned_item_name, report.returned_item_id)
 
 
     @staticmethod
