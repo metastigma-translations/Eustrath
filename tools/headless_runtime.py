@@ -28,7 +28,7 @@ try:
     )
     from tools.unit_attributes import apply_unit_attribute
     from tools.validate_maps import parse_field_type_grid
-    from tools.event_dispatch import EVENT_CONDITION_IDS, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
+    from tools.event_dispatch import EVENT_CONDITION_IDS, UnsupportedEventMatch, _unit_is_enemy, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from runtime_state import RuntimeState, UnitState, PilotState, Position
     from scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
@@ -46,7 +46,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     )
     from unit_attributes import apply_unit_attribute
     from validate_maps import parse_field_type_grid
-    from event_dispatch import EVENT_CONDITION_IDS, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
+    from event_dispatch import EVENT_CONDITION_IDS, UnsupportedEventMatch, _unit_is_enemy, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
 
 
 @dataclass
@@ -221,7 +221,7 @@ class HeadlessScenarioRuntime:
 
     SUPPORTED = {
         "join", "mount", "set", "earn", "upgrade", "enhance", "optimus", "appear", "ignite", "when", "save", "delete", "endchat",
-        "if", "elseif", "else", "endif", "move", "outburst", "dismount", "resurrect", "board",
+        "if", "elseif", "else", "endif", "move", "outburst", "dismount", "resurrect", "board", "retreat",
     }
 
     def __init__(
@@ -854,6 +854,62 @@ class HeadlessScenarioRuntime:
         return (
             f"Pilot.unit cleared"
             + (f"; Unit.{detached_from} reciprocal link cleared" if detached_from else "")
+        )
+
+    def _apply_retreat(self) -> str:
+        """Mirror GameStage.retreatAllEnemies: at logical collection/map state."""
+        live_snapshot = list(self.state.stage.live_units)
+        enemies: list[UnitState] = []
+
+        # Native code first builds a complete enemy array before mutating any
+        # stage collections. Preserve that order and fail closed on unknown
+        # Unit/Pilot faction data rather than partially retreating the roster.
+        for unit_name in live_snapshot:
+            unit = self.state.units.get(unit_name)
+            if unit is None:
+                raise ValueError(
+                    f"#retreat liveUnits entry {unit_name!r} has no UnitState"
+                )
+            try:
+                if _unit_is_enemy(self.state, unit):
+                    enemies.append(unit)
+            except UnsupportedEventMatch as exc:
+                raise ValueError(f"#retreat cannot classify live Unit {unit_name!r}: {exc}") from exc
+
+        enemy_names = [unit.name for unit in enemies]
+        # GameStage removes the entire selected array from liveUnits, then
+        # unions the same objects into offStageUnits before asking Map to
+        # disappear each one on the main thread.
+        for unit in enemies:
+            _remove(self.state.stage.live_units, unit.name)
+            _append_unique(self.state.stage.off_stage_units, unit.name)
+
+        map_requests = 0
+        for unit in enemies:
+            was_on_map = unit.name in self.state.stage.map_units
+            if was_on_map:
+                _remove(self.state.stage.map_units, unit.name)
+                unit.visible = False
+                map_requests += 1
+            self.state.scene_events.append({
+                "type": "unit_retreat_disappear_requested",
+                "unit": unit.name,
+                "map_disappear_unit_called": True,
+                "was_in_map_unit_list": was_on_map,
+                "visual_animation_simulated": False,
+            })
+
+        self.state.scene_events.append({
+            "type": "enemies_retreated",
+            "units": enemy_names,
+            "removed_from_live_units": list(enemy_names),
+            "added_to_off_stage_units": list(enemy_names),
+            "map_disappear_requests": len(enemies),
+            "map_units_removed": map_requests,
+        })
+        return (
+            f"{len(enemies)} enemy Unit(s) moved from liveUnits to offStageUnits; "
+            f"{map_requests} Map.unitList entr(y/ies) removed; disappear animations omitted"
         )
 
     def _apply_resurrect(self, unit_name: str) -> str:
@@ -1501,6 +1557,8 @@ class HeadlessScenarioRuntime:
                     detail = self._apply_board(refs[0].argument or "", refs[1].argument or "")
                 elif name == "resurrect" and len(refs) == 1 and refs[0].name == "unit":
                     detail = self._apply_resurrect(refs[0].argument or "")
+                elif name == "retreat" and not refs:
+                    detail = self._apply_retreat()
                 elif name in {"save", "delete"}:
                     if len(refs) != 1 or refs[0].name != "flag" or not refs[0].argument:
                         raise ValueError(f"#{name} requires exactly one non-empty $flag(...) reference")
