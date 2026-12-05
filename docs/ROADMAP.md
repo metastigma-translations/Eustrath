@@ -37,13 +37,14 @@
 - [x] Implement the verified `#if` / `#elseif` / `#else` / `#endif` presence-condition subset and nested branch selection.
 - [ ] Implement attribute-qualified conditions (`hpisbelow`, `side`, `levelisabove`) and wildcard unit nouns.
 - [x] Implement the verified paired-event, destruction, moved-event, and timeelapsed registration collectors with queue de-duplication.
-- [ ] Integrate the real time source and reconstruct `sceneEvents` flush ordering, action dispatch, and target-section transitions.
+- [x] Reconstruct `sceneEvents` flush ordering, `go N` / `save $flag(...)` actions, and `sys_preserveevent` retention.
+- [ ] Integrate a real time source and connect native combat/destruction/movement callbacks.
 - [ ] Model map cells, equipment definitions, teams, and verified initial stage state.
 - [ ] Reconstruct movement/pathfinding and terrain constraints.
 - [ ] Reconstruct combat resolution, turn order, and battle state transitions.
 - [ ] Add deterministic replay logs and regression tests for known scenario slices.
 
-**Current checkpoint:** the Stage01 opening setup section processes 37 commands, constructs 8 live units, and registers 6 event descriptors. The headless interpreter also evaluates verified unit/pilot/flag presence conditions and selects nested conditional branches, including native short-circuit behavior. Event registration collectors now cover pair predicates, destruction, supported movement targets, and the time countdown step. They consume externally supplied callbacks/time deltas and do not simulate combat, pathfinding, or a real clock. Queue flushing/target dispatch, attribute predicates, AI, visuals, and turn progression remain unimplemented; this is not yet a playable mission.
+**Current checkpoint:** the Stage01 opening setup section processes 37 commands, constructs 8 live units, and registers 6 event descriptors. The headless interpreter also evaluates verified unit/pilot/flag presence conditions and selects nested conditional branches, including native short-circuit behavior. Event registration collectors cover pair predicates, destruction, supported movement targets, and the time countdown step. The native flush/action/target-section path is reconstructed with `sys_preserveevent` handling. These components consume externally supplied callbacks/time deltas and do not simulate combat, pathfinding, or a real clock. Attribute predicates, AI, visuals, and turn progression remain unimplemented; this is not yet a playable mission.
 
 **Exit condition:** at least one complete early mission runs headlessly with deterministic state transitions and regression coverage.
 
