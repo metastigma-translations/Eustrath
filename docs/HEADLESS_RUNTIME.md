@@ -64,9 +64,11 @@ The separate native collectors use condition IDs `moved=0`, `isdestroyed=7`, and
 
 `collect_moved_events(unit_name, to_cell)` mirrors the supported part of `GameStage.collectMovedWithUnit:toCell:`. It receives a resolved destination cell from the movement layer; it does not move units, calculate paths, or update map state. Registered unit/pilot nouns are matched against that Unit, and `$region(x y width height)` or `$pos(x y)` targets are checked against the cell. The native rectangle check includes its origin and excludes its maximum x/y edges; point targets require exact coordinate equality. The separate native `all-*` movement branch remains unsupported and raises rather than guessing.
 
-`collect_timeelapsed_events(time_tick)` mirrors the native `GameStage.timeElapsed` countdown step. The ARMv7 code reads `GameStage.timeTick`, subtracts that delta from the remaining numeric value stored in the `$time(N)` subject noun, writes the result back through `Noun.setValue:`, and adds the event to `sceneEvents` when the remaining value is zero or below. The caller supplies the measured delta; this API does not create a clock or assume wall-clock units. It queues matches but deliberately does not call `flushSceneEvents` or execute `go N`. The separate `Unit.timeElapsed:` method updates unit action timing and is not part of this event collector.
+`collect_timeelapsed_events(time_tick)` mirrors the native `GameStage.timeElapsed` countdown step. The ARMv7 code reads `GameStage.timeTick`, subtracts that delta from the remaining numeric value stored in the `$time(N)` subject noun, writes the result back through `Noun.setValue:`, and adds the event to `sceneEvents` when the remaining value is zero or below. The caller supplies the measured delta; this API does not create a clock or assume wall-clock units. The separate `Unit.timeElapsed:` method updates unit action timing and is not part of this event collector.
 
-These APIs perform only native registration-to-queue matching. They do not generate death or movement callbacks, flush `sceneEvents`, or execute `go N` target sections. Unknown predicate spellings such as `foughtwithdb` and the misspelled `isdestoryed` remain stored without being reinterpreted.
+`flush_scene_events(document)` mirrors the native event-dispatch loop. It first calls the destruction collector, then iterates a snapshot of `eventSet` and acts only on registrations also present in `sceneEvents`. Action `0` runs the target section named by the event argument; action `1` adds the argument to `GameStage.flagSet`. Before each action, the dispatcher removes `sys_preserveevent`; after the action, if the target section has re-added that flag, the event registration is retained. The flag remains set until the next event dispatch clears it. Otherwise the event is removed from `eventSet`. The loop repeats while queued scene events remain.
+
+The native `eventSet` and `sceneEvents` are `NSMutableSet` collections with unspecified enumeration order. The headless implementation uses a source-ordered snapshot for deterministic tests and adds a bounded dispatch-cycle guard. Destruction and movement still require external gameplay callbacks/state, and timer deltas are supplied by the caller; this code does not yet create a real clock or simulate combat, movement, or pathfinding. Unknown predicate spellings such as `foughtwithdb` and the misspelled `isdestoryed` remain stored without reinterpretation.
 
 ### `#endchat`
 
@@ -85,7 +87,7 @@ Use `--require-definitions` to refuse placeholder unit/pilot records. The JSON r
 
 ### Event matcher coverage and limits
 
-The 21 focused tests cover paired-event matching, exact/any/all destruction conditions, moved unit/pilot/model matching, region and point targets, time countdown and deadline behavior, native model case sensitivity, fail-closed unknown data, and queue de-duplication. The destruction and movement collectors consume externally updated state/callback inputs; they are not combat or movement simulators. The timer collector consumes an externally measured `timeTick`; clock production and queue flushing remain outside this stage.
+Focused tests cover paired-event matching, exact/any/all destruction conditions, moved unit/pilot/model matching, region and point targets, time countdown and deadline behavior, native model case sensitivity, native #when action parsing, flag commands, go-section dispatch, preservation behavior, fail-closed unknown data, and queue de-duplication. Destruction and movement collectors consume externally updated state/callback inputs; they are not combat or movement simulators. The timer collector consumes an externally measured `timeTick`; real clock production remains outside this stage.
 
 ## Current tested Stage01 result
 
@@ -104,9 +106,9 @@ The section completes without structural/runtime diagnostics. It leaves 8 unit r
 ## Deliberately not executed yet
 
 - attribute-qualified and wildcard `#if` conditions;
-- real clock production, `sceneEvents` flushing, action dispatch, and `go N` target execution;
+- real clock production and native generation of combat/destruction/movement callbacks;
 - `#move`, `#attack`, `#board`, `#dismount`, `#win`, and `#lose` gameplay effects;
 - attribute setter side effects (raw values are retained but not interpreted);
 - dialogue layout, image/audio playback, map collision, pathfinding, AI, damage, turn progression, and victory/defeat evaluation.
 
-Paired, destruction, movement, and time registration collectors now cover the verified subsets, but event-producing gameplay callbacks, real clock integration, and the flush/action/target-section path still require additional reconstruction. Attribute predicates require the exact runtime-derived values and links; unit/pilot definitions remain absent from the archive. Unsupported active commands and conditions stop execution so later state cannot be mistaken for a faithful simulation.
+Paired, destruction, movement, and time collectors plus the verified `sceneEvents` flush, `go N` dispatch, `save $flag(...)`, and `sys_preserveevent` handling are implemented. Event-producing gameplay callbacks, real clock integration, combat, movement/pathfinding, and stage progression still require additional reconstruction. Attribute predicates require the exact runtime-derived values and links; unit/pilot definitions remain absent from the archive. Unsupported active commands and conditions stop execution so later state cannot be mistaken for a faithful simulation.
