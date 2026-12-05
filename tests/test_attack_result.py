@@ -591,6 +591,33 @@ class ApplyAttackResultMutationTests(unittest.TestCase):
         self.assertGreater(calculate_max_hp(state, attacker.name), hp_before)
         self.assertGreater(calculate_max_energy(state, attacker.name), energy_before)
 
+    def test_pilot_add_experience_calls_set_level_at_99_cap_and_returns_99(self):
+        state, attacker, defender, pilot = self.make_state()
+        pilot.level = 99
+        pilot.experience = 980
+        levels = list(pilot.pp_levels)
+        levels[6] = 1
+        pilot.pp_levels = tuple(levels)
+        attacker.current_hp = calculate_max_hp(state, attacker.name)
+        attacker.current_energy = calculate_max_energy(state, attacker.name)
+        result = AttackResult(
+            damage=0, hp=2500, experience=28, level=99,
+            hit=True, critical=False, destroyed=False,
+        )
+
+        application = apply_attack_result(
+            state, attacker.name, defender.name, result
+        )
+
+        # PP6=1 -> 42 EXP; 980+42 >= 1000 invokes setLevel even though
+        # the proposed level 100 is capped to 99. Native addExperience:
+        # returns the actual (capped) level, not zero.
+        self.assertEqual(result.experience, 42)
+        self.assertEqual(result.level, 99)
+        self.assertEqual(pilot.level, 99)
+        self.assertEqual(pilot.experience, 22)
+        self.assertFalse(application.pilot_levelled_up)
+
     def test_destroyed_target_increments_attacker_kill_count(self):
         state, attacker, defender, pilot = self.make_state()
         pilot.level = 11
