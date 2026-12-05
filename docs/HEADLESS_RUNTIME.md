@@ -127,11 +127,21 @@ The native `eventSet` and `sceneEvents` are `NSMutableSet` collections with unsp
 
 ### `#earn $item(name) ...`
 
-`ScriptInterpreter.earnCommand` repeatedly calls `getItem` to collect the consecutive item references and, when at least one resolves, passes the temporary array to `GameStage.addItems:`. The latter reaches `GameStage.addItem:`. That method calls `Item.isEquipment`: equipment IDs 15–28 are added only when the bag does not already contain that item; non-equipment items are appended without this deduplication. Consequently consumables can stack, while duplicate equipment is ignored.
+`ScriptInterpreter.earnCommand` repeatedly calls `getItem` to collect the consecutive item references and, when at least one resolves, passes the temporary array to `GameStage.addItems:`. The latter reaches `GameStage.addItem:`. That method calls `Item.isEquipment`: equipment IDs 15–29 are added only when the bag does not already contain that item; non-equipment items are appended without this deduplication. Consequently consumables (IDs 0–14) can stack, while duplicate equipment including Divine Blessing (ID 29) is ignored.
 
 The regular item names resolve through `tools/item_info.py` (IDs 0–28). `Divine Blessing` is the separately encoded special item ID 29 and uses the extracted 32-entry ability vector; it is not incorrectly forced into the ordinary 16-byte `ItemInfo` table. The supplied scenario string `Repair Unit` has no matching embedded Item name, so the headless interpreter mirrors the native `getItem` loop termination at that reference rather than inventing a bag entry; later item references on that same directive are not read. The JSON state summary now exposes the ordered `GameStage.itemBag` contents. The native acquired-item popup (`showItemMessage:` and touch wait) is not rendered, so `#earn` records are marked partial even though the logical inventory update is modeled.
 
 ### `#endchat`
+
+### Native Item application: `Unit.equipItem:`, `Unit.restoreItem:`, and `GameStage.consumeItem:`
+
+The item predicates are exact ARMv7 ID ranges: `Item.isConsumable` is true for IDs 0–14, and `Item.isEquipment` is true for IDs 15–29 inclusive. The latter includes the special `Divine Blessing` ID 29. Although ID 29 uses its own 32-entry ability-increment vector rather than an ordinary 16-byte `ItemInfo` record, it still follows the equipment branch.
+
+`Unit.equipItem:` has two distinct paths. For a consumable (ID 0–14), it obtains `upgradeStatusWithConsumable:`, commits the resulting six values to `UnitUpgrade`, and increments current HP/EN by the item's ability-5 / ability-6 values. It does not replace `equippedItem`. `GameStage.consumeItem:` is a separate call: for consumables it removes one matching count from the `NSCountedSet` item bag; for non-consumables it does nothing.
+
+For equipment (ID 15–29), `Unit.equipItem:` clears the old item's Unit link, replaces `equippedItem`, attaches the new item's Unit link, and refills current HP and EN using the getters after the replacement. It does not rewrite the six UnitUpgrade fields or remove the item from the bag in this method. `Unit.restoreItem:` only restores the equipped-item link; it does not run the equip-time refill path.
+
+`tools/unit_equipment.py` exposes these as explicit headless helpers: `equip_item(...)` mirrors the two native paths, `restore_equipped_item(...)` restores the pointer without refilling, `consume_item(...)` mirrors the separate GameStage bag removal, `unit_status_with_item(...)` previews the six upgrade fields, and `is_useful_item(...)` mirrors the native usefulness predicate (consumables are always useful; equipment is useful when at least one UnitUpgrade field increases). No `#equip` directive is invented: the source scripts do not contain one, and the original operation is a UI/call-site action rather than a scenario directive.
 
 ### `#endchat`
 

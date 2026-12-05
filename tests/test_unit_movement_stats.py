@@ -186,6 +186,20 @@ class UnitMovementStatsTests(unittest.TestCase):
         self.assertEqual(calculate_max_hp(state, unit.name), 2300)
         self.assertIsNone(unit.equipped_item)
 
+    def test_divine_blessing_special_item_is_resolved_as_equipped_gear(self):
+        state = RuntimeState()
+        unit = state.unit("Huben Draknir")
+        unit.equipped_item = "Divine Blessing"
+
+        self.assertEqual(calculate_max_hp(state, unit.name), 3300)
+        self.assertEqual(calculate_max_energy(state, unit.name), 190)
+        self.assertEqual(calculate_armor(state, unit.name), 300)
+        self.assertEqual(calculate_barrier(state, unit.name), 300)
+        self.assertEqual(calculate_power(state, unit.name), 16)
+        self.assertEqual(calculate_mobility(state, unit.name), 7)
+
+    def test_mobility_combines_base_upgrade_and_active_pilot_pp_index_10(self):
+
     def test_mobility_combines_base_upgrade_and_active_pilot_pp_index_10(self):
         state = RuntimeState()
         unit = state.unit("Tianerx")
