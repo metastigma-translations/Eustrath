@@ -105,6 +105,14 @@ The separate native collectors use condition IDs `moved=0`, `isdestroyed=7`, and
 
 `GameStage.finishTurn` has the native `collectMovedWithUnit:toCell:` call site. It supplies the active Unit and that Unit's current `cellPosition`, so the moved collector evaluates the final position, not every intermediate route cell. `collect_moved_events_for_active_unit()` reads `GameStageState.active_unit` and the Unit's current position, then queues the matches. The caller must invoke this helper only when the corresponding native finish-turn branch is reached; it does not reproduce the remaining turn logic or its branch gates. The native method subsequently calls `flushSceneEvents`; the headless caller must invoke `flush_scene_events(document)` separately after any other modeled turn work. Registered unit/pilot nouns are matched against that Unit, and `$region(x y width height)` or `$pos(x y)` targets are checked against the final cell. The native rectangle check includes its origin and excludes its maximum x/y edges; point targets require exact coordinate equality. The separate native `all-*` movement branch remains unsupported and raises rather than guessing.
 
+### Scenario `#move` execution
+
+The native `ScriptInterpreter.moveCommand` accepts `$unit(actor) $pos(x y)` and `$unit(actor) $unit(target)`. It resolves the actor and destination noun, then calls `GameStage.unit:moveToCell:` or `GameStage.unit:moveToUnit:`. Both GameStage methods check `Map.includesUnit:`, which tests the actor against `Map.unitList`; a live unit that is not attached to the map is not moved. The unit-target form reads the target Unit's current `cellPosition` and forwards that point to the map movement path.
+
+`Map.moveUnit:toEmptyCellNearCell:` leaves an already-empty requested cell unchanged. For an occupied cell, `Map.emptyCellNearCell:` scans Manhattan-diamond rings from radius 1 through 99, testing each ring in the native top/right/bottom/left edge order and choosing the first in-bounds empty cell. The headless `empty_cell_near_cell(...)` helper reproduces this order using a placement grid rebuilt from `Map.unitList`. It then invokes the recovered mobility-map builder and back-pointer decoder; only logical waypoint positions are applied. Animation and move sound are not simulated.
+
+Pass the directory containing the original `.fd` files to `HeadlessScenarioRuntime(map_directory=...)`, or use the CLI option `--maps path/to/maps`. The stage's `#mapfield` header value selects the map file. A missing map file, missing Unit position, or malformed map stops the command rather than teleporting the Unit or guessing a route.
+
 
 `Map.preparePathFindingForUnit:` calls `clearUnitPlacement`, then `placeAllUnits`, before clearing the 32-bit `cellMobility` and byte `scratchPad` grids. `placeAllUnits` enumerates `Map.unitList`, reads every Unit's `cellPosition`, and marks its byte in `unitPlaced`. `Map.getShortestPathFromUnit:` obtains the Unit's current position, `mobility`, and `movementType`, then seeds the search with `mobility + 1`. The origin receives that score and back-pointer marker `1`.
 
@@ -153,14 +161,14 @@ First decrypt the scenario (or use an already decoded UTF-8 text file):
 
 ~~~bash
 python tools/decrypt_scenarios.py path/to/original/isn/files -o path/to/decoded
-python tools/run_headless.py path/to/decoded/Stage01.txt --section 1
+python tools/run_headless.py path/to/decoded/Stage01.txt --section 1 --maps path/to/maps
 ~~~
 
 Use `--require-definitions` to refuse placeholder unit/pilot records. The JSON report lists only state and command summaries; it does not print dialogue or command payloads.
 
 ### Event matcher coverage and limits
 
-Focused tests cover the 43 UnitInfo records and suffix-based model resolution, 34 PilotInfo records and all PP thresholds, scenario Unit attribute setters, the Stage01 opening setup (37 commands, 8 fully resolved unit/pilot pairs, 6 event registrations), 29 named item increments plus special item 29, zero-initialized PP arrays and active-PP multiplication, `allPPUsed` array mutation, boss mobility delegation, Walk/Hover/Fly equipment selection, the recovered 37-type field table and terrain costs, native back-pointer decoding and all four direction codes, mobility propagation, native Map.unitList occupancy-grid rebuilding, occupied-cell penalty, appear/disappear membership changes, movement gating, resolved movement waypoint updates, final-position moved matching at finish-turn, exact/any/all destruction conditions, moved unit/pilot/model matching, region and point targets, time countdown and deadline behavior, native model case sensitivity, native #when action parsing, flag commands, go-section dispatch, preservation behavior, fail-closed unknown data, and queue de-duplication. The kill callback updates destroyed/live collections in native order and feeds `killing`, `killed`, and `isdestroyed` registrations into the queue. Movement remains dependent on an external route resolver and does not render animations or simulate collision/pathfinding. The timer collector consumes an externally measured `timeTick`; real clock production remains outside this stage.
+Focused tests cover script `#move` to position and Unit targets, native nearest-empty-cell search order, map-membership gating, the 43 UnitInfo records and suffix-based model resolution, 34 PilotInfo records and all PP thresholds, scenario Unit attribute setters, the Stage01 opening setup (37 commands, 8 fully resolved unit/pilot pairs, 6 event registrations), 29 named item increments plus special item 29, zero-initialized PP arrays and active-PP multiplication, `allPPUsed` array mutation, boss mobility delegation, Walk/Hover/Fly equipment selection, the recovered 37-type field table and terrain costs, native back-pointer decoding and all four direction codes, mobility propagation, native Map.unitList occupancy-grid rebuilding, occupied-cell penalty, appear/disappear membership changes, movement gating, resolved movement waypoint updates, final-position moved matching at finish-turn, exact/any/all destruction conditions, moved unit/pilot/model matching, region and point targets, time countdown and deadline behavior, native model case sensitivity, native #when action parsing, flag commands, go-section dispatch, preservation behavior, fail-closed unknown data, and queue de-duplication. The kill callback updates destroyed/live collections in native order and feeds `killing`, `killed`, and `isdestroyed` registrations into the queue. Script `#move` now uses the recovered `.fd` field grid and native mobility-map path; visual animation and sound are not rendered. More advanced map collision/terrain rules and complete turn integration remain outstanding. The timer collector consumes an externally measured `timeTick`; real clock production remains outside this stage.
 
 ## Current tested Stage01 result
 
@@ -180,7 +188,7 @@ The section completes without structural/runtime diagnostics. It leaves 8 units 
 
 - wildcard unit nouns in `#if`;
 - real clock production and native generation of combat/destruction/movement callbacks;
-- `#move`, `#attack`, `#board`, `#dismount`, `#win`, and `#lose` gameplay effects;
+- `#attack`, `#board`, `#dismount`, `#win`, and `#lose` gameplay effects;
 - still-unsupported `#set` attributes and unrecognized `#if` qualifiers such as `hpinsbelow`;
 - dialogue layout, image/audio playback, map collision, pathfinding, AI, damage, turn progression, and victory/defeat evaluation.
 
