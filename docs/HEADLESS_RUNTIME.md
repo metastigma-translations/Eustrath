@@ -53,6 +53,10 @@ The #upgrade and #enhance commands reproduce the verified adjacent-record transf
 
 The #optimus command is reconstructed from its separate ARMv7 path and static data. It accepts a UnitInfo unitId of 0 or 1, switches UnitInfo to a separate static Tianerx Optimus record (7,000 HP, 300 energy, 150 armor, 700 barrier, 40 power, 9 mobility, Fly), sets powerUp=3 and numWeapons=6, assigns the native six-entry WeaponInfo table, and copies each WeaponInfo +0x24 value into the active ammo prefix. This is separate from the sequential #upgrade/#enhance table. Sprite/weapon presentation and battle behavior remain outside headless scope, so the state mutation is marked partial.
 
+### `#depart $pilot(name)`
+
+`ScriptInterpreter.departCommand` resolves a normal Pilot and calls `GameStage.pilotDepart:`. The stage method acts only when the Pilot is in `allyPilots`: it removes that Pilot from `allyPilots` and adds it to `departedPilots`. If `Pilot.unit` is non-nil, it calls `Unit.equipItem:nil` (which clears the equipped-item link and refills current HP/EN from the getters), adds the Unit to `departedUnits`, and removes it from `allyUnits`, `liveUnits`, `destroyedUnits`, and `offStageUnits`. The native method does not call `Pilot.dismount` or `Map.removeUnit:`; the reciprocal `Pilot.unit` / `Unit.pilot` links and `Map.unitList` membership therefore remain unchanged. The headless implementation preserves these collection and equipment effects. It does not model the Item object's reciprocal `unit` pointer separately.
+
 ### `#board $unit(host) $pilot(passenger)`
 
 The script handler resolves a host Unit and passenger Pilot, then dispatches to `GameStage.boardPassenger:onUnit:`. The native stage method invokes `Pilot.board:` with the passenger Pilot and host Unit. `Pilot.board:` detaches the Pilot from any previous Unit, dismounts an existing passenger from the new host, stores reciprocal `Unit.passenger` / `Pilot.unit` links, and adds the passenger to `allyPilots` only when the host Unit's primary Pilot is already in that ally roster. The headless implementation mirrors those relationship and roster changes without simulating boarding UI or animation.
