@@ -10,6 +10,9 @@ from tools.pilot_info import (
     pilot_pp_level,
     resolve_pilot_info,
     set_pilot_level,
+    PILOT_BATTLE_PP_USED_INDICES,
+    clear_pilot_pp_flags,
+    pilot_battle_pp_used,
 )
 
 
@@ -105,6 +108,48 @@ class PilotInfoTests(unittest.TestCase):
             pilot_pp_level(34, 0, 1)
         with self.assertRaisesRegex(ValueError, "0..14"):
             pilot_pp_level(0, 15, 1)
+
+
+class PilotBattlePPUseTests(unittest.TestCase):
+    def make_pilot(self):
+        pilot = PilotState(name="Tiana")
+        resolve_pilot_info(pilot)
+        pilot.pp_levels = tuple(range(15))
+        pilot.pp_flags = (1,) * 15
+        return pilot
+
+    def test_battle_pp_used_clears_exact_native_index_vector_only(self):
+        pilot = self.make_pilot()
+        levels_before = pilot.pp_levels
+
+        cleared = pilot_battle_pp_used(pilot)
+
+        self.assertEqual(cleared, (0, 1, 2, 3, 4, 6, 9, 12, 14))
+        self.assertEqual(cleared, PILOT_BATTLE_PP_USED_INDICES)
+        expected = [1] * 15
+        for index in cleared:
+            expected[index] = 0
+        self.assertEqual(pilot.pp_flags, tuple(expected))
+        self.assertEqual(pilot.pp_levels, levels_before)
+
+    def test_clear_pp_flags_validates_all_inputs_before_mutating(self):
+        pilot = self.make_pilot()
+        before = pilot.pp_flags
+        with self.assertRaisesRegex(ValueError, "0..14"):
+            clear_pilot_pp_flags(pilot, (2, 15))
+        self.assertEqual(pilot.pp_flags, before)
+
+    def test_clear_pp_flags_fails_closed_for_missing_or_malformed_native_array(self):
+        pilot = self.make_pilot()
+        pilot.pp_flags = None
+        with self.assertRaisesRegex(ValueError, "15-entry"):
+            pilot_battle_pp_used(pilot)
+        pilot.pp_flags = (1,) * 14
+        with self.assertRaisesRegex(ValueError, "15-entry"):
+            pilot_battle_pp_used(pilot)
+        pilot.pp_flags = (1,) * 14 + (256,)
+        with self.assertRaisesRegex(ValueError, "unsigned byte"):
+            pilot_battle_pp_used(pilot)
 
 
 if __name__ == "__main__":
