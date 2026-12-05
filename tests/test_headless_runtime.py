@@ -976,6 +976,79 @@ class HeadlessRuntimeTests(unittest.TestCase):
         )
         self.assertEqual(ignored["reason"], "unit is not in destroyedUnits")
 
+    def test_board_sets_passenger_links_and_joins_ally_when_host_pilot_is_ally(self):
+        runtime = HeadlessScenarioRuntime()
+        doc = parse_scenario(
+            "<begin 1>\n"
+            "#join $pilot(Luke)\n"
+            "#mount $unit(Tianerx) $pilot(Luke)\n"
+            "#board $unit(Tianerx) $pilot(Evelin)\n"
+            "<end 1>\n",
+            "board-ally-host.txt",
+        )
+        report = runtime.execute_section(doc, "1")
+
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        self.assertEqual(runtime.state.units["Tianerx"].passenger_name, "Evelin")
+        self.assertEqual(runtime.state.pilots["Evelin"].unit_name, "Tianerx")
+        self.assertIn("Evelin", runtime.state.stage.ally_pilots)
+
+    def test_board_replaces_existing_passenger_and_detaches_old_passenger(self):
+        runtime = HeadlessScenarioRuntime()
+        host = runtime.state.unit("Tianerx")
+        first = runtime.state.pilot("Evelin")
+        second = runtime.state.pilot("Luke")
+        host.passenger_name = first.name
+        first.unit_name = host.name
+        doc = parse_scenario(
+            "<begin 1>\n#board $unit(Tianerx) $pilot(Luke)\n<end 1>\n",
+            "board-replace-passenger.txt",
+        )
+        report = runtime.execute_section(doc, "1")
+
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        self.assertEqual(host.passenger_name, "Luke")
+        self.assertIsNone(first.unit_name)
+        self.assertEqual(second.unit_name, "Tianerx")
+
+    def test_board_moves_passenger_from_previous_host(self):
+        runtime = HeadlessScenarioRuntime()
+        first_host = runtime.state.unit("Tianerx")
+        second_host = runtime.state.unit("Huben Draknir")
+        pilot = runtime.state.pilot("Evelin")
+        first_host.passenger_name = pilot.name
+        pilot.unit_name = first_host.name
+        doc = parse_scenario(
+            "<begin 1>\n#board $unit(Huben Draknir) $pilot(Evelin)\n<end 1>\n",
+            "board-change-host.txt",
+        )
+        report = runtime.execute_section(doc, "1")
+
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        self.assertIsNone(first_host.passenger_name)
+        self.assertEqual(second_host.passenger_name, "Evelin")
+        self.assertEqual(pilot.unit_name, second_host.name)
+
+    def test_board_does_not_add_passenger_to_ally_roster_for_enemy_host(self):
+        runtime = HeadlessScenarioRuntime()
+        host = runtime.state.unit("Tianerx")
+        host_pilot = runtime.state.pilot("Luke")
+        host.pilot_name = host_pilot.name
+        passenger = runtime.state.pilot("Evelin")
+        doc = parse_scenario(
+            "<begin 1>\n#board $unit(Tianerx) $pilot(Evelin)\n<end 1>\n",
+            "board-enemy-host.txt",
+        )
+        report = runtime.execute_section(doc, "1")
+
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        self.assertEqual(host.passenger_name, "Evelin")
+        self.assertNotIn("Evelin", runtime.state.stage.ally_pilots)
+
     def test_require_definitions_accepts_embedded_native_unit_and_pilot_records(self):
         runtime = HeadlessScenarioRuntime(allow_placeholders=False)
         doc = parse_scenario(
