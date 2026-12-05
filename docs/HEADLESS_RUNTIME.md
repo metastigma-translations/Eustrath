@@ -284,7 +284,15 @@ The native method starts at ARMv7 `0x27ccc`. It performs two result-consumer cal
 1. Always call `applyAttackResult:by:target:` with `Battle.attackResult`, `Battle.attackUnit`, and `Battle.opponentUnit`.
 2. Read `Battle.opponentCountered`. Its getter at `0x27750` tests the sign bit of the first word in `Battle.counterResult` using `MVN` followed by logical shift-right 31; therefore it is true when `counterResult.damage >= 0`. If true, call `applyAttackResult:by:target:` again with `Battle.counterResult`, `Battle.opponentUnit`, and `Battle.attackUnit` (the reverse direction). A negative first word is the no-counter sentinel; zero is still a present counter-result branch.
 
-`apply_battle_scene_results(...)` models this exact order and returns separate primary/counter application records. Four tests cover the negative sentinel, the zero-damage counter branch, the reverse attacker/target order, and an unknown counter-result word. It stops before the later `GameStage` `setDidAttack:` / `signalTurnFinished` calls because the native Battle flag guarding that branch has not yet been named and reconstructed.
+`apply_battle_scene_results(...)` models the primary/counter result consumer and returns separate application records. Four tests cover the negative sentinel, the zero-damage counter branch, reverse attacker/target order, and an unknown counter-result word.
+
+### Native Battle.battleSceneFinished GameStage tail
+
+After the main and optional reverse-counter `applyAttackResult:by:target:` calls, the native method reads the signed byte `Battle.isEvent` at instance offset `+0x74`. If the byte is zero (ordinary battle), it calls `GameStage.setDidAttack:YES`; if nonzero (event battle), it skips that setter and leaves the existing `didAttack` value untouched. It then always calls `GameStage.signalTurnFinished`.
+
+`GameStage.signalTurnFinished` calls `_DLWaitTime` for the battle-screen transition, then sends `signal` to `turnFinishedCondition`. `BooleanCondition.signal` locks its `NSCondition`, sets its predicate byte to `YES`, signals the condition, and unlocks. `GameStage.prepareWaitingTurnFinished` calls `BooleanCondition.prepareWaiting`, which resets the predicate to `NO` before the next wait.
+
+`finish_battle_scene()` composes this tail with `apply_battle_scene_results(...)`: apply main and optional counter results, set `GameStageState.did_attack` only for non-event battles, then set `turn_finished_condition_signaled` and record the native signal request. `prepare_waiting_turn_finished()` models the predicate reset. Five regression tests cover ordinary/event behavior, didAttack preservation, unconditional signal, counter application before signaling, reset and fail-closed unknown event state. The headless runner records the signal and its predicate; it does not simulate `_DLWaitTime`, actual threads, or `NSCondition` blocking.
 
 ### Native Battle.finishBattle event outcome branch
 
@@ -343,7 +351,7 @@ The native loop starts at ARMv7 `0xbd10`. It visits all 15 indices in order. Whe
 
 **Boundary:** this documents one leaf inside the composed `Battle.finishBattle` state transition. The experience/temp-item/Will branches are now integrated with this PP tail by `HeadlessScenarioRuntime.finish_battle(document)`; the later `GameStage` turn signaling remains separate.
 
-**Boundary:** this closes only the result-consumer call order after the battle scene. The earlier state-changing `Battle.finishBattle` operations are now composed by `finish_battle(document)`; the later GameStage turn-finished signal and scenario `#attack` integration remain separate.
+**Boundary:** the scene-finished result consumer and its `didAttack` / turn-condition tail are now modeled. The subsequent GameStage `waitTillTurnFinished`, active-unit selection, and full turn loop remain outside this method; neither is scenario `#attack` integration.
 
 ### Native effective Pilot PP
 
