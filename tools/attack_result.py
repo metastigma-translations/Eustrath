@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from tools.runtime_state import AttackResult, RuntimeState
-from tools.combat_calculation import AttackCalculation, roll_critical_with_weapon
+from tools.combat_calculation import AttackCalculation
 from tools.unit_movement_stats import calculate_armor, calculate_max_hp
 from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
 
