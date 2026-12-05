@@ -1289,6 +1289,7 @@ class HeadlessRuntimeTests(unittest.TestCase):
                 "#set $unit(Target) $pos(1 1)\n"
                 "#appear $unit(Target)\n"
                 "#set $unit(Actor) $pos(0 0)\n"
+                "#appear $unit(Target)\n"
                 "#place $unit(Actor) $unit(Target)\n"
                 "<end 1>\n",
                 "place-off-map-list-actor.txt",
