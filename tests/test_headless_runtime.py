@@ -617,6 +617,7 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertEqual(unit.unit_info_name, "Super Tianerx")
         self.assertEqual(unit.unit_info_index, 1)
         self.assertEqual(unit.base_stats.max_hp, 3200)
+        self.assertEqual(unit.base_movement_type, 2)
         self.assertEqual(unit.power_up, 2)
         self.assertEqual(report.executed[-1].status, "partial")
 
@@ -635,6 +636,30 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertEqual(transformed.model_name, "Super Tianerx")
         self.assertEqual(transformed.power_up, 1)
         self.assertEqual(transformed.num_weapons, 5)
+
+    def test_upgrade_transforms_all_three_native_eligible_unitinfo_ids(self):
+        for unit_name, expected_model, expected_index in (
+            ("Tianerx", "Super Tianerx", 1),
+            ("Huben Draknir", "Super Huben Draknir", 3),
+            ("Legnus", "Legnus Optimus", 13),
+        ):
+            with self.subTest(unit=unit_name):
+                runtime = HeadlessScenarioRuntime()
+                doc = parse_scenario(
+                    "<begin 1>\n"
+                    f"#mount $unit({unit_name}) $pilot(Luke)\n"
+                    f"#upgrade $unit({unit_name})\n"
+                    "<end 1>\n"
+                )
+                report = runtime.execute_section(doc, "1")
+                self.assertIsNone(report.stopped_at)
+                self.assertEqual(report.diagnostics, [])
+                unit = runtime.state.units[unit_name]
+                self.assertEqual(unit.model_name, expected_model)
+                self.assertEqual(unit.unit_info_index, expected_index)
+                self.assertEqual(unit.power_up, 2)
+
+    def test_upgrade_rejects_non_native_id_and_repeat_without_stopping_section(self):
 
     def test_upgrade_rejects_non_native_id_and_repeat_without_stopping_section(self):
         runtime = HeadlessScenarioRuntime()

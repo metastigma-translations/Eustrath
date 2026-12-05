@@ -152,8 +152,6 @@ def apply_unit_attribute(
 
     if key == "hp":
         value = _integer(raw_value, key)
-        _ensure_info(unit)
-        _ensure_info(unit)
         # Native Unit.adjustHP: writes the supplied current-HP value directly;
         # it is not a delta and is not clamped here.
         unit.current_hp = value
