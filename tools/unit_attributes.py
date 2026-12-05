@@ -15,6 +15,7 @@ from tools.runtime_state import (
     UnitTarget,
 )
 from tools.unit_movement_stats import calculate_movement_type, resolve_unit_info
+from tools.pilot_info import resolve_pilot_info, set_pilot_level
 
 
 def _integer(raw_value: str, attribute: str) -> int:
@@ -43,10 +44,16 @@ def _pilot_for_unit(state: RuntimeState, unit: UnitState) -> PilotState | None:
 def _adjust_will(pilot: PilotState, delta: int) -> None:
     # Pilot.adjustWillPower: returns without changing Doom Pilots or Mad
     # Elementals. Other pilots are clamped to 20..180, or 150..300 in outburst.
+    if pilot.pilot_id is None:
+        resolve_pilot_info(pilot)
     if pilot.is_doom_pilot is True or pilot.is_mad_elemental is True:
         return
     low, high = (150, 300) if pilot.outburst is True else (20, 180)
-    current = pilot.will_power if pilot.will_power is not None else low
+    current = pilot.will_power
+    if current is None:
+        current = pilot.ability.initial_will_power
+    if current is None:
+        raise ValueError(f"pilot {pilot.name!r} has no decoded base willPower")
     pilot.will_power = min(high, max(low, current + delta))
 
 
@@ -188,8 +195,7 @@ def apply_unit_attribute(
         elif key == "abwill":
             pilot.will_power = value  # native Pilot.setWillPower: is a direct setter
         else:
-            pilot.level = min(value, 99)  # native setter caps to level 99
-            pilot.experience = 0  # clearExp:YES
+            set_pilot_level(pilot, value, clear_experience=True)
         return True
 
     if key == "attackpreference":
