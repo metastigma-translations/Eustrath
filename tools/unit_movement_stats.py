@@ -89,7 +89,9 @@ def _equipped_item_id(unit: UnitState) -> int | None:
             f"unit {unit.name!r} equipped item {unit.equipped_item!r} "
             "does not match the decoded native item table"
         )
-    unit.equipped_item_id = info.item_id
+    # Do not cache a name-derived ID in UnitState: if the equipped item name
+    # changes later, a cached inferred ID would become stale. Explicit IDs are
+    # still cross-checked against the name above.
     return info.item_id
 
 
