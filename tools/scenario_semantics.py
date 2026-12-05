@@ -241,7 +241,8 @@ def _event_trigger(payload: str, refs: tuple[ReferenceArgument, ...]) -> EventTr
     action_tail = action_match.group(2).strip() if action_match else None
     expression = payload[:action_match.start()].strip() if action_match else payload.strip()
     predicate = ""
-    condition_refs = refs[:2]
+    flag_ref = next((ref for ref in refs if ref.kind == "flag"), None) if action_name == "save" else None
+    condition_refs = tuple(ref for ref in refs if ref is not flag_ref)
     if condition_refs:
         first = expression.find("$")
         first_end = expression.find(")", first) if first >= 0 else -1
@@ -261,15 +262,13 @@ def _event_trigger(payload: str, refs: tuple[ReferenceArgument, ...]) -> EventTr
             action = 0
             argument = action_tail
             target = action_tail
-    elif action_name == "save":
-        flag_ref = next((ref for ref in refs[2:] if ref.kind == "flag"), None)
-        if flag_ref is not None and flag_ref.value:
-            action = 1
-            argument = flag_ref.value
+    elif action_name == "save" and flag_ref is not None and flag_ref.value:
+        action = 1
+        argument = flag_ref.value
     return EventTrigger(
-        refs[0] if refs else None,
+        condition_refs[0] if condition_refs else None,
         predicate,
-        refs[1] if len(refs) > 1 else None,
+        condition_refs[1] if len(condition_refs) > 1 else None,
         expression,
         target,
         EVENT_RUNTIME_HANDLERS.get(predicate),
