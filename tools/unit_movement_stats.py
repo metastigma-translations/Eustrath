@@ -41,6 +41,7 @@ def resolve_unit_info(unit: UnitState) -> UnitInfo:
             "set unit_info_name only when its definition is known"
         )
 
+    unit.is_placeholder = False
     unit.unit_info_name = info.model_name
     unit.model_name = info.model_name
     unit.unit_info_index = info.index
