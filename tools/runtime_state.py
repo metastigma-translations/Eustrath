@@ -220,6 +220,7 @@ class GameStageState:
     turn_finished_condition_signaled: bool = False
     # BooleanCondition predicate behind GameStage.userTouchCondition.
     user_touch_condition_signaled: bool = False
+    user_touch_wait_prepared: bool = False
     turn_results_shown: bool = False
     turn_presentation_completed: bool = False
     battle: BattleState | None = None
