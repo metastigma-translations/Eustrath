@@ -152,7 +152,7 @@ class FinishTurnUnitEffectsTests(unittest.TestCase):
         unit = state.unit("Scout-1")
         pilot = state.pilot("Luke")
         unit.pilot_name = pilot.name
-        pilot.pp_levels = tuple(range(15))
+        pilot.pp_levels = (0,) * 15
         pilot.pp_flags = (1,) * 15
         pilot.all_pp_used = False
         unit.cell_position = Position(4, 7)
