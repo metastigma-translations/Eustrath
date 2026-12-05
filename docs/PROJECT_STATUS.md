@@ -33,7 +33,7 @@ The Stage 2 estimate uses these functional work areas:
 | Scenario parsing, conditionals, event collection and dispatch | 15% | 90% | Verified grammar, predicates, collectors, queue, flush, and actions are implemented; some noun/predicate/value forms remain unsupported. |
 | Unit, pilot, item, stat, and scenario state transitions | 20% | 95% | Many verified state transitions and derived getters are tested; remaining attributes and stage-specific state are not complete. |
 | Map, terrain, mobility, and logical movement | 15% | 80% | Native field costs, occupancy, queue order, path decoding, `#move`, and `#place` are modeled; additional collision/terrain and full integration remain. |
-| Combat, AI, real time, full turn loop, win/lose evaluation | 25% | 0% complete as an integrated subsystem | Damage/counterattack resolution, AI, clock production, remaining turn branches, and victory/defeat evaluation are not implemented. Some isolated finish-turn accounting and kill-event call sites do exist, but they do not make a combat loop. |
+| Combat, AI, real time, full turn loop, win/lose evaluation | 25% | 0% complete as an integrated subsystem | A standalone `Unit.usedWeapon:` helper covers resource costs only for the extracted Tianerx Optimus weapon table, but it is not connected to `#attack`. Damage/counterattack resolution, AI, clock production, remaining turn branches, and victory/defeat evaluation remain unimplemented; isolated helpers do not constitute a combat loop. |
 | Complete early-mission integration and deterministic replay | 15% | 0% | The Stage01 opening setup is verified, but a complete mission has not yet been executed headlessly from start to win/lose with deterministic regression coverage. |
 
 These are explicit engineering estimates, not measured percentages emitted by the software. Raise them only when behavior is implemented and supported by original-binary evidence, focused tests, and integrated scenario validation. Do not count a parser or helper as a finished subsystem when its native caller, required branches, or end-to-end integration are still missing.
@@ -43,11 +43,11 @@ These are explicit engineering estimates, not measured percentages emitted by th
 - Repository: [metastigma-translations/Eustrath](https://github.com/metastigma-translations/Eustrath)
 - Active PR: [#2 — Reconstruct native events and movement mechanics](https://github.com/metastigma-translations/Eustrath/pull/2)
 - Branch: `research/special-event-collectors`
-- Head at this snapshot: `be5fd733f80ade8eddf63a62c238f71ecd151387`
+- Head at this snapshot: `faf0479bf3dd6eb5efccf238c0983175f3f203ac`
 - PR #2 is **open, Draft, and not merged**. PR #1 is merged.
 - Both CI events passed on the recorded head: push run [#47532069211](https://github.com/metastigma-translations/Eustrath/actions/runs/47532069211) and pull_request run [#47532073076](https://github.com/metastigma-translations/Eustrath/actions/runs/47532073076).
-- Each run executed 233 tests successfully and passed `python -m compileall -q tools tests`.
-- The current tested Stage01 slice processes its opening 37 commands, resolves 8 Unit instances and their mounted Pilots, creates 8 live/map Units, and registers 6 event descriptors. This is an opening-state pass, not a playable mission.
+- Each of those runs executed 233 tests successfully and passed `python -m compileall -q tools tests`. The current combat-resource change is awaiting its own paired CI runs.
+- The current tested Stage01 slice processes its opening 37 commands, resolves 8 Unit instances and their mounted Pilots, creates 8 live/map Units, and registers 6 event descriptors. This is an opening-state pass, not a playable mission. A standalone helper now mirrors the confirmed `Unit.usedWeapon:` resource subroutine for Tianerx Optimus; scenario `#attack` remains unsupported.
 
 The repository/PR/CI fields above are a snapshot. At the start of every resumed session, check the live branch head, PR state, and latest CI again; never assume these recorded values are still current.
 

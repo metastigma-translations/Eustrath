@@ -49,6 +49,8 @@ class PilotState:
     level: int | None = None
     experience: int | None = None
     will_power: int | None = None
+    # Pending delta accumulated by native Unit.usedWeapon:.
+    will_power_change: int = 0
     faction: int | None = None
     player_controlled: bool | None = None
     unit_name: str | None = None

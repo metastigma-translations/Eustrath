@@ -182,6 +182,7 @@ def state_summary(state: RuntimeState) -> dict[str, Any]:
                 "faction": pilot.faction,
                 "player_controlled": pilot.player_controlled,
                 "all_pp_used": pilot.all_pp_used,
+                "will_power_change": pilot.will_power_change,
             }
             for name, pilot in sorted(state.pilots.items())
         },

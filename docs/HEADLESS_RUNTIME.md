@@ -173,6 +173,16 @@ The native `eventSet` and `sceneEvents` are `NSMutableSet` collections with unsp
 
 The regular item names resolve through `tools/item_info.py` (IDs 0–28). `Divine Blessing` is the separately encoded special item ID 29 and uses the extracted 32-entry ability vector; it is not incorrectly forced into the ordinary 16-byte `ItemInfo` table. The supplied scenario string `Repair Unit` has no matching embedded Item name, so the headless interpreter mirrors the native `getItem` loop termination at that reference rather than inventing a bag entry; later item references on that same directive are not read. The JSON state summary now exposes the ordered `GameStage.itemBag` contents. The native acquired-item popup (`showItemMessage:` and touch wait) is not rendered, so `#earn` records are marked partial even though the logical inventory update is modeled.
 
+### Native weapon-use resource accounting: `Unit.usedWeapon:`
+
+The ARMv7 `Unit.usedWeapon:` method at `0xec50` validates the weapon index against `numWeapons`. If the selected ammo slot is positive, it decrements it by one; zero and negative values (including the extracted `-1` unlimited-ammo marker) are left unchanged. It then asks `Unit.energyConsumption:` for the weapon's EN cost and calls `Unit.adjustEnergy:` with the negative cost. The native adjustment clamps current EN to `0..maxEnergy`.
+
+For the fully extracted Tianerx Optimus table, `Unit.energyConsumption:` reads WeaponInfo `+0x1c` (`values[6]`). It first checks the mounted Pilot's `activePPLevel:14`; when that value is nonzero and WeaponInfo `+0x08` (`values[1]`) is nonzero, the EN cost becomes zero. Otherwise the `+0x1c` value is used. After EN adjustment, `Unit.usedWeapon:` reads WeaponInfo `+0x20` (`values[7]`), negates it, and calls the mounted Pilot's `accumulateWillPowerChange:`. The Pilot method simply adds this delta to its pending accumulator; the completed attack/turn flow applies that accumulated change later.
+
+`tools/combat_resources.py` exposes `use_weapon_resources(state, unit_name, weapon_index)` for the extracted `tianerx_optimus` WeaponInfo table only. It updates the six decoded ammo slots, current EN, and the mounted Pilot's pending will-power-change accumulator. It deliberately rejects other weapon tables, malformed/missing ammo or energy state, and unknown Pilots instead of substituting guessed costs. Focused tests cover finite and unlimited ammo, the PP14 discount condition, EN clamping, pending will-power accumulation, nil-Pilot behavior, and fail-closed validation.
+
+**Boundary:** this helper is not yet called by scenario `#attack`. It does not calculate hit chance, damage, criticals, counterattacks, HP loss, kill events, area attacks, or the battle/turn UI. It is one verified leaf of the combat pipeline, not an implemented combat system.
+
 ### `#endchat`
 
 ### Native Item application: `Unit.equipItem:`, `Unit.restoreItem:`, and `GameStage.consumeItem:`

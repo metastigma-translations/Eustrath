@@ -16,8 +16,23 @@ class WeaponInfo:
     flags: tuple[int, int]
 
     @property
+    def pp14_energy_discount_marker(self) -> int:
+        """Native WeaponInfo field at +0x08 tested by Unit.energyConsumption:."""
+        return self.values[1]
+
+    @property
+    def energy_consumption(self) -> int:
+        """Native WeaponInfo field at +0x1c read by Unit.energyConsumption:."""
+        return self.values[6]
+
+    @property
+    def will_power_change(self) -> int:
+        """Native WeaponInfo field at +0x20 accumulated by Unit.usedWeapon:."""
+        return self.values[7]
+
+    @property
     def ammo_capacity(self) -> int:
-        """Native field at WeaponInfo + 0x24 copied by Unit.optimusUnit."""
+        """Native field at WeaponInfo +0x24 copied by Unit.optimusUnit."""
         return self.values[8]
 
 
