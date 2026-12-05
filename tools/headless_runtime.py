@@ -1778,8 +1778,9 @@ class HeadlessScenarioRuntime:
         if temporary_item_name is not None:
             # Validate the object before recording the native addTempItem call.
             returned_id = events.kill_event.returned_item_id if events.kill_event else None
-            self.add_temp_item(temporary_item_name, returned_id)
-            temporary_item_added = True
+            temporary_item_added = self.add_temp_item(
+                temporary_item_name, returned_id
+            )
 
         will_adjustment = apply_battle_finish_will_adjustments(
             self.state, attacker_name, opponent_name,
