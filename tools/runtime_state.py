@@ -84,7 +84,7 @@ class UnitState:
     name: str
     base_stats: UnitStats = field(default_factory=UnitStats)
     upgrades: UnitStats = field(default_factory=UnitStats)
-    power_up: int | None = None
+    power_up: int | None = 0
     current_hp: int | None = None
     current_energy: int | None = None
     min_hp: int | None = None

@@ -18,10 +18,13 @@ try:
     from tools.if_conditions import evaluate_condition
     from tools.movement_path import reconstruct_backpointer_path
     from tools.mobility_map import MobilityMap, build_mobility_map, build_unit_placement_grid
-    from tools.unit_info import find_unit_info_for_instance_name
+    from tools.unit_info import UNIT_INFOS, find_unit_info_for_instance_name
     from tools.item_info import find_item_info
     from tools.pilot_info import find_pilot_info, resolve_pilot_info
-    from tools.unit_movement_stats import calculate_unit_movement_stats, calculate_mobility, calculate_movement_type, resolve_unit_info
+    from tools.unit_movement_stats import (
+        calculate_max_energy, calculate_max_hp, calculate_unit_movement_stats,
+        calculate_mobility, calculate_movement_type, resolve_unit_info,
+    )
     from tools.unit_attributes import apply_unit_attribute
     from tools.event_dispatch import EVENT_CONDITION_IDS, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
@@ -31,10 +34,13 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from if_conditions import evaluate_condition
     from movement_path import reconstruct_backpointer_path
     from mobility_map import MobilityMap, build_mobility_map, build_unit_placement_grid
-    from unit_info import find_unit_info_for_instance_name
+    from unit_info import UNIT_INFOS, find_unit_info_for_instance_name
     from item_info import find_item_info
     from pilot_info import find_pilot_info, resolve_pilot_info
-    from unit_movement_stats import calculate_unit_movement_stats, calculate_mobility, calculate_movement_type, resolve_unit_info
+    from unit_movement_stats import (
+        calculate_max_energy, calculate_max_hp, calculate_unit_movement_stats,
+        calculate_mobility, calculate_movement_type, resolve_unit_info,
+    )
     from unit_attributes import apply_unit_attribute
     from event_dispatch import EVENT_CONDITION_IDS, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
 
@@ -138,7 +144,6 @@ def state_summary(state: RuntimeState) -> dict[str, Any]:
     return {
         "stage_title": state.stage.stage_title,
         "flags": sorted(state.flags),
-        "flags": sorted(state.flags),
         "map_image": state.stage.map_image_filename,
         "map_data": state.stage.map_data_filename,
         "bgm": state.stage.bgm_name,
@@ -205,7 +210,7 @@ class HeadlessScenarioRuntime:
     """
 
     SUPPORTED = {
-        "join", "mount", "set", "appear", "ignite", "when", "save", "delete", "endchat",
+        "join", "mount", "set", "upgrade", "enhance", "appear", "ignite", "when", "save", "delete", "endchat",
         "if", "elseif", "else", "endif",
     }
 
@@ -331,10 +336,18 @@ class HeadlessScenarioRuntime:
         # The full reset internals are not reproduced here; its invocation is
         # recorded. HP/energy are filled only when source stats are available.
         unit.reset_invocations += 1
-        if unit.base_stats.max_hp is not None:
-            unit.current_hp = unit.base_stats.max_hp
-        if unit.base_stats.max_energy is not None:
-            unit.current_energy = unit.base_stats.max_energy + max(0, unit.upgrades.max_energy or 0)
+        hp_refilled = False
+        energy_refilled = False
+        try:
+            unit.current_hp = calculate_max_hp(self.state, unit.name)
+            hp_refilled = True
+        except ValueError:
+            pass
+        try:
+            unit.current_energy = calculate_max_energy(self.state, unit.name)
+            energy_refilled = True
+        except ValueError:
+            pass
 
         # The native method updates these sets only for a pilot already in the
         # ally roster: add unit to allyUnits and remove it from departedUnits.
@@ -345,10 +358,67 @@ class HeadlessScenarioRuntime:
             "type": "mount", "unit": unit_name, "pilot": pilot.name,
             "pilot_template": pilot_name,
             "unit_reset_invoked": True,
-            "hp_refilled": unit.base_stats.max_hp is not None,
-            "energy_refilled": unit.base_stats.max_energy is not None,
+            "hp_refilled": hp_refilled,
+            "energy_refilled": energy_refilled,
         })
         return "reciprocal pilot/unit link set; Unit.reset/fillHP/fillEnergy invoked"
+
+    def _apply_unit_transformation(self, command: str, unit_name: str) -> str:
+        """Mirror the verified Unit.upgradeUnit: path used by #upgrade/#enhance."""
+        unit = self._unit(unit_name)
+        current_info = find_unit_info_for_instance_name(unit.unit_info_name or unit.name)
+        if current_info is None:
+            raise ValueError(f"#{command} requires a native UnitInfo model for {unit.name!r}")
+        current_info = resolve_unit_info(unit)
+        upgrade_type = 1 if command == "enhance" else 2
+
+        if unit.power_up != 0:
+            return f"native {command} declined: powerUp must be 0 (got {unit.power_up})"
+        if current_info.unit_id not in {0, 2, 12}:
+            return f"native {command} declined: UnitInfo.unitId {current_info.unit_id} is not eligible"
+        if upgrade_type == 1 and current_info.unit_id != 0:
+            return f"native enhance declined: UnitInfo.unitId {current_info.unit_id} is not eligible"
+
+        next_index = current_info.index + 1
+        if next_index >= len(UNIT_INFOS):
+            return "native transformation declined: next UnitInfo record is absent"
+        next_info = UNIT_INFOS[next_index]
+        if next_info.unit_id != current_info.unit_id + 1:
+            raise ValueError(
+                f"UnitInfo table transition {current_info.model_name!r} -> "
+                f"{next_info.model_name!r} violates the native adjacent-record rule"
+            )
+
+        previous_model = current_info.model_name
+        unit.unit_info_name = next_info.model_name
+        resolve_unit_info(unit, refresh_base_stats=True)
+        unit.power_up = upgrade_type
+        weapon_count_known = unit.num_weapons is not None
+        if upgrade_type == 1 and weapon_count_known:
+            unit.num_weapons -= 1
+
+        self.state.scene_events.append({
+            "type": "unit_model_transformed",
+            "command": command,
+            "unit": unit.name,
+            "from_model": previous_model,
+            "to_model": next_info.model_name,
+            "from_unit_id": current_info.unit_id,
+            "to_unit_id": next_info.unit_id,
+            "power_up": upgrade_type,
+            "weapon_count_known": weapon_count_known,
+        })
+        detail = (
+            f"UnitInfo advanced {previous_model!r} -> {next_info.model_name!r}; "
+            f"powerUp={upgrade_type}"
+        )
+        if upgrade_type == 1:
+            detail += (
+                f"; numWeapons={unit.num_weapons}"
+                if weapon_count_known
+                else "; native numWeapons decrement retained as unknown"
+            )
+        return detail
 
     def _apply_set(self, directive: Directive, section: str, source: str) -> str:
         semantic = semantic_command(source, section, directive)
@@ -1012,6 +1082,8 @@ class HeadlessScenarioRuntime:
                     detail = self._apply_mount(refs[0].argument or "", refs[1].argument or "")
                 elif name == "set":
                     detail = self._apply_set(node, section_label, document.source)
+                elif name in {"upgrade", "enhance"} and len(refs) == 1 and refs[0].name == "unit":
+                    detail = self._apply_unit_transformation(name, refs[0].argument or "")
                 elif name == "appear" and len(refs) == 1 and refs[0].name in {"unit", "pilot"}:
                     if refs[0].name == "pilot":
                         pilot = self._pilot(refs[0].argument or "")
@@ -1064,7 +1136,9 @@ class HeadlessScenarioRuntime:
                     break
                 status = "partial" if name == "set" and "unsupported attribute(s) retained raw" in detail else "executed"
                 if name == "mount":
-                    status = "partial"  # Unit.reset internals / resource stats are not reconstructed.
+                    status = "partial"  # Visual/resource reset side effects are not rendered.
+                if name in {"upgrade", "enhance"}:
+                    status = "partial"  # Native UnitInfo mutation is modeled; visuals/weapon assets are not reloaded.
                 if name in {"appear", "disappear"}:
                     status = "partial"  # Map membership changes are mirrored; animations are not rendered.
                 if name in {"ignite", "when"}:

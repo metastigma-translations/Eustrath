@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from tools.item_info import find_item_info, item_increment_for_ability
+from tools.pilot_info import find_pilot_info, resolve_pilot_info
 from tools.runtime_state import RuntimeState, UnitState
 from tools.unit_info import UnitInfo, find_unit_info_for_instance_name
 
@@ -31,8 +32,17 @@ def active_pp_level(state: RuntimeState, pilot_name: str, index: int) -> int:
     return level * flag
 
 
-def resolve_unit_info(unit: UnitState) -> UnitInfo:
-    """Attach an exact static UnitInfo definition and seed verified base fields."""
+def resolve_unit_info(
+    unit: UnitState,
+    *,
+    refresh_base_stats: bool = False,
+) -> UnitInfo:
+    """Attach a native UnitInfo record and initialize its base/upgrade state.
+
+    ``refresh_base_stats`` is used when a native upgrade advances the UnitInfo
+    pointer to the next 0x30-byte record. It refreshes model-derived base values
+    while preserving the six UnitUpgrade fields.
+    """
     key = unit.unit_info_name or unit.name
     info = find_unit_info_for_instance_name(key)
     if info is None:
@@ -45,20 +55,22 @@ def resolve_unit_info(unit: UnitState) -> UnitInfo:
     unit.unit_info_name = info.model_name
     unit.model_name = info.model_name
     unit.unit_info_index = info.index
-    if unit.base_stats.max_hp is None:
+    if refresh_base_stats or unit.base_stats.max_hp is None:
         unit.base_stats.max_hp = info.max_hp
-    if unit.base_stats.max_energy is None:
+    if refresh_base_stats or unit.base_stats.max_energy is None:
         unit.base_stats.max_energy = info.max_energy
-    if unit.base_stats.armor is None:
+    if refresh_base_stats or unit.base_stats.armor is None:
         unit.base_stats.armor = info.armor
-    if unit.base_stats.barrier is None:
+    if refresh_base_stats or unit.base_stats.barrier is None:
         unit.base_stats.barrier = info.barrier
-    if unit.base_stats.power is None:
+    if refresh_base_stats or unit.base_stats.power is None:
         unit.base_stats.power = info.power
-    if unit.base_stats.mobility is None:
+    if refresh_base_stats or unit.base_stats.mobility is None:
         unit.base_stats.mobility = info.mobility
-    if unit.base_movement_type is None:
+    if refresh_base_stats or unit.base_movement_type is None:
         unit.base_movement_type = info.movement_type
+    if unit.power_up is None:
+        unit.power_up = 0
 
     # Unit.initWithIndex: zeroes the complete six-int UnitUpgrade struct
     # before loading other fields. Preserve explicit values supplied by a
@@ -104,6 +116,99 @@ def _equipment_increment(unit: UnitState, ability_id: int) -> int:
     if item_id is None:
         return 0
     return item_increment_for_ability(item_id, ability_id)
+
+
+def _unit_for_stat(
+    state: RuntimeState,
+    unit_name: str,
+    stat_name: str,
+) -> tuple[UnitState, UnitInfo | None, int, int]:
+    """Resolve the base stat and UnitUpgrade slot used by a native getter."""
+    unit = state.units.get(unit_name)
+    if unit is None:
+        raise ValueError(f"unit {unit_name!r} is not loaded")
+    info = find_unit_info_for_instance_name(unit.unit_info_name or unit.name)
+    if info is not None:
+        info = resolve_unit_info(unit)
+    else:
+        for field_name in ("max_hp", "max_energy", "armor", "barrier", "power", "mobility"):
+            if getattr(unit.upgrades, field_name) is None:
+                setattr(unit.upgrades, field_name, 0)
+    base = getattr(unit.base_stats, stat_name)
+    upgrade = getattr(unit.upgrades, stat_name)
+    if base is None:
+        raise ValueError(
+            f"unit {unit_name!r} has no resolved base {stat_name}; "
+            "native UnitInfo or an explicit fixture value is required"
+        )
+    return unit, info, base, 0 if upgrade is None else upgrade
+
+
+def _pilot_level_for_unit(state: RuntimeState, unit: UnitState) -> int:
+    """Return Pilot.level; Objective-C nil messaging contributes zero."""
+    if unit.pilot_name is None:
+        return 0
+    pilot = state.pilots.get(unit.pilot_name)
+    if pilot is None:
+        raise ValueError(f"unit {unit.name!r} references unloaded pilot {unit.pilot_name!r}")
+    if pilot.level is None and find_pilot_info(pilot.template_name or pilot.name) is not None:
+        resolve_pilot_info(pilot)
+    if pilot.level is None:
+        return 0
+    if isinstance(pilot.level, bool) or not isinstance(pilot.level, int):
+        raise ValueError(f"pilot {pilot.name!r} level must be an integer")
+    return pilot.level
+
+
+def is_mechanical_unit(state: RuntimeState, unit_name: str) -> bool:
+    """Mirror Unit.isMechanicalUnit: UnitInfo.unitId == 15 or > 28."""
+    unit = state.units.get(unit_name)
+    if unit is None:
+        raise ValueError(f"unit {unit_name!r} is not loaded")
+    info = find_unit_info_for_instance_name(unit.unit_info_name or unit.name)
+    if info is None:
+        return False
+    info = resolve_unit_info(unit)
+    return info.unit_id == 15 or info.unit_id > 28
+
+
+def calculate_max_hp(state: RuntimeState, unit_name: str) -> int:
+    """Mirror Unit.maxHP, including native pilot-level and equipment bonuses."""
+    unit, info, base, upgrade = _unit_for_stat(state, unit_name, "max_hp")
+    level = _pilot_level_for_unit(state, unit)
+    mechanical = info is not None and (info.unit_id == 15 or info.unit_id > 28)
+    return base + upgrade + level * (30 if mechanical else 10) + _equipment_increment(unit, 5)
+
+
+def calculate_max_energy(state: RuntimeState, unit_name: str) -> int:
+    """Mirror Unit.maxEnergy: base + upgrade + pilot level + item ability 6."""
+    unit, _info, base, upgrade = _unit_for_stat(state, unit_name, "max_energy")
+    return base + upgrade + _pilot_level_for_unit(state, unit) + _equipment_increment(unit, 6)
+
+
+def calculate_armor(state: RuntimeState, unit_name: str) -> int:
+    """Mirror Unit.armor, including the mechanical-only pilot-level bonus."""
+    unit, info, base, upgrade = _unit_for_stat(state, unit_name, "armor")
+    level = _pilot_level_for_unit(state, unit)
+    mechanical = info is not None and (info.unit_id == 15 or info.unit_id > 28)
+    return base + upgrade + _equipment_increment(unit, 0) + (level * 10 if mechanical else 0)
+
+
+def calculate_barrier(state: RuntimeState, unit_name: str) -> int:
+    """Mirror Unit.barrier, including the non-mechanical pilot-level bonus."""
+    unit, info, base, upgrade = _unit_for_stat(state, unit_name, "barrier")
+    level = _pilot_level_for_unit(state, unit)
+    mechanical = info is not None and (info.unit_id == 15 or info.unit_id > 28)
+    return base + upgrade + _equipment_increment(unit, 1) + (level * 5 if not mechanical else 0)
+
+
+def calculate_power(state: RuntimeState, unit_name: str) -> int:
+    """Mirror Unit.power, including non-mechanical ceil(pilot.level / 4)."""
+    unit, info, base, upgrade = _unit_for_stat(state, unit_name, "power")
+    level = _pilot_level_for_unit(state, unit)
+    mechanical = info is not None and (info.unit_id == 15 or info.unit_id > 28)
+    pilot_bonus = 0 if mechanical else (level + 3) // 4
+    return base + upgrade + _equipment_increment(unit, 2) + pilot_bonus
 
 
 def _calculate_mobility(

@@ -10,13 +10,19 @@ try:
     from tools.runtime_state import (
         PilotState, Position, Region, RuntimeState, UnitState, UnitTarget,
     )
-    from tools.unit_movement_stats import calculate_movement_type, resolve_unit_info
+    from tools.unit_movement_stats import (
+        calculate_max_energy, calculate_max_hp, calculate_movement_type,
+        resolve_unit_info,
+    )
     from tools.pilot_info import resolve_pilot_info, set_pilot_level
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from runtime_state import (
         PilotState, Position, Region, RuntimeState, UnitState, UnitTarget,
     )
-    from unit_movement_stats import calculate_movement_type, resolve_unit_info
+    from unit_movement_stats import (
+        calculate_max_energy, calculate_max_hp, calculate_movement_type,
+        resolve_unit_info,
+    )
     from pilot_info import resolve_pilot_info, set_pilot_level
 
 
@@ -31,12 +37,6 @@ def _integer(raw_value: str, attribute: str) -> int:
 def _ensure_info(unit: UnitState) -> None:
     if unit.base_stats.max_hp is None or unit.base_stats.max_energy is None:
         resolve_unit_info(unit)
-
-
-def _max_energy(unit: UnitState) -> int:
-    if unit.base_stats.max_energy is None:
-        _ensure_info(unit)
-    return (unit.base_stats.max_energy or 0) + max(0, unit.upgrades.max_energy or 0)
 
 
 def _pilot_for_unit(state: RuntimeState, unit: UnitState) -> PilotState | None:
@@ -146,27 +146,24 @@ def apply_unit_attribute(
     if key == "maxhp":
         value = _integer(raw_value, key)
         _ensure_info(unit)
-        assert unit.base_stats.max_hp is not None
-        unit.base_stats.max_hp = max(0, unit.base_stats.max_hp + value)
-        unit.current_hp = unit.base_stats.max_hp  # native adjustMaxHP: then fillHP
+        unit.upgrades.max_hp = max(0, (unit.upgrades.max_hp or 0) + value)
+        unit.current_hp = calculate_max_hp(state, unit.name)
         return True
 
     if key == "hp":
         value = _integer(raw_value, key)
         _ensure_info(unit)
-        if unit.current_hp is None or unit.base_stats.max_hp is None:
-            raise ValueError(f"unit {unit.name!r} HP is not initialized before #attr(hp)")
-        unit.current_hp = min(
-            unit.base_stats.max_hp,
-            max(0, unit.current_hp + value),
-        )
+        _ensure_info(unit)
+        # Native Unit.adjustHP: writes the supplied current-HP value directly;
+        # it is not a delta and is not clamped here.
+        unit.current_hp = value
         return True
 
     if key == "maxen":
         value = _integer(raw_value, key)
         _ensure_info(unit)
         unit.upgrades.max_energy = max(0, (unit.upgrades.max_energy or 0) + value)
-        unit.current_energy = _max_energy(unit)  # native adjustMaxEnergy: then fillEnergy
+        unit.current_energy = calculate_max_energy(state, unit.name)
         return True
 
     if key in {"mobility", "armor", "barrier", "power", "wpower"}:
