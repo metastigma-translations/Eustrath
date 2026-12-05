@@ -17,6 +17,7 @@ try:
     from tools.scenario_semantics import build_scenario_plan, semantic_command
     from tools.if_conditions import evaluate_condition
     from tools.movement_path import reconstruct_backpointer_path
+    from tools.mobility_map import MobilityMap, build_mobility_map, build_unit_placement_grid
     from tools.event_dispatch import EVENT_CONDITION_IDS, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from runtime_state import RuntimeState, UnitState, PilotState, Position
@@ -24,6 +25,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from scenario_semantics import build_scenario_plan, semantic_command
     from if_conditions import evaluate_condition
     from movement_path import reconstruct_backpointer_path
+    from mobility_map import MobilityMap, build_mobility_map, build_unit_placement_grid
     from event_dispatch import EVENT_CONDITION_IDS, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
 
 
@@ -545,6 +547,76 @@ class HeadlessScenarioRuntime:
             raise ValueError(f"movement unit {unit_name!r} has no starting cellPosition")
         waypoints = reconstruct_backpointer_path(
             backpointers, width, height, unit.cell_position, destination
+        )
+        return self.apply_resolved_movement_path(unit_name, waypoints)
+
+    def calculate_unit_mobility_map(
+        self,
+        unit_name: str,
+        terrain_types: list[int] | tuple[int, ...],
+        width: int,
+        height: int,
+        mobility: int,
+        movement_type: int,
+    ) -> MobilityMap:
+        """Run native mobility propagation using the current Map.unitList.
+
+        The caller supplies the resolved terrain grid and Unit.mobility /
+        Unit.movementType values. The native preparePathFindingForUnit: method
+        rebuilds unitPlaced from Map.unitList before searching; this method
+        does the same and refuses missing positions.
+        """
+        unit = self.state.units.get(unit_name)
+        if unit is None:
+            raise ValueError(f"movement unit {unit_name!r} is not loaded")
+        if unit_name not in self.state.stage.map_units:
+            raise ValueError(f"movement unit {unit_name!r} is not in native Map.unitList")
+        if unit.cell_position is None:
+            raise ValueError(f"movement unit {unit_name!r} has no starting cellPosition")
+
+        positions: list[Position] = []
+        for map_unit_name in self.state.stage.map_units:
+            map_unit = self.state.units.get(map_unit_name)
+            if map_unit is None:
+                raise ValueError(f"Map.unitList entry {map_unit_name!r} has no UnitState")
+            if map_unit.cell_position is None:
+                raise ValueError(f"Map.unitList unit {map_unit_name!r} has no cellPosition")
+            positions.append(map_unit.cell_position)
+
+        unit_placed = build_unit_placement_grid(width, height, positions)
+        return build_mobility_map(
+            terrain_types,
+            width,
+            height,
+            unit.cell_position,
+            mobility,
+            movement_type,
+            unit_placed=unit_placed,
+        )
+
+    def apply_mobility_map_path(
+        self,
+        unit_name: str,
+        mobility_map: MobilityMap,
+        destination: Position | tuple[int, int] | list[int],
+    ) -> list[Position]:
+        """Apply a destination route only when the native mobility map reached it."""
+        unit = self.state.units.get(unit_name)
+        if unit is None:
+            raise ValueError(f"movement unit {unit_name!r} is not loaded")
+        if unit_name not in self.state.stage.map_units:
+            return []
+        if unit.cell_position is None:
+            raise ValueError(f"movement unit {unit_name!r} has no starting cellPosition")
+        target = destination if isinstance(destination, Position) else Position(*destination)
+        if mobility_map.remaining_at(target) <= 0:
+            return []
+        waypoints = reconstruct_backpointer_path(
+            mobility_map.backpointers,
+            mobility_map.width,
+            mobility_map.height,
+            unit.cell_position,
+            target,
         )
         return self.apply_resolved_movement_path(unit_name, waypoints)
 
