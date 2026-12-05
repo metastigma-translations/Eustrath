@@ -17,7 +17,7 @@ try:
     from tools.scenario_semantics import build_scenario_plan, semantic_command
     from tools.if_conditions import evaluate_condition
     from tools.movement_path import reconstruct_backpointer_path
-    from tools.mobility_map import MobilityMap, build_mobility_map, build_unit_placement_grid
+    from tools.mobility_map import MobilityMap, build_mobility_map, build_unit_placement_grid, empty_cell_near_cell
     from tools.unit_info import UNIT_INFOS, OPTIMUS_UNIT_INFO, find_unit_info_for_instance_name
     from tools.item_info import find_item_id, is_equipment_item
     from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
@@ -27,6 +27,7 @@ try:
         calculate_mobility, calculate_movement_type, resolve_unit_info,
     )
     from tools.unit_attributes import apply_unit_attribute
+    from tools.validate_maps import parse_field_type_grid
     from tools.event_dispatch import EVENT_CONDITION_IDS, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from runtime_state import RuntimeState, UnitState, PilotState, Position
@@ -34,7 +35,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from scenario_semantics import build_scenario_plan, semantic_command
     from if_conditions import evaluate_condition
     from movement_path import reconstruct_backpointer_path
-    from mobility_map import MobilityMap, build_mobility_map, build_unit_placement_grid
+    from mobility_map import MobilityMap, build_mobility_map, build_unit_placement_grid, empty_cell_near_cell
     from unit_info import UNIT_INFOS, OPTIMUS_UNIT_INFO, find_unit_info_for_instance_name
     from item_info import find_item_id, is_equipment_item
     from weapon_info import OPTIMUS_TIANERX_WEAPONS
@@ -44,6 +45,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
         calculate_mobility, calculate_movement_type, resolve_unit_info,
     )
     from unit_attributes import apply_unit_attribute
+    from validate_maps import parse_field_type_grid
     from event_dispatch import EVENT_CONDITION_IDS, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
 
 
@@ -219,12 +221,19 @@ class HeadlessScenarioRuntime:
 
     SUPPORTED = {
         "join", "mount", "set", "earn", "upgrade", "enhance", "optimus", "appear", "ignite", "when", "save", "delete", "endchat",
-        "if", "elseif", "else", "endif",
+        "if", "elseif", "else", "endif", "move",
     }
 
-    def __init__(self, state: RuntimeState | None = None, *, allow_placeholders: bool = True):
+    def __init__(
+        self,
+        state: RuntimeState | None = None,
+        *,
+        allow_placeholders: bool = True,
+        map_directory: Path | None = None,
+    ):
         self.state = state or RuntimeState()
         self.allow_placeholders = allow_placeholders
+        self.map_directory = Path(map_directory) if map_directory is not None else None
 
     def _unit(self, name: str, *, newly_created: list[bool] | None = None) -> UnitState:
         existed = name in self.state.units
@@ -639,6 +648,132 @@ class HeadlessScenarioRuntime:
         })
         return "removed from Map.unitList and liveUnits, added to offStageUnits; Unit.disappear animation not rendered"
 
+
+    def _load_current_map_grid(self):
+        """Load the stage's original .fd field grid when map data is supplied."""
+        map_name = self.state.stage.map_data_filename
+        if not map_name:
+            raise ValueError("#move requires a resolved #mapfield value in the scenario header")
+        if self.map_directory is None:
+            raise ValueError(
+                f"#move requires the original .fd map for {map_name!r}; "
+                "pass map_directory to HeadlessScenarioRuntime"
+            )
+        relative = Path(map_name)
+        filename = relative if relative.suffix.lower() == ".fd" else relative.with_suffix(".fd")
+        map_path = self.map_directory / filename
+        if not map_path.is_file():
+            raise FileNotFoundError(
+                f"#move map file {map_path} for header mapfield {map_name!r} does not exist"
+            )
+        try:
+            source = map_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            raise ValueError(f"cannot read native map {map_path}: {exc}") from exc
+        return parse_field_type_grid(source, str(map_path))
+
+    def _apply_move(self, directive: Directive) -> str:
+        """Execute the verified logical portion of ScriptInterpreter.moveCommand."""
+        refs = [token for token in directive.tokens if token.kind == "REFERENCE"]
+        if (
+            len(refs) != 2
+            or refs[0].name != "unit"
+            or refs[1].name not in {"pos", "unit"}
+            or not refs[0].argument
+            or not refs[1].argument
+        ):
+            raise ValueError("#move requires $unit(actor) followed by $pos(x y) or $unit(target)")
+
+        actor_name = refs[0].argument
+        actor = self.state.units.get(actor_name)
+        if actor is None:
+            raise ValueError(f"#move actor {actor_name!r} is not a loaded normal Unit")
+
+        if refs[1].name == "pos":
+            coordinates = refs[1].argument.split()
+            if len(coordinates) != 2:
+                raise ValueError(f"#move $pos(...) requires two integer coordinates, got {refs[1].argument!r}")
+            try:
+                requested_cell = Position(int(coordinates[0], 10), int(coordinates[1], 10))
+            except ValueError as exc:
+                raise ValueError(f"#move $pos(...) contains an invalid coordinate: {refs[1].argument!r}") from exc
+            destination_kind = "position"
+            destination_name = None
+        else:
+            destination_name = refs[1].argument
+            target_unit = self.state.units.get(destination_name)
+            if target_unit is None:
+                raise ValueError(f"#move target Unit {destination_name!r} is not loaded")
+            if target_unit.cell_position is None:
+                raise ValueError(f"#move target Unit {destination_name!r} has no resolved cellPosition")
+            requested_cell = target_unit.cell_position
+            destination_kind = "unit"
+
+        # GameStage.unit:moveToCell: / unit:moveToUnit: both gate on
+        # Map.includesUnit:, which checks Map.unitList rather than liveUnits.
+        if actor_name not in self.state.stage.map_units:
+            self.state.scene_events.append({
+                "type": "unit_move_ignored",
+                "unit": actor_name,
+                "destination_kind": destination_kind,
+                "destination_unit": destination_name,
+                "requested_cell": {"x": requested_cell.x, "y": requested_cell.y},
+                "reason": "actor is not in native Map.unitList",
+                "native_map_membership_gate": True,
+            })
+            return "native Map.includesUnit: gate declined movement; actor is not in Map.unitList"
+
+        grid = self._load_current_map_grid()
+        positions: list[Position] = []
+        for map_unit_name in self.state.stage.map_units:
+            map_unit = self.state.units.get(map_unit_name)
+            if map_unit is None:
+                raise ValueError(f"Map.unitList entry {map_unit_name!r} has no UnitState")
+            if map_unit.cell_position is None:
+                raise ValueError(f"Map.unitList unit {map_unit_name!r} has no cellPosition")
+            positions.append(map_unit.cell_position)
+
+        unit_placed = build_unit_placement_grid(grid.width, grid.height, positions)
+        # Map.moveUnit:toEmptyCellNearCell: asks the map for the nearest empty
+        # cell using the native radius-1..99 Manhattan-ring scan. In a unit
+        # destination move, the target Unit's current position is the origin
+        # of that same search.
+        actual_destination = empty_cell_near_cell(
+            unit_placed, grid.width, grid.height, requested_cell
+        )
+        mobility_map = self.calculate_unit_mobility_map(
+            actor_name, grid.field_types, grid.width, grid.height
+        )
+        start_cell = actor.cell_position
+        waypoints = self.apply_mobility_map_path(
+            actor_name, mobility_map, actual_destination
+        )
+        completed = actor.cell_position == actual_destination
+        self.state.scene_events.append({
+            "type": "unit_move_processed",
+            "method": "GameStage.unit:moveToCell:" if destination_kind == "position"
+                     else "GameStage.unit:moveToUnit:",
+            "unit": actor_name,
+            "destination_kind": destination_kind,
+            "destination_unit": destination_name,
+            "start": None if start_cell is None else {"x": start_cell.x, "y": start_cell.y},
+            "requested_cell": {"x": requested_cell.x, "y": requested_cell.y},
+            "resolved_empty_cell": {"x": actual_destination.x, "y": actual_destination.y},
+            "waypoints": [{"x": point.x, "y": point.y} for point in waypoints],
+            "movement_applied": completed,
+            "visual_animation_simulated": False,
+            "move_sound_simulated": False,
+        })
+        if completed:
+            return (
+                f"native {destination_kind} movement resolved to empty cell "
+                f"({actual_destination.x}, {actual_destination.y}) via {len(waypoints)} waypoint(s); "
+                "logical Unit positions updated, animation/sound omitted"
+            )
+        return (
+            f"native destination resolved to ({actual_destination.x}, {actual_destination.y}) "
+            "but it is outside the Unit's reachable mobility map; no position change applied"
+        )
 
     def _apply_ignite(self, reference_kind: str, reference_name: str) -> str:
         # ScriptInterpreter resolves #ignite to a normal Unit and calls
@@ -1186,6 +1321,8 @@ class HeadlessScenarioRuntime:
                     detail = self._apply_mount(refs[0].argument or "", refs[1].argument or "")
                 elif name == "set":
                     detail = self._apply_set(node, section_label, document.source)
+                elif name == "move":
+                    detail = self._apply_move(node)
                 elif name == "earn":
                     detail = self._apply_earn(node)
                 elif name in {"upgrade", "enhance"} and len(refs) == 1 and refs[0].name == "unit":
@@ -1238,8 +1375,8 @@ class HeadlessScenarioRuntime:
                     status = "partial"  # Native state mutation is modeled; sprite/weapon presentation is not rendered.
                 if name in {"appear", "disappear"}:
                     status = "partial"  # Map membership changes are mirrored; animations are not rendered.
-                if name in {"ignite", "when"}:
-                    status = "partial"  # Effect gate / event evaluation are not simulated.
+                if name in {"ignite", "when", "move"}:
+                    status = "partial"  # Effects/events or movement animation/audio are not rendered.
                 report.executed.append(ExecutionRecord(section_label, node.line, name, status, detail))
             except (ValueError, KeyError) as exc:
                 report.diagnostics.append(f"{document.source}:{node.line}: #{name}: {exc}")
@@ -1253,7 +1390,15 @@ class HeadlessScenarioRuntime:
         return report
 
 
-def execute_file(path: Path, section_label: str = "1", *, allow_placeholders: bool = True) -> tuple[RuntimeState, ExecutionReport]:
-    runtime = HeadlessScenarioRuntime(allow_placeholders=allow_placeholders)
+def execute_file(
+    path: Path,
+    section_label: str = "1",
+    *,
+    allow_placeholders: bool = True,
+    map_directory: Path | None = None,
+) -> tuple[RuntimeState, ExecutionReport]:
+    runtime = HeadlessScenarioRuntime(
+        allow_placeholders=allow_placeholders, map_directory=map_directory
+    )
     report = runtime.execute_section(parse_file(path), section_label)
     return runtime.state, report
