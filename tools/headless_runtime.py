@@ -221,7 +221,7 @@ class HeadlessScenarioRuntime:
 
     SUPPORTED = {
         "join", "mount", "set", "earn", "upgrade", "enhance", "optimus", "appear", "ignite", "when", "save", "delete", "endchat",
-        "if", "elseif", "else", "endif", "move", "outburst", "dismount", "resurrect",
+        "if", "elseif", "else", "endif", "move", "outburst", "dismount", "resurrect", "board",
     }
 
     def __init__(
@@ -773,6 +773,50 @@ class HeadlessScenarioRuntime:
         return (
             f"native destination resolved to ({actual_destination.x}, {actual_destination.y}) "
             "but it is outside the Unit's reachable mobility map; no position change applied"
+        )
+
+    def _apply_board(self, unit_name: str, pilot_name: str) -> str:
+        """Mirror ScriptInterpreter.boardCommand -> GameStage.boardPassenger:onUnit:."""
+        unit = self.state.units.get(unit_name)
+        if unit is None:
+            raise ValueError(f"#board host Unit {unit_name!r} is not loaded")
+        pilot = self._pilot(pilot_name)
+
+        # GameStage.boardPassenger:onUnit: calls Pilot.board: with the Pilot
+        # first and host Unit second. Pilot.board: detaches the passenger from
+        # a previous Unit, ejects any existing passenger from this host, sets
+        # Unit.passenger, and updates Pilot.unit.
+        old_unit_name = pilot.unit_name
+        if old_unit_name != unit_name:
+            self._apply_dismount(pilot_name)
+
+        previous_passenger = unit.passenger_name
+        if previous_passenger and previous_passenger != pilot_name:
+            self._apply_dismount(previous_passenger)
+
+        unit.passenger_name = pilot_name
+        pilot.unit_name = unit_name
+
+        # The GameStage method adds the passenger to allyPilots only when the
+        # host Unit's primary Pilot is already in that ally roster.
+        host_pilot_name = unit.pilot_name
+        host_pilot = self.state.pilots.get(host_pilot_name) if host_pilot_name else None
+        joined_as_ally = bool(host_pilot_name and host_pilot_name in self.state.stage.ally_pilots)
+        if joined_as_ally:
+            _append_unique(self.state.stage.ally_pilots, pilot_name)
+
+        self.state.scene_events.append({
+            "type": "pilot_boarded",
+            "pilot": pilot_name,
+            "unit": unit_name,
+            "previous_unit": old_unit_name,
+            "replaced_passenger": previous_passenger,
+            "host_pilot": host_pilot_name,
+            "passenger_joined_ally_roster": joined_as_ally,
+        })
+        return (
+            f"Pilot passenger link set on {unit_name!r}"
+            + ("; passenger added to allyPilots because host pilot is an ally" if joined_as_ally else "")
         )
 
     def _apply_dismount(self, pilot_name: str) -> str:
@@ -1452,6 +1496,8 @@ class HeadlessScenarioRuntime:
                     detail = self._apply_outburst(refs[0].argument or "")
                 elif name == "dismount" and len(refs) == 1 and refs[0].name == "pilot":
                     detail = self._apply_dismount(refs[0].argument or "")
+                elif name == "board" and len(refs) == 2 and refs[0].name == "unit" and refs[1].name == "pilot":
+                    detail = self._apply_board(refs[0].argument or "", refs[1].argument or "")
                 elif name == "resurrect" and len(refs) == 1 and refs[0].name == "unit":
                     detail = self._apply_resurrect(refs[0].argument or "")
                 elif name in {"save", "delete"}:
