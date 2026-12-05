@@ -250,7 +250,18 @@ class TempActPPConsumption:
     total_cost: int
 
 
+
+def _validate_temp_act_pp_state(pilot: PilotState) -> None:
+    """Validate all inputs used by clearPPFlags:/consumeTempActPPsCost."""
+    _validate_temp_act_pp_state(pilot)
+    flags = pilot.pp_flags
+    levels = pilot.pp_levels
+    assert flags is not None and levels is not None
+    before = pilot.will_power_change
+
+
 def pilot_consume_temp_act_pps_cost(pilot: PilotState) -> TempActPPConsumption:
+
     """Mirror Pilot.consumeTempActPPsCost (ARMv7 0xbd10).
 
     For each of the 15 PP slots, native code checks ppFlag[index]. If the flag
@@ -314,5 +325,64 @@ def pilot_consume_temp_act_pps_cost(pilot: PilotState) -> TempActPPConsumption:
         will_power_change_before=before,
         will_power_change_after=after,
         total_cost=total_cost,
+    )
+
+@dataclass(frozen=True)
+class BattlePilotPPUsage:
+    """The PP cleanup tail called by Battle.finishBattle."""
+
+    attacker_pilot_name: str | None
+    opponent_pilot_name: str | None
+    attacker_battle_indices: tuple[int, ...]
+    opponent_battle_indices: tuple[int, ...]
+    attacker_temp_consumption: TempActPPConsumption | None
+    opponent_temp_consumption: TempActPPConsumption | None
+
+
+def apply_battle_pilot_pp_usage(
+    attacker_pilot: PilotState | None,
+    opponent_pilot: PilotState | None,
+) -> BattlePilotPPUsage:
+    """Mirror the final PP-cleanup call order in Battle.finishBattle (0x27c24..0x27c70).
+
+    Native order:
+      1. attackUnit.pilot -> battlePPUsed
+      2. opponentUnit.pilot -> battlePPUsed
+      3. attackUnit.pilot -> consumeTempActPPsCost
+      4. opponentUnit.pilot -> consumeTempActPPsCost
+
+    Nil Pilot messages are no-ops. Both non-nil Pilot states are validated
+    before any mutation. The same Pilot object in both roles is deliberately
+    processed twice in native order (the second pass is naturally idempotent).
+    This is only the PP-use tail; earlier event/EXP/item/will operations and
+    later battle-scene result application are separate.
+    """
+    for pilot in (attacker_pilot, opponent_pilot):
+        if pilot is not None:
+            _validate_temp_act_pp_state(pilot)
+
+    attacker_indices = (
+        pilot_battle_pp_used(attacker_pilot)
+        if attacker_pilot is not None else ()
+    )
+    opponent_indices = (
+        pilot_battle_pp_used(opponent_pilot)
+        if opponent_pilot is not None else ()
+    )
+    attacker_temp = (
+        pilot_consume_temp_act_pps_cost(attacker_pilot)
+        if attacker_pilot is not None else None
+    )
+    opponent_temp = (
+        pilot_consume_temp_act_pps_cost(opponent_pilot)
+        if opponent_pilot is not None else None
+    )
+    return BattlePilotPPUsage(
+        attacker_pilot_name=attacker_pilot.name if attacker_pilot is not None else None,
+        opponent_pilot_name=opponent_pilot.name if opponent_pilot is not None else None,
+        attacker_battle_indices=attacker_indices,
+        opponent_battle_indices=opponent_indices,
+        attacker_temp_consumption=attacker_temp,
+        opponent_temp_consumption=opponent_temp,
     )
 
