@@ -39,6 +39,7 @@
 - [x] Reconstruct `#resurrect` destroyedUnits → offStageUnits transition; require a separate `#appear` for liveUnits/Map.unitList insertion.
 - [x] Reconstruct `#retreat` enemy filtering via `Unit.isEnemyUnit`, liveUnits → offStageUnits transfer, and Map.disappearUnit requests.
 - [x] Reconstruct `#depart` Pilot/Unit departed-roster transfers and native `Unit.equipItem:nil` cleanup without dismounting or removing the Unit from Map.unitList.
+- [x] Reconstruct `#bluewing` / `#movebluewing` WorldMapScreen selector chains as headless UI requests; preserve `$pos` coordinates without applying them to Units or pretending to render animation.
 - [x] Register `#when` event descriptors in the stage event set without evaluating or flushing them.
 - [ ] Audit remaining `#set` attributes against the executable, including the scenario-only `equipable` assignment which has no native setter selector/string, and any additional setter forms found in scenario assets.
 - [x] Implement the verified `#if` / `#elseif` / `#else` / `#endif` presence-condition subset and nested branch selection.
