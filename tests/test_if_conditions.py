@@ -172,11 +172,15 @@ class IfConditionTests(unittest.TestCase):
         with self.assertRaises(ConditionSyntaxError):
             parse_condition("$flag(name) garbage")
 
-    def test_wildcard_unit_nouns_are_not_treated_as_named_objects(self) -> None:
-        # Exact wildcard noun semantics are handled by Noun.matchesUnit:, not
-        # GameStage.unitIsLive:. Do not pretend these strings are roster names.
-        with self.assertRaises(UnsupportedCondition):
-            evaluate_condition("$unit(any-enemy)", self.state)
+    def test_wildcard_looking_unit_values_use_exact_native_live_membership(self) -> None:
+        # ScriptInterpreter.ifStatement calls GameStage.unitIsLive: for
+        # $unit(...); it does not use Noun.matchesUnit:, which is used by
+        # #when event collectors. Therefore these names do not match actual
+        # live Units in #if, and postfix not negates that false result.
+        for value in ("any-enemy", "any-ally", "any-Sniper", "all-enemies", "all-allies"):
+            with self.subTest(value=value):
+                self.assertFalse(evaluate_condition(f"$unit({value})", self.state))
+                self.assertTrue(evaluate_condition(f"$unit({value}) not", self.state))
 
 
 if __name__ == "__main__":
