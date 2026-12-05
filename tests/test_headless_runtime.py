@@ -199,6 +199,57 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertIn("second_branch", runtime.state.flags)
         self.assertNotIn("sys_preserveevent", runtime.state.flags)
         self.assertEqual(runtime.state.stage.event_set, [first])
+    def test_resolved_movement_updates_waypoints_and_collects_final_position_at_finish_turn(self):
+        source = (
+            "<begin 1>\\n"
+            "#when $unit(Hero) moved $pos(1 0), save $flag(intermediate_seen)\\n"
+            "#when $unit(Hero) moved $pos(2 0), save $flag(final_seen)\\n"
+            "<end 1>\\n"
+        )
+        doc = parse_scenario(source, "resolved-movement.txt")
+        runtime = HeadlessScenarioRuntime()
+        hero = runtime.state.unit("Hero")
+        hero.cell_position = Position(0, 0)
+        runtime.state.stage.live_units = ["Hero"]
+        runtime.state.stage.active_unit = "Hero"
+
+        registered = runtime.execute_section(doc, "1")
+        self.assertIsNone(registered.stopped_at)
+        self.assertEqual(len(runtime.state.stage.event_set), 2)
+
+        applied = runtime.apply_resolved_movement_path("Hero", [(1, 0), Position(2, 0)])
+        self.assertEqual(applied, [Position(1, 0), Position(2, 0)])
+        self.assertEqual(hero.cell_position, Position(2, 0))
+        # Position setters run for each route cell, but visual animation is external.
+        position_updates = [
+            event for event in runtime.state.scene_events
+            if event.get("type") == "unit_position_updated"
+        ]
+        self.assertEqual([event["position"] for event in position_updates], [
+            {"x": 1, "y": 0}, {"x": 2, "y": 0},
+        ])
+        self.assertTrue(all(not event["visual_animation_simulated"] for event in position_updates))
+        self.assertEqual(runtime.state.stage.scene_event_queue, [])
+
+        # finishTurn supplies the active Unit's final cellPosition to the moved collector.
+        matches = runtime.collect_moved_events_for_active_unit()
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0]["object"], {"kind": "pos", "value": "2 0"})
+        self.assertEqual(runtime.state.stage.scene_event_queue, matches)
+
+        flushed = runtime.flush_scene_events(doc)
+        self.assertTrue(flushed.completed, flushed.diagnostics)
+        self.assertIn("final_seen", runtime.state.flags)
+        self.assertNotIn("intermediate_seen", runtime.state.flags)
+
+    def test_resolved_movement_is_ignored_for_units_outside_live_units(self):
+        runtime = HeadlessScenarioRuntime()
+        hero = runtime.state.unit("Hero")
+        hero.cell_position = Position(0, 0)
+        self.assertEqual(runtime.apply_resolved_movement_path("Hero", [(1, 1)]), [])
+        self.assertEqual(hero.cell_position, Position(0, 0))
+        self.assertEqual(runtime.state.scene_events, [])
+
     def test_process_kill_uses_native_event_order_and_updates_unit_collections(self):
         source = "<begin 1>\n#when $unit(Enemy) killing $unit(Hero), save $flag(killing_seen)\n#when $unit(Enemy) killed $unit(Hero), save $flag(killed_seen)\n#when $unit(Enemy) isdestroyed, save $flag(destroyed_seen)\n<end 1>\n"
         doc = parse_scenario(source, "process-kill.txt")
