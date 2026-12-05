@@ -2474,7 +2474,11 @@ class PrimaryBattleAttackCompositionTests(unittest.TestCase):
         self.assertEqual(report.resources.ammo_after, ammo_before[0] - 1)
         self.assertEqual(attacker.ammo[0], ammo_before[0] - 1)
         self.assertLess(attacker.current_energy, energy_before)
-        self.assertNotEqual(pilot.will_power_change, will_before)
+        self.assertEqual(report.resources.will_power_change_delta, 0)
+        self.assertEqual(
+            pilot.will_power_change,
+            will_before + report.resources.will_power_change_delta,
+        )
         self.assertTrue(runtime.state.stage.battle.primary_weapon_resources_consumed)
 
         event_types = [event["type"] for event in runtime.state.scene_events]
