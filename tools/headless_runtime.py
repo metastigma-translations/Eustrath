@@ -543,7 +543,6 @@ class HeadlessScenarioRuntime:
                     break
 
                 preserved = "sys_preserveevent" in self.state.flags
-                self.state.flags.discard("sys_preserveevent")
                 if not preserved:
                     self._remove_event_identity(registrations, event)
                 dispatch = {
