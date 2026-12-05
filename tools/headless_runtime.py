@@ -14,6 +14,7 @@ from typing import Any
 try:
     from tools.runtime_state import RuntimeState, UnitState, PilotState, Position, AttackResult, BattleState
     from tools.attack_result import apply_battle_scene_results, BattleSceneResultsApplication
+    from tools.attack_result import attack_result_with_weapon
     from tools.scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
     from tools.scenario_semantics import build_scenario_plan, semantic_command
     from tools.if_conditions import evaluate_condition
@@ -37,6 +38,7 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from runtime_state import RuntimeState, UnitState, PilotState, Position, AttackResult, BattleState
     from attack_result import apply_battle_scene_results, BattleSceneResultsApplication
+    from attack_result import attack_result_with_weapon
     from scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
     from scenario_semantics import build_scenario_plan, semantic_command
     from if_conditions import evaluate_condition
@@ -272,6 +274,17 @@ class BattleFinishReport:
     @property
     def completed(self) -> bool:
         return self.events.completed
+
+
+@dataclass(frozen=True)
+class PrimaryBattleAttackReport:
+    attacker_unit: str
+    opponent_unit: str
+    weapon_index: int
+    hit_die_roll: int
+    critical_die_roll: int | None
+    result: AttackResult
+    resources: WeaponResourceUse
 
 
 @dataclass(frozen=True)
@@ -1750,6 +1763,85 @@ class HeadlessScenarioRuntime:
             "foughtwith", attacker, opponent
         )
         return report
+
+    def resolve_primary_battle_attack(
+        self,
+        field_grid: object,
+        *,
+        hit_die_roll: int,
+        critical_die_roll: int | None = None,
+        counter_weapon: int = -1,
+    ) -> PrimaryBattleAttackReport:
+        """Compose the ordinary Tianerx primary result builder and usedWeapon:.
+
+        Mirrors the confirmed primary side of Battle.showBattleScene:
+        calculate AttackResult first, then call Unit.usedWeapon: on attackUnit.
+        Only ordinary Optimus weapons 0..4 are supported by the extracted
+        calculation table; Arch Thunder and counter orchestration remain separate.
+        """
+        battle = self.state.stage.battle
+        if not isinstance(battle, BattleState):
+            raise ValueError("GameStage has no active native Battle state")
+        if battle.primary_weapon_resources_consumed:
+            raise ValueError("Battle primary weapon resources were already consumed")
+        if not isinstance(battle.attack_unit, str) or not battle.attack_unit:
+            raise ValueError("Battle.attackUnit is unknown")
+        if not isinstance(battle.opponent_unit, str) or not battle.opponent_unit:
+            raise ValueError("Battle.opponentUnit is unknown")
+        if isinstance(battle.attack_weapon, bool) or not isinstance(battle.attack_weapon, int):
+            raise ValueError("Battle.attackWeapon is unknown")
+        if not 0 <= battle.attack_weapon < 5:
+            raise ValueError(
+                "the ordinary primary attack builder currently supports Optimus weapons 0..4"
+            )
+        if (
+            self.state.stage.active_unit is not None
+            and self.state.stage.active_unit != battle.attack_unit
+        ):
+            raise ValueError("Battle.attackUnit does not match GameStage.activeUnit")
+
+        # attack_result_with_weapon is a pure result builder. Store its 0x30-byte
+        # result before the resource-use call, matching the native call order.
+        result = attack_result_with_weapon(
+            self.state,
+            battle.attack_unit,
+            battle.opponent_unit,
+            battle.attack_weapon,
+            field_grid,
+            hit_die_roll=hit_die_roll,
+            critical_die_roll=critical_die_roll,
+            counter_weapon=counter_weapon,
+        )
+        previous_result = battle.attack_result
+        battle.attack_result = result
+        try:
+            resources = self.consume_primary_battle_weapon_resources()
+        except Exception:
+            # use_weapon_resources validates before committing, so restoring the
+            # result object leaves the pre-call Battle state intact on failure.
+            battle.attack_result = previous_result
+            raise
+
+        self.state.scene_events.append({
+            "type": "battle_primary_attack_result_built",
+            "method": "attackResultWithWeapon:againstUnit:counterWeapon:",
+            "attacker": battle.attack_unit,
+            "opponent": battle.opponent_unit,
+            "weapon_index": battle.attack_weapon,
+            "hit": result.hit,
+            "critical": result.critical,
+            "damage": result.damage,
+            "destroyed": result.destroyed,
+        })
+        return PrimaryBattleAttackReport(
+            attacker_unit=battle.attack_unit,
+            opponent_unit=battle.opponent_unit,
+            weapon_index=battle.attack_weapon,
+            hit_die_roll=hit_die_roll,
+            critical_die_roll=critical_die_roll,
+            result=result,
+            resources=resources,
+        )
 
     def consume_primary_battle_weapon_resources(self) -> WeaponResourceUse:
         """Apply Unit.usedWeapon: after Battle.showBattleScene's primary result build.
