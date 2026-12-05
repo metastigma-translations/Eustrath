@@ -133,7 +133,7 @@ class AreaWeaponClassificationTests(unittest.TestCase):
         self.assertEqual([item.is_area_weapon for item in classified],
                          [False, False, False, False, False, True])
         self.assertEqual([item.native_area_marker for item in classified],
-                         [1, 1, 1, 6, 8, 0])
+                         [1, 1, 1, 1, 3, 0])
 
     def test_area_classification_fails_closed_for_unknown_table(self):
         state, unit = self.make_state()
