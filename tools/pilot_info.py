@@ -253,11 +253,39 @@ class TempActPPConsumption:
 
 def _validate_temp_act_pp_state(pilot: PilotState) -> None:
     """Validate all inputs used by clearPPFlags:/consumeTempActPPsCost."""
-    _validate_temp_act_pp_state(pilot)
+    if not isinstance(pilot, PilotState):
+        raise ValueError("pilot must be a PilotState")
     flags = pilot.pp_flags
     levels = pilot.pp_levels
-    assert flags is not None and levels is not None
+    if flags is None or len(flags) != 15:
+        raise ValueError(
+            f"Pilot {pilot.name!r} needs a decoded 15-entry PP flag array"
+        )
+    if levels is None or len(levels) != 15:
+        raise ValueError(
+            f"Pilot {pilot.name!r} needs a decoded 15-entry PP level array"
+        )
+    for index, value in enumerate(flags):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or not 0 <= value <= 255
+        ):
+            raise ValueError(f"Pilot {pilot.name!r} pp_flags[{index}] is not an unsigned byte")
+    for index, value in enumerate(levels):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or not -128 <= value <= 127
+        ):
+            raise ValueError(f"Pilot {pilot.name!r} pp_levels[{index}] is not a signed byte")
     before = pilot.will_power_change
+    if (
+        isinstance(before, bool)
+        or not isinstance(before, int)
+        or not -(1 << 31) <= before <= (1 << 31) - 1
+    ):
+        raise ValueError(f"Pilot {pilot.name!r} willPowerChange is not signed 32-bit")
 
 
 def pilot_consume_temp_act_pps_cost(pilot: PilotState) -> TempActPPConsumption:
