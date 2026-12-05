@@ -185,6 +185,20 @@ Two more native attack-result leaves are recovered from the ARMv7 executable:
 
 **Boundary:** this does not yet reconstruct the full `calculationWithWeapon:againstUnit:counterWeapon:` damage formula, critical-damage multiplier application, counterattacks, elemental modifiers, or the `#attack` call path.
 
+### Dynamic WeaponInfo copy: `Unit.weaponInfo:againstUnit:`
+
+The native method begins at ARMv7 `0x10ee4` and returns a modified copy of a 0x40-byte WeaponInfo record. For Tianerx Optimus's five ordinary weapons (the entries with a nonzero signed-int marker at record offset `+0x08`), its confirmed adjustments are:
+
+- `+0x04` / `values[0]`: base weapon power + Unit.attackAdjust + 10 × mounted Pilot.level. Tianerx Optimus resolves to UnitInfo unitId 1, so `isMechanicalUnit` is false and the native non-mechanical level branch applies.
+- `+0x0c` / `values[2]`: add the mounted Pilot's `activePPLevel:9` only when the original word is greater than 1.
+- byte `+0x3d` / `flags[1]`: preserve its original value, or set it to 1 when `activePPLevel:12` is nonzero.
+- `+0x1c` / `values[6]`: set energy consumption to zero when `activePPLevel:14` is nonzero.
+- `+0x24` / `values[8]`: replace the static ammo-capacity word with the Unit's current `ammo[weaponIndex]`.
+
+All other words and the other byte flag are copied unchanged. The method is a getter and does not mutate the static WeaponInfo table or Unit state.
+
+`tools/combat_calculation.py` exposes the ordinary-weapon path as `weapon_info_against_unit(...)` and returns an immutable `AdjustedWeaponInfo`. It validates the Tianerx Optimus UnitInfo/table pairing, ammo, Pilot and PP state, and signed native inputs. Arch Thunder (the sixth entry) has a separate target-dependent path using its aim point / attack range and is rejected rather than approximated. Other weapon tables remain unsupported.
+
 ### Native effective Pilot PP
 
 The ARMv7 `Pilot.effectivePP:againstPilot:` method at `0xcc04` reads the opposing Pilot's `activePPLevel:4` and the receiver's `activePPLevel:4`, computes `max(0, opposingPP4 - ownPP4)`, then subtracts that penalty from the receiver's `activePPLevel:index + activePPLevel:5`. The final value is clamped at zero:

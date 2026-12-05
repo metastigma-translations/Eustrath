@@ -76,6 +76,7 @@ The project-wide progress calculation and persistent handoff instructions live i
 - [x] Reconstruct `Unit.adjustedHP:` minHP/maxHP clamping and the standalone Tianerx Optimus critical-ratio / zero-based critical-roll methods; keep them disconnected from the full attack pipeline.
 - [x] Reconstruct the native `Unit.elementalAdjust:ofWeapon:` lookup at `0xdf64` from WeaponInfo `+0x28 + elementalType*4` for the extracted Tianerx Optimus table; keep it separate from initial-damage integration.
 - [x] Reconstruct native `Pilot.effectivePP:againstPilot:` at `0xcc04`, including the opposing-minus-own PP4 penalty and the PP index + PP5 terms.
+- [x] Reconstruct the ordinary-weapon copy path of `Unit.weaponInfo:againstUnit:` at `0x10ee4` for Tianerx Optimus: attack-power, PP9 range word, PP12 flag, PP14 EN cost, and current ammo; leave Arch Thunder's target-dependent branch separate.
 - [ ] Reconstruct combat resolution, turn order, and battle state transitions.
 - [ ] Add deterministic replay logs and regression tests for known scenario slices.
 
