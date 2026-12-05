@@ -223,7 +223,7 @@ class HeadlessScenarioRuntime:
 
     SUPPORTED = {
         "join", "mount", "set", "earn", "upgrade", "enhance", "optimus", "appear", "ignite", "when", "save", "delete", "endchat",
-        "if", "elseif", "else", "endif", "move", "outburst", "dismount", "resurrect", "board", "retreat", "depart",
+        "if", "elseif", "else", "endif", "move", "outburst", "dismount", "resurrect", "board", "retreat", "depart", "bluewing", "movebluewing",
     }
 
     def __init__(
@@ -1007,6 +1007,62 @@ class HeadlessScenarioRuntime:
         })
         return "removed from destroyedUnits and added to offStageUnits; #appear is still required"
 
+    def _apply_bluewing(self, command: str, position_argument: str) -> str:
+        """Record the native WorldMapScreen Blue Wing UI request without rendering it."""
+        parts = position_argument.split()
+        if len(parts) != 2:
+            raise ValueError(
+                f"#{command} requires exactly two integer coordinates in $pos(x y)"
+            )
+        try:
+            x, y = (int(part, 10) for part in parts)
+        except ValueError as exc:
+            raise ValueError(
+                f"#{command} $pos(...) contains a non-integer coordinate: {position_argument!r}"
+            ) from exc
+
+        position = {"x": x, "y": y}
+        if command == "bluewing":
+            # GameStage.showBlueWingAt: converts DLPoint to CGPoint, then
+            # sends setBlueWingPosition: followed by showBlueWing to the
+            # WorldMapScreen. The latter unhides the Blue Wing view.
+            self.state.scene_events.append({
+                "type": "bluewing_show_requested",
+                "position": position,
+                "game_stage_method": "GameStage.showBlueWingAt:",
+                "world_map_methods": ["setBlueWingPosition:", "showBlueWing"],
+                "visibility_requested": "visible",
+                "position_applied_to_game_unit": False,
+                "ui_rendered": False,
+            })
+            return (
+                f"WorldMapScreen.setBlueWingPosition:({x}, {y}) and showBlueWing requested; "
+                "world-map UI not rendered"
+            )
+
+        if command == "movebluewing":
+            # GameStage.moveBlueWingTo: sends moveBlueWingTo: then
+            # showBlueWing to WorldMapScreen. The screen method animates the
+            # image and invokes its native wait helper; neither is run here.
+            self.state.scene_events.append({
+                "type": "bluewing_move_requested",
+                "position": position,
+                "game_stage_method": "GameStage.moveBlueWingTo:",
+                "world_map_methods": ["moveBlueWingTo:", "showBlueWing"],
+                "visibility_requested": "visible",
+                "native_wait_invoked": True,
+                "animation_simulated": False,
+                "native_wait_simulated": False,
+                "position_applied_to_game_unit": False,
+                "ui_rendered": False,
+            })
+            return (
+                f"WorldMapScreen.moveBlueWingTo:({x}, {y}) and showBlueWing requested; "
+                "animation and native wait omitted"
+            )
+
+        raise ValueError(f"unsupported Blue Wing command #{command}")
+
     def _apply_outburst(self, unit_name: str) -> str:
         """Mirror GameStage.unitOutburst: and the logical Unit.doOutburst effects."""
         unit = self.state.units.get(unit_name)
@@ -1614,6 +1670,8 @@ class HeadlessScenarioRuntime:
                     detail = self._apply_disappear(refs[0].argument or "")
                 elif name == "ignite" and len(refs) == 1 and refs[0].name in {"unit", "pilot"}:
                     detail = self._apply_ignite(refs[0].name or "", refs[0].argument or "")
+                elif name in {"bluewing", "movebluewing"} and len(refs) == 1 and refs[0].name == "pos":
+                    detail = self._apply_bluewing(name, refs[0].argument or "")
                 elif name == "outburst" and len(refs) == 1 and refs[0].name == "unit":
                     detail = self._apply_outburst(refs[0].argument or "")
                 elif name == "dismount" and len(refs) == 1 and refs[0].name == "pilot":
@@ -1659,8 +1717,8 @@ class HeadlessScenarioRuntime:
                     status = "partial"  # Native state mutation is modeled; sprite/weapon presentation is not rendered.
                 if name in {"appear", "disappear"}:
                     status = "partial"  # Map membership changes are mirrored; animations are not rendered.
-                if name in {"ignite", "when", "move", "outburst"}:
-                    status = "partial"  # Effects/events or movement animation/audio are not rendered.
+                if name in {"ignite", "when", "move", "outburst", "bluewing", "movebluewing"}:
+                    status = "partial"  # Effects/events and presentation animations are not rendered.
                 report.executed.append(ExecutionRecord(section_label, node.line, name, status, detail))
             except (ValueError, KeyError) as exc:
                 report.diagnostics.append(f"{document.source}:{node.line}: #{name}: {exc}")
