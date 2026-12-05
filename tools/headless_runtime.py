@@ -84,6 +84,18 @@ class EventFlushReport:
         return self.stopped_reason is None and not self.diagnostics
 
 
+@dataclass
+class EventFlushReport:
+    dispatched_events: list[dict[str, object]] = field(default_factory=list)
+    target_reports: list[ExecutionReport] = field(default_factory=list)
+    diagnostics: list[str] = field(default_factory=list)
+    stopped_reason: str | None = None
+
+    @property
+    def completed(self) -> bool:
+        return self.stopped_reason is None and not self.diagnostics
+
+
 def _count_records(records: list[ExecutionRecord]) -> dict[str, int]:
     counts: dict[str, int] = {}
     for record in records:
@@ -111,6 +123,7 @@ def _remove(values: list[str], value: str) -> None:
 def state_summary(state: RuntimeState) -> dict[str, Any]:
     return {
         "stage_title": state.stage.stage_title,
+        "flags": sorted(state.flags),
         "flags": sorted(state.flags),
         "map_image": state.stage.map_image_filename,
         "map_data": state.stage.map_data_filename,
@@ -554,6 +567,140 @@ class HeadlessScenarioRuntime:
         return report
 
 
+    def _is_stage_over(self) -> bool:
+        """Mirror isStageOver: endingName || nextScenarioName || gameOver || isGameStopped."""
+        stage = self.state.stage
+        return bool(
+            stage.ending_name is not None
+            or stage.next_scenario_name is not None
+            or stage.is_game_over
+            or (stage.stop_command or 0) != 0
+        )
+
+    @staticmethod
+    def _remove_event_identity(
+        events: list[dict[str, object]], target: dict[str, object]
+    ) -> bool:
+        for index, event in enumerate(events):
+            if event is target:
+                del events[index]
+                return True
+        return False
+
+    def flush_scene_events(
+        self, document: ScenarioDocument, *, max_dispatch_cycles: int = 256
+    ) -> EventFlushReport:
+        """Dispatch queued native GameEvents with their confirmed action types.
+
+        Action 0 runs the target section; action 1 adds a flag. Each registration
+        is removed from eventSet unless the dispatched action re-adds
+        sys_preserveevent. The loop repeats while sceneEvents remains non-empty.
+        """
+        if max_dispatch_cycles < 1:
+            raise ValueError("max_dispatch_cycles must be at least one")
+        report = EventFlushReport()
+        try:
+            self.collect_destroyed_events()
+        except ValueError as exc:
+            report.diagnostics.append(str(exc))
+            report.stopped_reason = "destroyed_event_collection_failed"
+            return report
+
+        queue = self.state.stage.scene_event_queue
+        registrations = self.state.stage.event_set
+        cycles = 0
+        while queue:
+            if self._is_stage_over():
+                queue.clear()
+                report.stopped_reason = "stage_over"
+                self.state.scene_events.append({"type": "scene_events_cleared", "reason": "stage_over"})
+                break
+
+            cycles += 1
+            if cycles > max_dispatch_cycles:
+                report.diagnostics.append(
+                    f"sceneEvents did not drain within {max_dispatch_cycles} dispatch cycles"
+                )
+                report.stopped_reason = "dispatch_cycle_limit"
+                break
+
+            # NSMutableSet order is unspecified; source order makes headless
+            # replays deterministic while preserving a snapshot for each cycle.
+            snapshot = list(registrations)
+            progressed = False
+            for event in snapshot:
+                if self._is_stage_over():
+                    queue.clear()
+                    report.stopped_reason = "stage_over"
+                    self.state.scene_events.append({"type": "scene_events_cleared", "reason": "stage_over"})
+                    break
+                if not any(pending is event for pending in queue):
+                    continue
+
+                self._remove_event_identity(queue, event)
+                progressed = True
+                self.state.flags.discard("sys_preserveevent")
+                action = event.get("action")
+                argument = event.get("argument")
+
+                if action == 0:
+                    target = event.get("target_section") or argument
+                    if not isinstance(target, str) or not target:
+                        report.diagnostics.append(
+                            f"event at line {event.get('source_line')} has no valid go target"
+                        )
+                        report.stopped_reason = "invalid_go_target"
+                        break
+                    target_report = self.execute_section(document, target)
+                    report.target_reports.append(target_report)
+                    if not target_report.completed:
+                        report.diagnostics.extend(target_report.diagnostics)
+                        if target_report.stopped_at is not None:
+                            report.diagnostics.append(
+                                f"target section {target!r} stopped at line "
+                                f"{target_report.stopped_at.line}: {target_report.stopped_at.detail}"
+                            )
+                        report.stopped_reason = "target_section_failed"
+                elif action == 1:
+                    if not isinstance(argument, str) or not argument:
+                        report.diagnostics.append(
+                            f"event at line {event.get('source_line')} has no valid save flag"
+                        )
+                        report.stopped_reason = "invalid_save_argument"
+                        break
+                    self.state.flags.add(argument)
+                else:
+                    report.diagnostics.append(
+                        f"event at line {event.get('source_line')} has unsupported native action {action!r}"
+                    )
+                    report.stopped_reason = "unsupported_event_action"
+                    break
+
+                preserved = "sys_preserveevent" in self.state.flags
+                if not preserved:
+                    self._remove_event_identity(registrations, event)
+                dispatch = {
+                    "source_line": event.get("source_line"),
+                    "action": action,
+                    "argument": argument,
+                    "preserved": preserved,
+                }
+                report.dispatched_events.append(dispatch)
+                self.state.scene_events.append({"type": "event_dispatched", **dispatch})
+                if report.stopped_reason == "target_section_failed":
+                    break
+
+            if report.stopped_reason is not None:
+                break
+            if queue and not progressed:
+                report.diagnostics.append(
+                    "sceneEvents contains an event that is not present in the eventSet snapshot"
+                )
+                report.stopped_reason = "orphaned_scene_event"
+                break
+        return report
+
+
     def execute_section(self, document: ScenarioDocument, section_label: str) -> ExecutionReport:
         report = ExecutionReport(document.source, section_label)
         plan = build_scenario_plan(document)
@@ -661,6 +808,19 @@ class HeadlessScenarioRuntime:
                     detail = self._apply_appear(unit_name)
                 elif name == "ignite" and len(refs) == 1 and refs[0].name in {"unit", "pilot"}:
                     detail = self._apply_ignite(refs[0].name or "", refs[0].argument or "")
+                elif name in {"save", "delete"}:
+                    if len(refs) != 1 or refs[0].name != "flag" or not refs[0].argument:
+                        raise ValueError(f"#{name} requires exactly one non-empty $flag(...) reference")
+                    flag_name = refs[0].argument
+                    if name == "save":
+                        self.state.flags.add(flag_name)
+                    else:
+                        self.state.flags.discard(flag_name)
+                    self.state.scene_events.append({
+                        "type": "flag_saved" if name == "save" else "flag_deleted",
+                        "flag": flag_name,
+                    })
+                    detail = "GameStage.flagSet updated"
                 elif name in {"save", "delete"}:
                     if len(refs) != 1 or refs[0].name != "flag" or not refs[0].argument:
                         raise ValueError(f"#{name} requires exactly one non-empty $flag(...) reference")
