@@ -204,7 +204,7 @@ The section completes without structural/runtime diagnostics. It leaves 8 units 
 
 - wildcard unit nouns in `#if`;
 - real clock production and native generation of combat/destruction/movement callbacks;
-- `#attack`, `#board`, `#dismount`, `#win`, and `#lose` gameplay effects;
+- `#attack`, boarding/dismounting UI and animation effects, `#win`, and `#lose` gameplay effects;
 - still-unsupported `#set` attributes and unrecognized `#if` qualifiers such as `hpinsbelow`;
 - dialogue layout, image/audio playback, map collision, pathfinding, AI, damage, turn progression, and victory/defeat evaluation.
 
