@@ -13,6 +13,7 @@ from typing import Any
 
 try:
     from tools.runtime_state import RuntimeState, UnitState, PilotState, Position, AttackResult, BattleState
+    from tools.attack_result import apply_battle_scene_results, BattleSceneResultsApplication
     from tools.scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
     from tools.scenario_semantics import build_scenario_plan, semantic_command
     from tools.if_conditions import evaluate_condition
@@ -33,6 +34,7 @@ try:
     from tools.event_dispatch import EVENT_CONDITION_IDS, UnsupportedEventMatch, _unit_is_enemy, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from runtime_state import RuntimeState, UnitState, PilotState, Position, AttackResult, BattleState
+    from attack_result import apply_battle_scene_results, BattleSceneResultsApplication
     from scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
     from scenario_semantics import build_scenario_plan, semantic_command
     from if_conditions import evaluate_condition
@@ -191,6 +193,8 @@ def state_summary(state: RuntimeState) -> dict[str, Any]:
         "collections": {
             "off_stage_units": sorted(state.stage.off_stage_units),
             "temp_item_bag": list(state.stage.temp_item_bag),
+            "did_attack": state.stage.did_attack,
+            "turn_finished_condition_signaled": state.stage.turn_finished_condition_signaled,
             "live_units": sorted(state.stage.live_units),
             "map_units": sorted(state.stage.map_units),
             "ally_units": sorted(state.stage.ally_units),
@@ -256,6 +260,17 @@ class BattleFinishReport:
     @property
     def completed(self) -> bool:
         return self.events.completed
+
+
+@dataclass
+class BattleSceneFinishReport:
+    """Result application and GameStage signal from Battle.battleSceneFinished."""
+
+    results: BattleSceneResultsApplication
+    is_event_battle: bool
+    did_attack_before: bool | None
+    did_attack_after: bool | None
+    turn_finished_condition_signaled: bool
 
 class HeadlessScenarioRuntime:
     """Executes the confirmed stage-setup subset without rendering/audio.
@@ -1809,6 +1824,66 @@ class HeadlessScenarioRuntime:
             temporary_item_added=temporary_item_added,
             will_adjustment=will_adjustment,
             pp_usage=pp_usage,
+        )
+
+    def prepare_waiting_turn_finished(self) -> None:
+        """Mirror GameStage.prepareWaitingTurnFinished / BooleanCondition.prepareWaiting.
+
+        The native condition clears its predicate under NSCondition lock before
+        a caller begins waiting for the next turn-finished signal.
+        """
+        self.state.stage.turn_finished_condition_signaled = False
+        self.state.scene_events.append({
+            "type": "native_condition_reset",
+            "method": "prepareWaitingTurnFinished",
+            "condition": "turnFinishedCondition",
+            "predicate": False,
+        })
+
+    def finish_battle_scene(self) -> BattleSceneFinishReport:
+        """Mirror Battle.battleSceneFinished (ARMv7 0x27ccc) and its GameStage tail.
+
+        Native order:
+          1. apply the primary result to attackUnit -> opponentUnit;
+          2. if opponentCountered (counterResult.damage >= 0), apply the
+             counter result to opponentUnit -> attackUnit;
+          3. read Battle.isEvent; if false set GameStage.didAttack = YES;
+          4. always call GameStage.signalTurnFinished, which sets the
+             turnFinishedCondition predicate and signals its NSCondition.
+
+        The native signal method waits briefly for the battle-screen transition
+        before signaling. Headless execution records the signal state without
+        simulating UI timing, threads, or NSCondition blocking.
+        """
+        battle = self.state.stage.battle
+        if not isinstance(battle, BattleState):
+            raise ValueError("GameStage has no active native Battle state")
+        if not isinstance(battle.is_event, bool):
+            raise ValueError("Battle.isEvent flag is unknown")
+        if not isinstance(self.state.stage.turn_finished_condition_signaled, bool):
+            raise ValueError("GameStage turnFinishedCondition state is unknown")
+
+        did_attack_before = self.state.stage.did_attack
+        results = apply_battle_scene_results(self.state)
+
+        if not battle.is_event:
+            self.state.stage.did_attack = True
+
+        # Mirror GameStage.signalTurnFinished -> BooleanCondition.signal:
+        # set predicate=YES, then signal the underlying NSCondition.
+        self.state.stage.turn_finished_condition_signaled = True
+        self.state.scene_events.append({
+            "type": "native_condition_signaled",
+            "method": "signalTurnFinished",
+            "condition": "turnFinishedCondition",
+            "predicate": True,
+        })
+        return BattleSceneFinishReport(
+            results=results,
+            is_event_battle=battle.is_event,
+            did_attack_before=did_attack_before,
+            did_attack_after=self.state.stage.did_attack,
+            turn_finished_condition_signaled=True,
         )
 
 
