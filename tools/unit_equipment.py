@@ -197,6 +197,42 @@ def equip_item(state: RuntimeState, unit_name: str, item_id: int) -> UnitStats:
     return result
 
 
+def unequip_item(state: RuntimeState, unit_name: str) -> UnitStats:
+    """Mirror Unit.equipItem:nil: clear gear ownership and refill HP/EN.
+
+    The native nil-item branch clears the old Item.unit link, writes a nil
+    equippedItem pointer, and refills current HP/EN from the getters. The
+    Item object itself is not separately represented in RuntimeState.
+    """
+    unit = _unit(state, unit_name)
+    old_name = unit.equipped_item
+    old_id = unit.equipped_item_id
+
+    # Calculate with the gear pointer cleared, but restore it if a definition
+    # needed by the native getters is unavailable in this headless fixture.
+    unit.equipped_item = None
+    unit.equipped_item_id = None
+    try:
+        next_hp = calculate_max_hp(state, unit_name)
+        next_energy = calculate_max_energy(state, unit_name)
+    except (ValueError, KeyError):
+        unit.equipped_item = old_name
+        unit.equipped_item_id = old_id
+        raise
+
+    unit.current_hp = next_hp
+    unit.current_energy = next_energy
+    state.scene_events.append({
+        "type": "unit_equipment_removed",
+        "unit": unit_name,
+        "from_item": old_name,
+        "from_item_id": old_id,
+        "current_hp": unit.current_hp,
+        "current_energy": unit.current_energy,
+    })
+    return UnitStats(**_current_upgrade_values(unit))
+
+
 def restore_equipped_item(
     state: RuntimeState,
     unit_name: str,
