@@ -1,24 +1,19 @@
-"""Evidence-backed matching for paired #when event predicates.
+"""Evidence-backed registration matching for #when event collectors.
 
-The original GameStage.collectEventsWithCondition:... methods:
-- compare the registered numeric condition to the emitted condition;
-- match GameEvent.subject against the native callback's object Unit;
-- match GameEvent.object against the native callback's subject Unit;
-- add matching GameEvent objects to GameStage.sceneEvents.
-
-This module reproduces only that registration-to-queue matching step. It does
-not model what causes the callback, event ordering, flushSceneEvents, or
-runSection: dispatch. Global destroyed/time/moved events use separate native
-paths and are not handled here.
+Paired predicates mirror GameStage.collectEventsWithCondition:unit:unit: and
+...:subject:object:. Destruction and movement use their separate native
+collectors and accept already-updated state / an injected movement callback.
+The timer's Unit.timeElapsed: arithmetic is intentionally not simulated yet.
+None of the collectors flush sceneEvents or execute a target section.
 """
 from __future__ import annotations
 
 from typing import Any
 
 try:
-    from tools.runtime_state import RuntimeState, UnitState
+    from tools.runtime_state import RuntimeState, UnitState, Position
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
-    from runtime_state import RuntimeState, UnitState
+    from runtime_state import RuntimeState, UnitState, Position
 
 
 class UnsupportedEventMatch(ValueError):
@@ -32,6 +27,7 @@ EVENT_CONDITION_IDS: dict[str, int] = {
     "missed": 3,
     "attacked": 4,
     "killing": 5,
+    "moved": 0,
     "killed": 6,
     "isdestroyed": 7,
     "timeelapsed": 8,
@@ -111,7 +107,8 @@ def noun_matches_unit(state: RuntimeState, noun: dict[str, Any], unit: UnitState
                 raise UnsupportedEventMatch(
                     f"cannot match any-{requested_model}: model name for {unit.name!r} is unknown"
                 )
-            return unit.model_name.casefold() == requested_model.casefold()
+            # Unit.isSameModel: delegates to NSString isEqualToString:, so the native comparison is case-sensitive.
+            return unit.model_name == requested_model
         return value == unit.name
 
     if kind == "pilot":
@@ -122,6 +119,145 @@ def noun_matches_unit(state: RuntimeState, noun: dict[str, Any], unit: UnitState
 
     raise UnsupportedEventMatch(f"unsupported event noun kind ${kind}(...)")
 
+
+def _queue_events(state: RuntimeState, predicate: str, matches: list[dict[str, object]],
+                  details: dict[str, object] | None = None) -> list[dict[str, object]]:
+    """Append matching registrations once, preserving native set-like semantics."""
+    newly_queued: list[dict[str, object]] = []
+    queue = state.stage.scene_event_queue
+    for event in matches:
+        if any(existing is event for existing in queue):
+            continue
+        queue.append(event)
+        newly_queued.append(event)
+        record: dict[str, object] = {"type": "event_matched", "predicate": predicate,
+                                      "source_line": event.get("source_line")}
+        if details:
+            record.update(details)
+        state.scene_events.append(record)
+    return newly_queued
+
+
+def _event_noun(event: dict[str, object], key: str, predicate: str) -> dict[str, Any]:
+    noun = event.get(key)
+    if not isinstance(noun, dict):
+        raise UnsupportedEventMatch(f"registered {predicate} event at line {event.get('source_line')} has no valid {key} noun")
+    return noun
+
+
+def _matching_destroyed_noun(state: RuntimeState, noun: dict[str, Any]) -> bool:
+    """Apply collectDestroyed special all-* cases or its destroyedUnits scan."""
+    if noun.get("kind") != "unit":
+        return False
+    value = noun.get("value")
+    if not isinstance(value, str) or not value:
+        raise UnsupportedEventMatch("isdestroyed subject needs a non-empty unit noun")
+    if value in _ALL_ENEMY or value in _ALL_ALLY:
+        wants_enemy = value in _ALL_ENEMY
+        for name in state.stage.live_units:
+            unit = state.units.get(name)
+            if unit is None:
+                raise UnsupportedEventMatch(f"live unit {name!r} has no UnitState for all-* destruction matching")
+            if _unit_is_enemy(state, unit) == wants_enemy:
+                return False
+        return True
+    if value.startswith("all-"):
+        return False
+    for name in state.stage.destroyed_units:
+        unit = state.units.get(name)
+        if unit is None:
+            raise UnsupportedEventMatch(f"destroyed unit {name!r} has no UnitState for isdestroyed matching")
+        if noun_matches_unit(state, noun, unit):
+            return True
+    return False
+
+
+def collect_destroyed_events(state: RuntimeState) -> list[dict[str, object]]:
+    """Queue isdestroyed registrations from caller-maintained post-destruction state."""
+    matches: list[dict[str, object]] = []
+    for event in state.stage.event_set:
+        if event.get("condition_id") != EVENT_CONDITION_IDS["isdestroyed"]:
+            continue
+        if _matching_destroyed_noun(state, _event_noun(event, "subject", "isdestroyed")):
+            matches.append(event)
+    return _queue_events(state, "isdestroyed", matches)
+
+
+def _parse_cell_pair(value: object, description: str) -> tuple[int, int]:
+    if isinstance(value, (tuple, list)) and len(value) == 2:
+        try:
+            return int(value[0]), int(value[1])
+        except (TypeError, ValueError) as exc:
+            raise UnsupportedEventMatch(f"{description} must contain two integer coordinates") from exc
+    if isinstance(value, str):
+        parts = value.split()
+        if len(parts) == 2:
+            try:
+                return int(parts[0]), int(parts[1])
+            except ValueError as exc:
+                raise UnsupportedEventMatch(f"{description} must contain two integer coordinates") from exc
+    raise UnsupportedEventMatch(f"{description} must contain two integer coordinates")
+
+
+def _parse_float_pair(value: object, description: str) -> tuple[float, float]:
+    if isinstance(value, (tuple, list)) and len(value) == 2:
+        try:
+            return float(value[0]), float(value[1])
+        except (TypeError, ValueError) as exc:
+            raise UnsupportedEventMatch(f"{description} must contain two numeric coordinates") from exc
+    if isinstance(value, str):
+        parts = value.split()
+        if len(parts) == 2:
+            try:
+                return float(parts[0]), float(parts[1])
+            except ValueError as exc:
+                raise UnsupportedEventMatch(f"{description} must contain two numeric coordinates") from exc
+    raise UnsupportedEventMatch(f"{description} must contain two numeric coordinates")
+
+
+def _movement_target_matches(target: dict[str, Any], cell: tuple[int, int]) -> bool:
+    kind, value = target.get("kind"), target.get("value")
+    x, y = cell
+    if kind == "region":
+        if not isinstance(value, str):
+            raise UnsupportedEventMatch("moved $region(...) target is malformed")
+        parts = value.split()
+        if len(parts) != 4:
+            raise UnsupportedEventMatch("moved $region(...) requires x y width height")
+        try:
+            left, top, width, height = (float(part) for part in parts)
+        except ValueError as exc:
+            raise UnsupportedEventMatch("moved $region(...) requires numeric coordinates") from exc
+        if width <= 0 or height <= 0:
+            return False
+        # Native DLRectContainsPoint: includes origin, excludes maximum x/y edges.
+        return left <= x < left + width and top <= y < top + height
+    if kind in {"pos", "point"}:
+        return (float(x), float(y)) == _parse_float_pair(value, "moved point target")
+    if isinstance(kind, str):
+        raise UnsupportedEventMatch(f"unsupported moved target noun ${kind}(...)")
+    raise UnsupportedEventMatch("moved target noun is missing its kind")
+
+
+def collect_moved_events(state: RuntimeState, unit_name: str,
+                         to_cell: tuple[int, int] | list[int] | Position) -> list[dict[str, object]]:
+    """Queue moved registrations matching a native Unit -> resolved destination-cell callback."""
+    unit = state.units.get(unit_name)
+    if unit is None:
+        raise UnsupportedEventMatch(f"moved callback unit {unit_name!r} is not loaded")
+    cell = (to_cell.x, to_cell.y) if isinstance(to_cell, Position) else _parse_cell_pair(to_cell, "moved callback cell")
+    matches: list[dict[str, object]] = []
+    for event in state.stage.event_set:
+        if event.get("condition_id") != EVENT_CONDITION_IDS["moved"]:
+            continue
+        subject = _event_noun(event, "subject", "moved")
+        target = _event_noun(event, "object", "moved")
+        value = subject.get("value")
+        if subject.get("kind") == "unit" and isinstance(value, str) and value.startswith("all-"):
+            raise UnsupportedEventMatch("all-* moved subject handling has a separate native branch not yet reconstructed")
+        if noun_matches_unit(state, subject, unit) and _movement_target_matches(target, cell):
+            matches.append(event)
+    return _queue_events(state, "moved", matches, {"unit": unit_name, "to_cell": cell})
 
 def collect_pair_events(
     state: RuntimeState,
@@ -168,17 +304,7 @@ def collect_pair_events(
         ):
             matches.append(event)
 
-    newly_queued: list[dict[str, object]] = []
-    queue = state.stage.scene_event_queue
-    for event in matches:
-        if not any(existing is event for existing in queue):
-            queue.append(event)
-            newly_queued.append(event)
-            state.scene_events.append({
-                "type": "event_matched",
-                "predicate": key,
-                "source_line": event.get("source_line"),
-                "subject_unit": subject_unit_name,
-                "object_unit": object_unit_name,
-            })
-    return newly_queued
+    return _queue_events(state, key, matches, {
+        "subject_unit": subject_unit_name,
+        "object_unit": object_unit_name,
+    })
