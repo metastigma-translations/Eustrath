@@ -131,14 +131,6 @@ def resolve_pilot_info(pilot: PilotState) -> PilotInfo:
         if pilot.pilot_id != info.pilot_id:
             raise ValueError(f"pilot {pilot.name!r} template and pilotId disagree")
         pilot.is_placeholder = False
-        if pilot.is_doom_pilot is None:
-            pilot.is_doom_pilot = info.pilot_id == 9
-        if pilot.is_mad_elemental is None:
-            pilot.is_mad_elemental = info.pilot_id == 33
-    if pilot.outburst is None:
-        pilot.outburst = False
-        if pilot.outburst is None:
-            pilot.outburst = False
         return info
     pilot.is_placeholder = False
     pilot.pilot_id = info.pilot_id
@@ -147,6 +139,8 @@ def resolve_pilot_info(pilot: PilotState) -> PilotInfo:
             setattr(pilot.ability, field_name, value)
     pilot.is_doom_pilot = info.pilot_id == 9
     pilot.is_mad_elemental = info.pilot_id == 33
+    if pilot.outburst is None:
+        pilot.outburst = False
     if pilot.level is None:
         pilot.level = 0
     if pilot.experience is None:
