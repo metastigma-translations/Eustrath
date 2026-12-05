@@ -39,6 +39,7 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertEqual(stage.stage_title, "Synthetic Opening")
         self.assertEqual(stage.map_data_filename, "TestMap")
         self.assertEqual(set(stage.live_units), {"Hero", "Scout-1", "Scout-2"})
+        self.assertEqual(set(stage.map_units), {"Hero", "Scout-1", "Scout-2"})
         self.assertEqual(stage.off_stage_units, [])
         self.assertEqual(stage.ally_pilots, ["Luke"])
         self.assertEqual(stage.ally_units, ["Hero"])
@@ -96,6 +97,24 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertEqual(len(report.executed), 1)
         self.assertIn("already in GameStage.liveUnits", report.diagnostics[0])
         self.assertEqual(runtime.state.stage.live_units, ["Hero"])
+        self.assertEqual(runtime.state.stage.map_units, ["Hero"])
+
+    def test_disappear_removes_unit_from_map_and_live_collections(self):
+        runtime = HeadlessScenarioRuntime()
+        doc = parse_scenario(
+            "<begin 1>\n#appear $unit(Hero)\n#disappear $unit(Hero)\n<end 1>\n"
+        )
+        report = runtime.execute_section(doc, "1")
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(runtime.state.stage.live_units, [])
+        self.assertEqual(runtime.state.stage.map_units, [])
+        self.assertEqual(runtime.state.stage.off_stage_units, ["Hero"])
+        self.assertFalse(runtime.state.units["Hero"].visible)
+        self.assertEqual(
+            [event["type"] for event in runtime.state.scene_events
+             if event["type"].startswith("map_")],
+            ["map_appear_requested", "map_disappear_requested"],
+        )
 
     def test_ignite_records_effect_request_without_faking_animation(self):
         runtime = HeadlessScenarioRuntime()
@@ -211,6 +230,7 @@ class HeadlessRuntimeTests(unittest.TestCase):
         hero = runtime.state.unit("Hero")
         hero.cell_position = Position(0, 0)
         runtime.state.stage.live_units = ["Hero"]
+        runtime.state.stage.map_units = ["Hero"]
         runtime.state.stage.active_unit = "Hero"
 
         registered = runtime.execute_section(doc, "1")
@@ -247,6 +267,7 @@ class HeadlessRuntimeTests(unittest.TestCase):
         hero = runtime.state.unit("Hero")
         hero.cell_position = Position(0, 1)
         runtime.state.stage.live_units = ["Hero"]
+        runtime.state.stage.map_units = ["Hero"]
 
         grid = bytearray(4 * 3)
         grid[1 * 4 + 0] = 1
@@ -262,10 +283,12 @@ class HeadlessRuntimeTests(unittest.TestCase):
         ])
         self.assertEqual(hero.cell_position, Position(2, 2))
 
-    def test_resolved_movement_is_ignored_for_units_outside_live_units(self):
+    def test_resolved_movement_is_ignored_for_units_outside_map_unit_list(self):
         runtime = HeadlessScenarioRuntime()
         hero = runtime.state.unit("Hero")
         hero.cell_position = Position(0, 0)
+        runtime.state.stage.live_units = ["Hero"]
+        # Native movement wrapper checks Map.includesUnit:, not liveUnits.
         self.assertEqual(runtime.apply_resolved_movement_path("Hero", [(1, 1)]), [])
         self.assertEqual(hero.cell_position, Position(0, 0))
         self.assertEqual(runtime.state.scene_events, [])
