@@ -4,6 +4,10 @@ from tools.attack_result import (
     adjusted_hp,
     adjust_attack_result_to_damage,
     attack_result_against_unit,
+    attack_result_with_weapon,
+    calculate_attack_experience_award,
+    pilot_level_after_experience,
+    roll_attack_hit,
     critical_ratio_with_weapon,
     roll_critical_with_weapon,
 )
@@ -342,6 +346,156 @@ class AttackResultCalculationConsumerTests(unittest.TestCase):
             attack_result_against_unit(
                 state, attacker.name, defender.name, calculation, 99
             )
+
+
+class AttackResultWithWeaponTests(unittest.TestCase):
+    def make_state(self, *, destroyed_target=False):
+        state = RuntimeState()
+        attacker = UnitState(name="Tianerx Optimus")
+        attacker.unit_info_name = "Tianerx Optimus"
+        attacker.weapon_info_set = "tianerx_optimus"
+        attacker.num_weapons = len(OPTIMUS_TIANERX_WEAPONS)
+        attacker.attack_adjust = 17
+        attacker.ammo = (9, 8, 7, 6, 5, -1, 0)
+        attacker.pilot_name = "Attacker Pilot"
+        attacker.cell_position = Position(0, 0)
+        resolve_unit_info(attacker)
+        state.units[attacker.name] = attacker
+        state.pilots[attacker.pilot_name] = PilotState(
+            name=attacker.pilot_name,
+            ability=PilotAbility(
+                offense_power=115, defense_power=99, accuracy=117,
+                dexterity=120, agility=111, wave_power=125,
+                initial_will_power=113, min_critical=5, pilot_exp=500,
+            ),
+            level=11,
+            experience=850,
+            will_power=113,
+            pp_levels=(2, 1, 2, 0, 1, 1, 0, 0, 0, 2, 0, 0, 1, 0, 0),
+            pp_flags=(1,) * 15,
+            unit_name=attacker.name,
+        )
+        defender = UnitState(name="Defender")
+        defender.unit_info_name = "Inishiard"
+        defender.pilot_name = "Defender Pilot"
+        defender.cell_position = Position(1, 0)
+        defender.current_hp = 1 if destroyed_target else 2500
+        defender.min_hp = 0
+        resolve_unit_info(defender)
+        state.units[defender.name] = defender
+        state.pilots[defender.pilot_name] = PilotState(
+            name=defender.pilot_name,
+            ability=PilotAbility(
+                offense_power=80, defense_power=90, accuracy=100,
+                dexterity=92, agility=85, wave_power=94,
+                initial_will_power=91, min_critical=1, pilot_exp=300,
+            ),
+            level=8,
+            experience=700,
+            will_power=91,
+            pp_levels=(0, 0, 1, 2, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+            pp_flags=(1,) * 15,
+            unit_name=defender.name,
+        )
+        grid = FieldTypeGrid("<test>", 2, 1, (1, 1))
+        return state, attacker, defender, grid
+
+    def test_hit_gate_uses_zero_based_die_and_strict_less_than(self):
+        class FakeCalculation:
+            hit_chance = 10
+
+        self.assertTrue(roll_attack_hit(FakeCalculation(), 9).hit)
+        self.assertFalse(roll_attack_hit(FakeCalculation(), 10).hit)
+        self.assertFalse(roll_attack_hit(FakeCalculation(), 99).hit)
+
+    def test_miss_returns_zero_top_level_fields_and_preserves_calculation_words(self):
+        state, attacker, defender, grid = self.make_state()
+        before_hp = defender.current_hp
+        before_ammo = attacker.ammo
+        result = attack_result_with_weapon(
+            state, attacker.name, defender.name, 0, grid,
+            hit_die_roll=99,
+        )
+        self.assertFalse(result.hit)
+        self.assertFalse(result.critical)
+        self.assertFalse(result.destroyed)
+        self.assertEqual((result.damage, result.hp, result.experience, result.level), (0, 0, 0, 0))
+        self.assertIsNotNone(result.native_word_0x14)
+        self.assertEqual(defender.current_hp, before_hp)
+        self.assertEqual(attacker.ammo, before_ammo)
+
+    def test_hit_awards_reduced_experience_for_surviving_target_and_projects_level(self):
+        state, attacker, defender, grid = self.make_state()
+        before_exp = state.pilots[attacker.pilot_name].experience
+        before_level = state.pilots[attacker.pilot_name].level
+        result = attack_result_with_weapon(
+            state, attacker.name, defender.name, 0, grid,
+            hit_die_roll=0, critical_die_roll=99,
+        )
+        # defenderLevel 8 < attackerLevel 11:
+        # (Unit.unitExp 263 + Pilot.pilotExp 300) / (1 + 11 - 8) = 140;
+        # surviving target awards trunc(140/5) = 28.
+        self.assertTrue(result.hit)
+        self.assertFalse(result.destroyed)
+        self.assertEqual(result.experience, 28)
+        self.assertEqual(result.level, 19)  # 11 + trunc((850 + 28) / 100)
+        self.assertEqual(state.pilots[attacker.pilot_name].experience, before_exp)
+        self.assertEqual(state.pilots[attacker.pilot_name].level, before_level)
+        self.assertEqual(defender.current_hp, 2500)
+
+    def test_destroyed_target_awards_full_experience(self):
+        state, attacker, defender, grid = self.make_state(destroyed_target=True)
+        result = attack_result_with_weapon(
+            state, attacker.name, defender.name, 0, grid,
+            hit_die_roll=0, critical_die_roll=99,
+        )
+        self.assertTrue(result.destroyed)
+        self.assertEqual(result.experience, 140)
+
+    def test_higher_level_target_uses_native_positive_level_difference_branch(self):
+        state, attacker, defender, _grid = self.make_state()
+        state.pilots[defender.pilot_name].level = 14
+        # diff = +3; raw EXP = 263 + ((3 + 2) * 300) / 3 = 763;
+        # a surviving target divides that by 5, truncated to 152.
+        dummy = AttackResult(hit=True, destroyed=False)
+        award = calculate_attack_experience_award(
+            state, attacker.name, defender.name, dummy
+        )
+        self.assertEqual(award.raw_experience, 763)
+        self.assertEqual(award.awarded_experience, 152)
+
+    def test_level_after_experience_uses_total_exp_and_caps_at_100_without_mutating(self):
+        state, attacker, _defender, _grid = self.make_state()
+        pilot = state.pilots[attacker.pilot_name]
+        self.assertEqual(
+            pilot_level_after_experience(state, pilot.name, 28), 19
+        )
+        self.assertEqual(
+            pilot_level_after_experience(state, pilot.name, 50000), 100
+        )
+        self.assertEqual((pilot.level, pilot.experience), (11, 850))
+
+    def test_nil_pilot_experience_helpers_follow_objective_c_nil(self):
+        state, _attacker, defender, _grid = self.make_state()
+        self.assertEqual(pilot_level_after_experience(state, None, 25), 0)
+        defender.pilot_name = None
+        dummy = AttackResult(hit=True, destroyed=False)
+        award = calculate_attack_experience_award(
+            state, "Tianerx Optimus", defender.name, dummy
+        )
+        self.assertEqual(award.defender_pilot_exp, 0)
+        self.assertEqual(award.defender_level, 0)
+
+    def test_unknown_pilot_experience_and_bad_rolls_fail_closed(self):
+        state, attacker, defender, _grid = self.make_state()
+        state.pilots[attacker.pilot_name].experience = None
+        with self.assertRaises(ValueError):
+            pilot_level_after_experience(
+                state, attacker.pilot_name, 20
+            )
+        with self.assertRaises(ValueError):
+            roll_attack_hit(type("C", (), {"hit_chance": 95})(), 100)
+
 
 if __name__ == "__main__":
     unittest.main()

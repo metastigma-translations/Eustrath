@@ -4,7 +4,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from tools.runtime_state import AttackResult, RuntimeState
-from tools.combat_calculation import AttackCalculation
+from tools.combat_calculation import AttackCalculation, calculate_attack_with_weapon
+from tools.pilot_info import find_pilot_info, resolve_pilot_info
+from tools.unit_info import find_unit_info_for_instance_name
+from tools.validate_maps import FieldTypeGrid
 from tools.unit_movement_stats import calculate_armor, calculate_max_hp
 from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
 
@@ -319,3 +322,273 @@ def attack_result_against_unit(
         native_word_0x28=calculation.effective_barrier,
         native_word_0x2c=calculation.weapon_flag_0x3c,
     )
+
+
+
+@dataclass(frozen=True)
+class AttackHitRoll:
+    hit_chance: int
+    die_roll: int
+    hit: bool
+
+
+@dataclass(frozen=True)
+class AttackExperienceAward:
+    attacker_unit_name: str
+    defender_unit_name: str
+    attacker_level: int
+    defender_level: int
+    defender_unit_exp: int
+    defender_pilot_exp: int
+    raw_experience: int
+    awarded_experience: int
+    destroyed: bool
+
+
+def roll_attack_hit(calculation: AttackCalculation, die_roll: int) -> AttackHitRoll:
+    """Mirror the hit gate in Unit(Battle).attackResultWithWeapon:againstUnit:counterWeapon:.
+
+    DLRollDice(100) yields 0..99. The native branch is a miss when
+    dieRoll >= AttackCalculation.accuracy, so a hit requires strict <.
+    This gate is separate from the critical roll inside
+    attackResultAgainstUnit:withWeapon:calculation:.
+    """
+    if not isinstance(calculation, AttackCalculation):
+        raise ValueError("calculation must be a native AttackCalculation value")
+    chance = _require_int32(calculation.hit_chance, "AttackCalculation.hit_chance")
+    if not 0 <= chance <= 100:
+        raise ValueError("native hit chance must be in 0..100")
+    if (
+        isinstance(die_roll, bool)
+        or not isinstance(die_roll, int)
+        or not 0 <= die_roll < 100
+    ):
+        raise ValueError("native hit die roll must be an integer in 0..99")
+    return AttackHitRoll(
+        hit_chance=chance,
+        die_roll=die_roll,
+        hit=die_roll < chance,
+    )
+
+
+def _pilot_combat_progress(
+    state: RuntimeState,
+    unit_name: str,
+) -> tuple[int, int, int]:
+    """Return (level, experience, pilotExp); nil Pilot messaging yields zeroes."""
+    unit = state.units.get(unit_name)
+    if unit is None:
+        raise ValueError(f"unit {unit_name!r} is not loaded")
+    if unit.pilot_name is None:
+        return 0, 0, 0
+    pilot = state.pilots.get(unit.pilot_name)
+    if pilot is None:
+        raise ValueError(
+            f"unit {unit_name!r} references unloaded pilot {unit.pilot_name!r}"
+        )
+
+    info = find_pilot_info(pilot.template_name or pilot.name)
+    if info is not None and pilot.pilot_id is not None and pilot.pilot_id != info.pilot_id:
+        raise ValueError(
+            f"pilot {pilot.name!r} template and pilotId disagree"
+        )
+
+    level = pilot.level
+    experience = pilot.experience
+    pilot_exp = pilot.ability.pilot_exp
+    if info is not None:
+        if level is None:
+            level = 0
+        if experience is None:
+            experience = 0
+        if pilot_exp is None:
+            pilot_exp = info.ability.pilot_exp
+
+    return (
+        _require_int32(level, f"{pilot.name}.level"),
+        _require_int32(experience, f"{pilot.name}.experience"),
+        _require_int32(pilot_exp, f"{pilot.name}.ability.pilot_exp"),
+    )
+
+
+def pilot_level_after_experience(
+    state: RuntimeState,
+    pilot_name: str | None,
+    experience_gain: int,
+) -> int:
+    """Mirror Pilot.levelAfterExperience: (ARMv7 0xc24c).
+
+    Native result: min(100, currentLevel +
+    trunc((currentExperience + experienceGain) / 100)).
+    The method is a getter and does not mutate Pilot.level/experience.
+    Objective-C nil messaging returns zero for a nil Pilot.
+    """
+    gain = _require_int32(experience_gain, "experience_gain")
+    if pilot_name is None:
+        return 0
+    pilot = state.pilots.get(pilot_name)
+    if pilot is None:
+        raise ValueError(f"pilot {pilot_name!r} is not loaded")
+    level, current_experience, _pilot_exp = _pilot_combat_progress(
+        state, pilot.unit_name if pilot.unit_name in state.units else next(
+            (u.name for u in state.units.values() if u.pilot_name == pilot_name),
+            "",
+        )
+    ) if pilot.unit_name is not None or any(
+        u.pilot_name == pilot_name for u in state.units.values()
+    ) else (
+        _require_int32(pilot.level, f"{pilot.name}.level"),
+        _require_int32(pilot.experience, f"{pilot.name}.experience"),
+        _require_int32(pilot.ability.pilot_exp, f"{pilot.name}.ability.pilot_exp"),
+    )
+    total_experience = _signed_int32(current_experience + gain)
+    level_delta = _trunc_div(total_experience, 100)
+    projected_level = _signed_int32(level + level_delta)
+    return min(100, projected_level)
+
+
+def calculate_attack_experience_award(
+    state: RuntimeState,
+    attacker_unit_name: str,
+    defender_unit_name: str,
+    result: AttackResult,
+) -> AttackExperienceAward:
+    """Mirror the experience branch after the hit result in attackResultWithWeapon:.
+
+    The target's native Unit.unitExp is UnitInfo's signed int at +0x28.
+    Its mounted Pilot.pilotExp is PilotAbility's signed short at +0x10.
+
+    If defenderLevel >= attackerLevel:
+      raw = unitExp + trunc((defenderLevel - attackerLevel + 2) * pilotExp / 3)
+    Otherwise:
+      raw = trunc((unitExp + pilotExp) / (1 + attackerLevel - defenderLevel))
+
+    A surviving defender divides that value by five; a destroyed defender
+    awards the full value. The final award is max(10, value).
+    """
+    if result.hit is not True:
+        raise ValueError("native experience calculation is reached only after a hit")
+    if not isinstance(result.destroyed, bool):
+        raise ValueError("AttackResult.destroyed must be known")
+
+    attacker_level, _attacker_experience, _attacker_pilot_exp = _pilot_combat_progress(
+        state, attacker_unit_name
+    )
+    defender_level, _defender_experience, defender_pilot_exp = _pilot_combat_progress(
+        state, defender_unit_name
+    )
+    defender = state.units.get(defender_unit_name)
+    if defender is None:
+        raise ValueError(f"defender unit {defender_unit_name!r} is not loaded")
+    info = find_unit_info_for_instance_name(defender.unit_info_name or defender.name)
+    if info is None:
+        raise ValueError(
+            f"defender unit {defender_unit_name!r} has no resolved native UnitInfo"
+        )
+    defender_unit_exp = _require_int32(info.auxiliary_0, "defender Unit.unitExp")
+
+    level_delta = _signed_int32(defender_level - attacker_level)
+    if level_delta >= 0:
+        multiplier = _signed_int32(level_delta + 2)
+        product = _signed_int32(multiplier * defender_pilot_exp)
+        scaled_pilot_exp = _trunc_div(product, 3)
+        raw_experience = _signed_int32(defender_unit_exp + scaled_pilot_exp)
+    else:
+        divisor = _signed_int32(1 - level_delta)
+        if divisor <= 0:
+            raise ValueError("native experience divisor is outside its positive range")
+        total = _signed_int32(defender_unit_exp + defender_pilot_exp)
+        raw_experience = _trunc_div(total, divisor)
+
+    award_before_floor = (
+        raw_experience
+        if result.destroyed
+        else _trunc_div(raw_experience, 5)
+    )
+    awarded_experience = max(10, award_before_floor)
+    return AttackExperienceAward(
+        attacker_unit_name=attacker_unit_name,
+        defender_unit_name=defender_unit_name,
+        attacker_level=attacker_level,
+        defender_level=defender_level,
+        defender_unit_exp=defender_unit_exp,
+        defender_pilot_exp=defender_pilot_exp,
+        raw_experience=raw_experience,
+        awarded_experience=awarded_experience,
+        destroyed=result.destroyed,
+    )
+
+
+def attack_result_with_weapon(
+    state: RuntimeState,
+    attacker_unit_name: str,
+    defender_unit_name: str,
+    weapon_index: int,
+    field_grid: FieldTypeGrid,
+    *,
+    hit_die_roll: int,
+    critical_die_roll: int | None = None,
+    counter_weapon: int = -1,
+) -> AttackResult:
+    """Mirror the verified ordinary path of attackResultWithWeapon:againstUnit:counterWeapon:.
+
+    The method builds AttackCalculation, rolls DLRollDice(100) against its
+    accuracy field, and branches. A miss returns the zeroed top-level fields
+    while retaining the seven calculated subfields. A hit calls the separate
+    AttackResult consumer, then applies the native target-dependent EXP award
+    and Pilot.levelAfterExperience: projection.
+
+    Hit and critical rolls are injected for deterministic testing. The helper
+    remains limited to Tianerx Optimus weapons 0..4 and counterWeapon -1/-2/-3.
+    It does not mutate Unit HP, Unit ammo/EN, Pilot experience/level, or stage
+    kill-event queues.
+    """
+    if counter_weapon not in (-1, -2, -3):
+        raise ValueError("only native counterWeapon values -1, -2, and -3 are reconstructed")
+    calculation = calculate_attack_with_weapon(
+        state,
+        attacker_unit_name,
+        defender_unit_name,
+        weapon_index,
+        field_grid,
+        counter_weapon=counter_weapon,
+    )
+    hit_roll = roll_attack_hit(calculation, hit_die_roll)
+    copied_tail = dict(
+        native_word_0x14=calculation.normal_damage,
+        native_word_0x18=calculation.critical_damage,
+        native_word_0x1c=calculation.hit_chance,
+        native_word_0x20=calculation.native_word_0x0c,
+        native_word_0x24=calculation.native_word_0x10,
+        native_word_0x28=calculation.effective_barrier,
+        native_word_0x2c=calculation.weapon_flag_0x3c,
+    )
+    if not hit_roll.hit:
+        return AttackResult(
+            damage=0,
+            hp=0,
+            experience=0,
+            level=0,
+            hit=False,
+            critical=False,
+            destroyed=False,
+            **copied_tail,
+        )
+    if critical_die_roll is None:
+        raise ValueError("critical_die_roll is required after a successful hit")
+    result = attack_result_against_unit(
+        state,
+        attacker_unit_name,
+        defender_unit_name,
+        calculation,
+        critical_die_roll,
+    )
+    award = calculate_attack_experience_award(
+        state, attacker_unit_name, defender_unit_name, result
+    )
+    attacker = state.units[attacker_unit_name]
+    result.experience = award.awarded_experience
+    result.level = pilot_level_after_experience(
+        state, attacker.pilot_name, award.awarded_experience
+    )
+    return result

@@ -25,6 +25,11 @@ class UnitInfo:
     auxiliary_0: int
     unit_id: int
 
+    @property
+    def unit_exp(self) -> int:
+        """Native Unit.unitExp value stored at UnitInfo record offset +0x28."""
+        return self.auxiliary_0
+
 
 _ROWS = (
     ("Tianerx", "Thunder", 1, 2100, 150, 0, 150, 15, 7, 1, 250, 0),
