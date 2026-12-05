@@ -1,4 +1,4 @@
-"""Conservative evaluator for the verified, non-attribute #if expressions.
+"""Evaluator for the verified native #if expression subset.
 
 Native checks from the supplied ARMv7 binary:
 - $unit(name) is GameStage.unitIsLive: (membership in liveUnits)
@@ -8,10 +8,10 @@ Native checks from the supplied ARMv7 binary:
 - native boolean evaluation short-circuits false AND / true OR
 - postfix `not` negates the immediately preceding term
 
-Attribute expressions are parsed and retained, but deliberately raise an
-unsupported-condition error until the exact object/attribute semantics and
-source data are available. Wildcard nouns are likewise not collapsed into
-ordinary string-name checks.
+The Unit.isAttribute:value:withInterpreter: branches for hpisbelow and
+levelisabove use effective Unit HP/maxHP and the mounted Pilot.level.
+Other attribute names (including the scenario typo hpinsbelow) and wildcard
+nouns remain fail-closed.
 """
 from __future__ import annotations
 
@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from typing import Literal
 
 from tools.runtime_state import RuntimeState
+from tools.pilot_info import find_pilot_info, resolve_pilot_info
+from tools.unit_movement_stats import calculate_max_hp
 
 
 class ConditionSyntaxError(ValueError):
@@ -140,6 +142,73 @@ def parse_condition(payload: str) -> ConditionExpression:
     return ConditionExpression(tuple(terms), tuple(connectors))
 
 
+def _integer_attribute_value(attribute: str, raw_value: str) -> int:
+    """Parse the integer payload expected by native NSString integerValue."""
+    try:
+        return int(raw_value.strip(), 10)
+    except ValueError as exc:
+        raise UnsupportedCondition(
+            f"#if attribute {attribute!r} requires an integer value, got {raw_value!r}"
+        ) from exc
+
+
+def _evaluate_unit_attribute(
+    unit_name: str,
+    attribute: tuple[str, str],
+    state: RuntimeState,
+) -> bool:
+    """Mirror verified Unit.isAttribute:value:withInterpreter: integer branches."""
+    unit = state.units.get(unit_name)
+    if unit is None:
+        raise UnsupportedCondition(
+            f"live unit {unit_name!r} has no resolved runtime state for #if attributes"
+        )
+
+    attr_name, raw_value = attribute
+    threshold = _integer_attribute_value(attr_name, raw_value)
+
+    if attr_name == "hpisbelow":
+        current_hp = unit.current_hp
+        if isinstance(current_hp, bool) or not isinstance(current_hp, int):
+            raise UnsupportedCondition(
+                f"unit {unit_name!r} has no resolved current HP for hpisbelow"
+            )
+        try:
+            max_hp = calculate_max_hp(state, unit_name)
+        except (ValueError, KeyError) as exc:
+            raise UnsupportedCondition(
+                f"unit {unit_name!r} has no resolved native maxHP for hpisbelow: {exc}"
+            ) from exc
+        # Native ARMv7 computes currentHP*100 and threshold*maxHP,
+        # returning true only for signed-less-than. Equality is not below.
+        return current_hp * 100 < threshold * max_hp
+
+    if attr_name == "levelisabove":
+        if unit.pilot_name is None:
+            # Messaging nil for Pilot.level yields the native zero default.
+            level = 0
+        else:
+            pilot = state.pilots.get(unit.pilot_name)
+            if pilot is None:
+                raise UnsupportedCondition(
+                    f"unit {unit_name!r} references unloaded pilot {unit.pilot_name!r}"
+                )
+            if pilot.level is None and find_pilot_info(pilot.template_name or pilot.name) is not None:
+                resolve_pilot_info(pilot)
+            if pilot.level is None:
+                raise UnsupportedCondition(
+                    f"pilot {pilot.name!r} has no resolved level for levelisabove"
+                )
+            if isinstance(pilot.level, bool) or not isinstance(pilot.level, int):
+                raise UnsupportedCondition(f"pilot {pilot.name!r} level is not an integer")
+            level = pilot.level
+        return level > threshold
+
+    raise UnsupportedCondition(
+        f"#if attribute {attr_name!r} has no verified Unit predicate"
+    )
+
+
 def _evaluate_term(term: ConditionTerm, state: RuntimeState) -> bool:
     if term.kind == "unit":
         if term.name.lower() in {"any-enemy", "any-enemies", "any-ally", "any-allies",
@@ -153,17 +222,14 @@ def _evaluate_term(term: ConditionTerm, state: RuntimeState) -> bool:
     else:
         result = term.name in state.flags
 
-    # Native ifStatement checks liveness/ally membership before requesting an
-    # attribute value. A missing object therefore short-circuits the qualifier.
+    # Native ifStatement checks presence before asking the referenced object
+    # to evaluate its attribute. Preserve that order for missing entities.
     if term.attribute is not None and result:
-        attr_name, _attr_value = term.attribute
-        # Native Unit.isAttribute:value:withInterpreter: obtains effective
-        # gameplay values through runtime getters (hp/maxHP, faction, level).
-        # The portable state model does not reconstruct these derived values
-        # yet, so every attribute-qualified expression is deliberately refused.
-        raise UnsupportedCondition(
-            f"#if attribute {attr_name!r} requires native-derived runtime state"
-        )
+        if term.kind != "unit":
+            raise UnsupportedCondition(
+                f"attribute-qualified ${term.kind} references have no verified Unit predicate"
+            )
+        result = _evaluate_unit_attribute(term.name, term.attribute, state)
 
     return not result if term.negated else result
 
