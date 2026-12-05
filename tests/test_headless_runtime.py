@@ -215,7 +215,8 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertNotIn("killed_seen", runtime.state.flags)
         self.assertEqual(runtime.state.stage.destroyed_units, ["Enemy"])
         self.assertEqual(runtime.state.stage.live_units, ["Hero"])
-        self.assertEqual([event["predicate"] for event in runtime.state.scene_events if event.get("type") == "event_matched"], ["killed"])
+        self.assertEqual([event["predicate"] for event in runtime.state.stage.scene_event_queue], ["killed"])
+        self.assertEqual([event["predicate"] for event in runtime.state.scene_events if event.get("type") == "event_matched"], ["killing", "killed"])
         self.assertEqual([event["unit"] for event in runtime.state.scene_events if event.get("type") == "native_effect_requested"], ["Enemy"])
 
         post_kill_flush = runtime.flush_scene_events(doc)
