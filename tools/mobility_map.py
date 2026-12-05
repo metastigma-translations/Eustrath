@@ -1,0 +1,204 @@
+"""Evidence-backed Map.buildMobilityMap / visitCell reconstruction.
+
+The native field-cost table is supplied by the caller because its full runtime
+contents are not represented in the current extracted game-data archive.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import heapq
+from collections.abc import Mapping, Sequence
+
+from tools.runtime_state import Position
+
+
+@dataclass(frozen=True)
+class MobilityMap:
+    width: int
+    height: int
+    cell_mobility: tuple[int, ...]
+    backpointers: bytes
+
+    def index(self, cell: Position | tuple[int, int]) -> int:
+        if isinstance(cell, Position):
+            x, y = cell.x, cell.y
+        elif isinstance(cell, tuple) and len(cell) == 2:
+            x, y = cell
+        else:
+            raise ValueError("cell must be Position or an (x, y) tuple")
+        if (
+            isinstance(x, bool) or isinstance(y, bool)
+            or not isinstance(x, int) or not isinstance(y, int)
+            or not (0 <= x < self.width and 0 <= y < self.height)
+        ):
+            raise ValueError(f"cell {cell!r} is outside the {self.width}x{self.height} map")
+        return y * self.width + x
+
+    def remaining_at(self, cell: Position | tuple[int, int]) -> int:
+        return self.cell_mobility[self.index(cell)]
+
+    def can_reach(self, cell: Position | tuple[int, int]) -> bool:
+        return self.remaining_at(cell) > 0
+
+
+def _position(value: Position | tuple[int, int], label: str) -> Position:
+    if isinstance(value, Position):
+        result = value
+    elif isinstance(value, tuple) and len(value) == 2:
+        x, y = value
+        if (
+            isinstance(x, bool) or isinstance(y, bool)
+            or not isinstance(x, int) or not isinstance(y, int)
+        ):
+            raise ValueError(f"{label} must contain two integer coordinates")
+        result = Position(x, y)
+    else:
+        raise ValueError(f"{label} must be Position or an (x, y) tuple")
+    return result
+
+
+def build_mobility_map(
+    terrain_types: Sequence[int],
+    width: int,
+    height: int,
+    start: Position | tuple[int, int],
+    mobility: int,
+    movement_type: int,
+    terrain_costs: Mapping[int, Sequence[int]],
+    unit_placed: Sequence[int] | bytes | bytearray | None = None,
+    *,
+    occupied_cell_cost: int = 36,
+) -> MobilityMap:
+    """Reconstruct Map.buildMobilityMap:mobility:movement: with injected costs.
+
+    Native Map.visitCell:direction:mobility:movementType: indexes the signed
+    16-bit field-cost matrix as terrain_type * 16 + movement_type. Occupied
+    cells use the fixed cost 0x24 (36). The map stores remaining mobility,
+    initialized at the origin to unit.mobility + 1; a candidate is accepted
+    only when its remaining value is strictly greater than the existing cell
+    value. Only four cardinal neighbours are visited.
+
+    PointQueue.addPoint:priority: inserts in ascending priority order and
+    inserts newer equal-priority nodes before older ones; removePoint pops the
+    first node. A queued point is expanded using its current cellMobility
+    value, as the native loop does, rather than a stale queued priority.
+
+    terrain_costs must provide the exact native 16-entry cost row for each
+    terrain code used by the search. No guessed defaults are supplied.
+    """
+    if isinstance(width, bool) or not isinstance(width, int) or width <= 0:
+        raise ValueError("width must be a positive integer")
+    if isinstance(height, bool) or not isinstance(height, int) or height <= 0:
+        raise ValueError("height must be a positive integer")
+    area = width * height
+    if len(terrain_types) != area:
+        raise ValueError(f"terrain grid has {len(terrain_types)} cells; expected {area}")
+    if isinstance(mobility, bool) or not isinstance(mobility, int) or mobility < 0:
+        raise ValueError("mobility must be a non-negative integer")
+    if mobility + 1 > 0x7FFFFFFF:
+        raise ValueError("mobility exceeds the native signed 32-bit cellMobility range")
+    if isinstance(movement_type, bool) or not isinstance(movement_type, int) or not 0 <= movement_type < 16:
+        raise ValueError("movement_type must be an integer in the native 0..15 range")
+    if isinstance(occupied_cell_cost, bool) or not isinstance(occupied_cell_cost, int) or not 0 <= occupied_cell_cost <= 0x7FFF:
+        raise ValueError("occupied_cell_cost must be a non-negative signed 16-bit value")
+    if unit_placed is not None and len(unit_placed) != area:
+        raise ValueError(f"unit_placed grid has {len(unit_placed)} cells; expected {area}")
+
+    origin = _position(start, "start")
+    if not (0 <= origin.x < width and 0 <= origin.y < height):
+        raise ValueError(f"start cell ({origin.x}, {origin.y}) is outside the {width}x{height} map")
+
+    for index, terrain in enumerate(terrain_types):
+        if isinstance(terrain, bool) or not isinstance(terrain, int) or not 0 <= terrain <= 0xFFFF:
+            raise ValueError(f"terrain type at index {index} must be an unsigned 16-bit integer")
+
+    remaining = [0] * area
+    backpointers = bytearray(area)
+    start_index = origin.y * width + origin.x
+    start_remaining = mobility + 1
+    remaining[start_index] = start_remaining
+    backpointers[start_index] = 1
+
+    # Native back-pointer codes: 2=x-1, 3=y-1, 4=x+1, 5=y+1.
+    # Expansion order from the ARMv7 body: right, down, left, up.
+    neighbours = (
+        (1, 0, 2),
+        (0, 1, 3),
+        (-1, 0, 4),
+        (0, -1, 5),
+    )
+    predecessor_delta = {
+        2: (-1, 0),
+        3: (0, -1),
+        4: (1, 0),
+        5: (0, 1),
+    }
+
+    # PointQueue uses ascending priorities and LIFO insertion for equal scores.
+    queue: list[tuple[int, int, int]] = []
+    sequence = 0
+
+    def enqueue(cell_index: int, priority: int) -> None:
+        nonlocal sequence
+        heapq.heappush(queue, (priority, -sequence, cell_index))
+        sequence += 1
+
+    enqueue(start_index, start_remaining)
+
+    while queue:
+        _queued_priority, _tie_order, current_index = heapq.heappop(queue)
+        current_remaining = remaining[current_index]
+        if current_remaining <= 0:
+            continue
+
+        x = current_index % width
+        y = current_index // width
+
+        parent_code = backpointers[current_index]
+        parent_delta = predecessor_delta.get(parent_code)
+        parent_cell = (
+            (x + parent_delta[0], y + parent_delta[1])
+            if parent_delta is not None else None
+        )
+
+        for dx, dy, direction_code in neighbours:
+            nx, ny = x + dx, y + dy
+            if not (0 <= nx < width and 0 <= ny < height):
+                continue
+            if parent_cell == (nx, ny):
+                # Native buildMobilityMap skips the predecessor edge explicitly.
+                continue
+
+            next_index = ny * width + nx
+            if unit_placed is not None and unit_placed[next_index] != 0:
+                step_cost = occupied_cell_cost
+            else:
+                terrain = terrain_types[next_index]
+                row = terrain_costs.get(terrain)
+                if row is None:
+                    raise ValueError(f"missing terrain cost row for field type {terrain}")
+                if len(row) != 16:
+                    raise ValueError(
+                        f"terrain cost row {terrain} has {len(row)} entries; expected 16"
+                    )
+                step_cost = row[movement_type]
+                if (
+                    isinstance(step_cost, bool) or not isinstance(step_cost, int)
+                    or not -0x8000 <= step_cost <= 0x7FFF
+                ):
+                    raise ValueError(
+                        f"terrain cost for field type {terrain}, movement type {movement_type} "
+                        "must be a signed 16-bit integer"
+                    )
+                if step_cost < 0:
+                    raise ValueError(
+                        f"negative movement cost for field type {terrain} is unsupported"
+                    )
+
+            candidate = current_remaining - step_cost
+            if candidate > remaining[next_index]:
+                remaining[next_index] = candidate
+                backpointers[next_index] = direction_code
+                enqueue(next_index, candidate)
+
+    return MobilityMap(width, height, tuple(remaining), bytes(backpointers))
