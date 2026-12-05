@@ -152,10 +152,12 @@ class UnitAttributeTests(unittest.TestCase):
         self.assertEqual(pilot.faction, 1)
         # Native code ignores unrecognized side values rather than changing
         # the mounted pilot's faction.
-        self.assertTrue(apply_unit_attribute(state, unit, "side", "neutral"))
+        with self.assertRaisesRegex(ValueError, "invalid side"):
+            apply_unit_attribute(state, unit, "side", "neutral")
         self.assertEqual(pilot.faction, 1)
 
-        unpiloted_state, unpiloted = self.make_unit("No Pilot")
+        unpiloted_state = RuntimeState()
+        unpiloted = unpiloted_state.unit("Huben Draknir")
         self.assertTrue(apply_unit_attribute(unpiloted_state, unpiloted, "side", "enemy"))
         self.assertIsNone(unpiloted.faction)
 
