@@ -117,6 +117,8 @@ class EventTrigger:
     raw_expression: str
     target_section: str | None
     runtime_handler: str | None
+    action: int | None = None
+    argument: str | None = None
 
 
 @dataclass(frozen=True)
@@ -233,25 +235,47 @@ def _set_operation(refs: tuple[ReferenceArgument, ...]) -> SetOperation | None:
 
 
 def _event_trigger(payload: str, refs: tuple[ReferenceArgument, ...]) -> EventTrigger:
-    target_match = re.search(r",\s*go\s+([A-Za-z0-9_-]+)\s*$", payload, re.I)
-    target = target_match.group(1) if target_match else None
-    expression = payload[:target_match.start()].strip() if target_match else payload.strip()
+    """Parse the condition and native action suffix from one #when directive."""
+    action_match = re.search(r",\s*(go|save)\b(.*?)\s*$", payload, re.I)
+    action_name = action_match.group(1).lower() if action_match else None
+    action_tail = action_match.group(2).strip() if action_match else None
+    expression = payload[:action_match.start()].strip() if action_match else payload.strip()
     predicate = ""
-    if refs:
+    condition_refs = refs[:2]
+    if condition_refs:
         first = expression.find("$")
         first_end = expression.find(")", first) if first >= 0 else -1
         tail = expression[first_end + 1:] if first_end >= 0 else ""
-        if len(refs) > 1:
+        if len(condition_refs) > 1:
             second = tail.find("$")
             if second >= 0:
                 tail = tail[:second]
         match = re.search(r"\b([A-Za-z][A-Za-z0-9_-]*)\b", tail)
         if match:
             predicate = match.group(1).lower()
-    return EventTrigger(refs[0] if refs else None, predicate,
-                        refs[1] if len(refs) > 1 else None,
-                        expression, target, EVENT_RUNTIME_HANDLERS.get(predicate))
-
+    action = None
+    argument = None
+    target = None
+    if action_name == "go":
+        if action_tail and re.fullmatch(r"[A-Za-z0-9_-]+", action_tail):
+            action = 0
+            argument = action_tail
+            target = action_tail
+    elif action_name == "save":
+        flag_ref = next((ref for ref in refs[2:] if ref.kind == "flag"), None)
+        if flag_ref is not None and flag_ref.value:
+            action = 1
+            argument = flag_ref.value
+    return EventTrigger(
+        refs[0] if refs else None,
+        predicate,
+        refs[1] if len(refs) > 1 else None,
+        expression,
+        target,
+        EVENT_RUNTIME_HANDLERS.get(predicate),
+        action,
+        argument,
+    )
 
 def _shape_ok(refs: tuple[ReferenceArgument, ...], spec: CommandSpec) -> bool:
     actual = tuple(ref.kind for ref in refs)
