@@ -30,7 +30,8 @@
 - [x] Define initial portable records for units, pilots, battle, and stage state from runtime metadata.
 - [x] Implement the verified pilot join and unit/pilot mount relationships.
 - [x] Implement the verified opening setup subset of `#set`, including position and stored-item handling; retain other attribute values without guessing setter behavior.
-- [x] Implement `#appear` collection/PP transitions without rendering.
+- [x] Implement `#appear` collection/PP transitions and native `Map.unitList` insertion without rendering.
+- [x] Implement `#disappear` live/off-stage and Map.unitList removal transitions without rendering.
 - [x] Record `#ignite` effect requests without simulating the native effect gate, rendering, or timing.
 - [x] Register `#when` event descriptors in the stage event set without evaluating or flushing them.
 - [ ] Recover and implement remaining `#set` attribute setter side effects.
@@ -43,12 +44,13 @@
 - [ ] Integrate a real time source and model the remaining finish-turn branch gates.
 - [ ] Model map cells, equipment definitions, teams, and verified initial stage state.
 - [x] Reconstruct native cardinal-neighbour mobility propagation, remaining-mobility scores, predecessor codes, occupied-cell penalty, and PointQueue priority order.
+- [x] Rebuild the native `unitPlaced` grid from Map.unitList positions and gate movement on `Map.includesUnit:` rather than `liveUnits`.
 - [x] Extract the 37 native `DLFieldInfoTable` terrain records, map their two-character short codes to fieldType IDs, and wire the Walk/Hover/Fly cost columns into the mobility-map builder.
 - [ ] Reconstruct remaining map collision/terrain constraints and integrate the complete route builder with gameplay.
 - [ ] Reconstruct combat resolution, turn order, and battle state transitions.
 - [ ] Add deterministic replay logs and regression tests for known scenario slices.
 
-**Current checkpoint:** the Stage01 opening setup section processes 37 commands, constructs 8 live units, and registers 6 event descriptors. The headless interpreter also evaluates verified unit/pilot/flag presence conditions and selects nested conditional branches, including native short-circuit behavior. Event registration collectors cover pair predicates, destruction, supported movement targets, and the time countdown step. The native flush/action/target-section path is reconstructed with `sys_preserveevent` handling. The kill callback updates stage collections and queues native `killing` / `killed` / `isdestroyed` events. Resolved movement waypoints and decoded native back-pointer routes now update `Unit.cellPosition`, and the finish-turn moved collector evaluates the active Unit's final position. The native mobility-map propagation now uses the extracted 37-record `DLFieldInfoTable`, with scenario short-code to fieldType mapping and the three native Walk/Hover/Fly costs, plus the fixed occupied-cell penalty and PointQueue ordering. Hit/damage calculation, remaining map constraints, complete game-turn progression, and a real clock remain outside the runtime. Attribute predicates, AI, and visuals remain unimplemented; this is not yet a playable mission.
+**Current checkpoint:** the Stage01 opening setup section processes 37 commands, constructs 8 live units, and registers 6 event descriptors. The headless interpreter also evaluates verified unit/pilot/flag presence conditions and selects nested conditional branches, including native short-circuit behavior. Event registration collectors cover pair predicates, destruction, supported movement targets, and the time countdown step. The native flush/action/target-section path is reconstructed with `sys_preserveevent` handling. The kill callback updates stage collections and queues native `killing` / `killed` / `isdestroyed` events. Resolved movement waypoints and decoded native back-pointer routes now update `Unit.cellPosition`, and the finish-turn moved collector evaluates the active Unit's final position. The native mobility-map propagation now uses the extracted 37-record `DLFieldInfoTable`, with scenario short-code to fieldType mapping and the three native Walk/Hover/Fly costs, plus the fixed occupied-cell penalty and PointQueue ordering. The `unitPlaced` grid is rebuilt from the distinct native Map.unitList, and movement gating uses Map.includesUnit:. The remaining movement inputs (`mobility` and `movementType`) are explicit because their derivation from unit/equipment definitions is not yet available. Hit/damage calculation, remaining map constraints, complete game-turn progression, and a real clock remain outside the runtime. Attribute predicates, AI, and visuals remain unimplemented; this is not yet a playable mission.
 
 **Exit condition:** at least one complete early mission runs headlessly with deterministic state transitions and regression coverage.
 
