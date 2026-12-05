@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from functools import cmp_to_key
 
 from tools.event_dispatch import collect_moved_events
-from tools.pilot_info import pilot_turn_pp_used
+from tools.pilot_info import pilot_move_pp_used, pilot_turn_pp_used
 from tools.runtime_state import RuntimeState
 from tools.unit_movement_stats import active_pp_level, calculate_max_energy
 
@@ -288,9 +288,9 @@ def apply_finish_turn_unit_effects(state: RuntimeState) -> FinishTurnUnitEffects
 
     movement_pp_cleared = False
     if did_move and pilot is not None:
-        flags_after = list(pilot.pp_flags)
-        flags_after[10] = 0
-        pilot.pp_flags = tuple(flags_after)
+        # GameStage.finishTurn sends Pilot.movePPUsed; its native vector is
+        # exactly (10,), so preserve all PP levels and unrelated flags.
+        pilot_move_pp_used(pilot)
         movement_pp_cleared = True
 
     suppressed = pp13_active != 0
