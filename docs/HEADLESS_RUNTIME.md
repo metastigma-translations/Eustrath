@@ -63,7 +63,7 @@ The script handler resolves a host Unit and passenger Pilot, then dispatches to 
 
 ### `#resurrect $unit(name)`
 
-`ScriptInterpreter.resurrectCommand` resolves a normal Unit and calls `GameStage.resurrectUnit:`. The stage method acts only when the Unit is in `destroyedUnits`; it then adds the Unit to `liveUnits` and removes it from `destroyedUnits`. This recovered method does not add the Unit to `Map.unitList`, so the headless transition deliberately leaves `map_units` unchanged. Unknown Unit references or Units not in the destroyed collection are no-ops.
+`ScriptInterpreter.resurrectCommand` resolves a normal Unit and calls `GameStage.resurrectUnit:`. The stage method acts only when the Unit is in `destroyedUnits`; it then adds the Unit to `offStageUnits` and removes it from `destroyedUnits`. It does not add the Unit to `liveUnits` or `Map.unitList`. A subsequent `#appear` performs the separate off-stage → live transition and calls `Map.appearUnit:`. Unknown Unit references or Units not in the destroyed collection are no-ops.
 
 ### `#outburst $unit(name)`
 
