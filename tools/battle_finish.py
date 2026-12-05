@@ -82,6 +82,100 @@ class BattleFinishWillReport:
 
 
 @dataclass(frozen=True)
+class BattleFinishExperienceReport:
+    attacker_pilot_name: str | None
+    attacker_player_controlled: bool
+    opponent_countered: bool
+    counter_destroyed: bool | None
+    experience_before: int
+    experience_after: int
+    level_before: int | None
+    level_after: int | None
+    display_experience: int | None
+    experience_suppressed: bool
+
+
+def prepare_battle_finish_experience(
+    state: RuntimeState,
+    attacker_unit_name: str,
+    attack_result: AttackResult,
+    counter_result: AttackResult,
+) -> BattleFinishExperienceReport:
+    """Mirror Battle.finishBattle's player-Pilot XP transfer/display branch.
+
+    When the attacking Pilot is player-controlled and a counter result exists,
+    the counter result's experience and level words replace the main result's
+    words. If that counter result destroyed the attacking Unit, experience is
+    then set to -1 to suppress the FieldScreen.setExperience: animation.
+    A missing Pilot receives Objective-C nil-message behavior (not player
+    controlled). A known Pilot's unset BOOL is its native zero/default false.
+    This does not award Pilot experience; Battle.battleSceneFinished later
+    commits the selected AttackResult through applyAttackResult:by:target:.
+    """
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    if not isinstance(attack_result, AttackResult):
+        raise ValueError("Battle.attackResult is not a native AttackResult")
+    if not isinstance(counter_result, AttackResult):
+        raise ValueError("Battle.counterResult is not a native AttackResult")
+    attacker = state.units.get(attacker_unit_name)
+    if attacker is None:
+        raise ValueError(f"Battle.attackUnit {attacker_unit_name!r} is not loaded")
+
+    pilot: PilotState | None = None
+    if attacker.pilot_name is not None:
+        pilot = state.pilots.get(attacker.pilot_name)
+        if pilot is None:
+            raise ValueError(
+                f"attacking Unit {attacker_unit_name!r} references unloaded Pilot "
+                f"{attacker.pilot_name!r}"
+            )
+    player_controlled = pilot is not None and pilot.player_controlled is True
+    experience_before = _require_i32(
+        attack_result.experience, "Battle.attackResult.experience"
+    )
+    level_before = attack_result.level
+    countered = _require_i32(
+        counter_result.damage, "Battle.counterResult.damage / opponentCountered word"
+    ) >= 0
+    counter_destroyed: bool | None = None
+
+    if player_controlled:
+        if countered:
+            attack_result.experience = _require_i32(
+                counter_result.experience, "Battle.counterResult.experience"
+            )
+            attack_result.level = _require_i32(
+                counter_result.level, "Battle.counterResult.level"
+            )
+        if not isinstance(counter_result.destroyed, bool):
+            raise ValueError("Battle.counterResult.destroyed flag is unknown")
+        counter_destroyed = counter_result.destroyed
+        if counter_destroyed:
+            attack_result.experience = -1
+
+    experience_after = _require_i32(
+        attack_result.experience, "Battle.attackResult.experience after finish"
+    )
+    display = (
+        experience_after
+        if experience_after != -1 and experience_after > 0 else None
+    )
+    return BattleFinishExperienceReport(
+        attacker_pilot_name=pilot.name if pilot is not None else None,
+        attacker_player_controlled=player_controlled,
+        opponent_countered=countered,
+        counter_destroyed=counter_destroyed,
+        experience_before=experience_before,
+        experience_after=experience_after,
+        level_before=level_before,
+        level_after=attack_result.level,
+        display_experience=display,
+        experience_suppressed=experience_after == -1,
+    )
+
+
+@dataclass(frozen=True)
 class _PlannedTrigger:
     side: str
     unit_name: str
