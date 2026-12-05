@@ -198,6 +198,9 @@ class GameStageState:
     # from pending matches so a queued event can be flushed later.
     scene_event_queue: list[dict[str, object]] = field(default_factory=list)
     item_bag: list[str] = field(default_factory=list)
+    # Native GameStage.tempItemBag is a separate NSCountedSet; keep duplicates
+    # for consumables while preserving equipment uniqueness in the runtime helper.
+    temp_item_bag: list[str] = field(default_factory=list)
     active_unit: str | None = None
     active_weapon: int | None = None
     opponent_unit: str | None = None
