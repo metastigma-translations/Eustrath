@@ -2600,6 +2600,45 @@ class PrimaryBattleAttackCompositionTests(unittest.TestCase):
         self.assertIs(battle.counter_result, before[0])
         self.assertEqual((defender.ammo, defender.current_energy), before[1:])
 
+    def test_completed_primary_and_counter_calls_reach_finish_battle_after_scene_signal(self):
+        runtime, attacker, defender, _attacker_pilot = self.make_runtime()
+        defender.unit_info_name = "Tianerx Optimus"
+        resolve_unit_info(defender)
+        defender.weapon_info_set = "tianerx_optimus"
+        defender.num_weapons = 6
+        defender.attack_adjust = 11
+        defender.ammo = (4, 4, 4, 4, 4, -1)
+        defender.current_energy = 300
+        runtime.state.stage.opponent_unit = defender.name
+        runtime.state.stage.opponent_weapon = 0
+
+        primary = runtime.state.stage.battle
+        primary.attack_result = AttackResult(
+            damage=100, hp=2400, experience=50, level=11,
+            hit=True, critical=False, destroyed=False,
+        )
+        runtime.consume_primary_battle_weapon_resources()
+        counter = runtime.resolve_counter_battle_attack(
+            FieldTypeGrid("<counter-finalize>", 2, 1, (1, 1)),
+            hit_die_roll=0,
+            critical_die_roll=99,
+        )
+        self.assertIsNotNone(counter)
+        self.assertTrue(primary.counter_weapon_resources_consumed)
+        runtime.state.stage.turn_finished_condition_signaled = True
+        document = parse_scenario("<begin 1>\n<end 1>\n", "normal-counter-finish-turn")
+
+        finish = runtime.finish_turn_combat_branch(document)
+
+        self.assertIsNotNone(finish)
+        self.assertEqual(finish.branch.dispatch_selector, "finishBattle")
+        self.assertTrue(finish.resource_costs_verified)
+        self.assertIsNotNone(finish.battle_finish)
+        self.assertIn(
+            "finish_battle_completed_from_finish_turn",
+            [event["type"] for event in runtime.state.scene_events],
+        )
+
     def test_primary_attack_builder_rejects_area_weapon_before_mutating_battle(self):
         runtime, attacker, defender, pilot = self.make_runtime()
         runtime.state.stage.battle.attack_weapon = 5
