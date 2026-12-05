@@ -1,0 +1,149 @@
+from __future__ import annotations
+
+import unittest
+
+from tools.runtime_state import RuntimeState
+from tools.unit_info import UNIT_INFOS, find_unit_info
+from tools.unit_movement_stats import (
+    active_pp_level,
+    calculate_mobility,
+    calculate_movement_type,
+    calculate_unit_movement_stats,
+    resolve_unit_info,
+)
+
+
+class UnitMovementStatsTests(unittest.TestCase):
+    def test_extracts_all_43_native_unit_info_records(self):
+        self.assertEqual(len(UNIT_INFOS), 43)
+        huben = find_unit_info("Huben Draknir")
+        self.assertIsNotNone(huben)
+        self.assertEqual(
+            (
+                huben.max_hp, huben.max_energy, huben.armor, huben.barrier,
+                huben.power, huben.mobility, huben.movement_type,
+            ),
+            (2300, 140, 50, 150, 10, 6, 0),
+        )
+        scout = find_unit_info("Scout")
+        self.assertIsNotNone(scout)
+        self.assertEqual((scout.mobility, scout.movement_type), (6, 2))
+        self.assertIsNone(find_unit_info("Scout-1"))
+
+    def test_resolve_unit_info_seeds_base_stats_and_zero_upgrade(self):
+        state = RuntimeState()
+        unit = state.unit("Tianerx")
+        info = resolve_unit_info(unit)
+        self.assertEqual(info.index, 0)
+        self.assertEqual(unit.unit_info_index, 0)
+        self.assertEqual(unit.base_stats.max_hp, 2100)
+        self.assertEqual(unit.base_stats.max_energy, 150)
+        self.assertEqual(unit.base_stats.mobility, 7)
+        self.assertEqual(unit.base_movement_type, 1)
+        self.assertEqual(unit.upgrades.mobility, 0)
+
+    def test_mobility_combines_base_upgrade_and_active_pilot_pp_index_10(self):
+        state = RuntimeState()
+        unit = state.unit("Tianerx")
+        pilot = state.pilot("Luke")
+        unit.pilot_name = pilot.name
+        pilot.unit_name = unit.name
+        unit.upgrades.mobility = 2
+        levels = [0] * 15
+        flags = [0] * 15
+        levels[10] = 3
+        flags[10] = 1
+        pilot.pp_levels = tuple(levels)
+        pilot.pp_flags = tuple(flags)
+        pilot.all_pp_used = False
+
+        self.assertEqual(active_pp_level(state, "Luke", 10), 3)
+        self.assertEqual(calculate_mobility(state, "Tianerx"), 12)
+
+    def test_all_pp_used_clears_effective_pp_bonus(self):
+        state = RuntimeState()
+        unit = state.unit("Tianerx")
+        pilot = state.pilot("Luke")
+        unit.pilot_name = pilot.name
+        pilot.all_pp_used = True
+        self.assertEqual(calculate_mobility(state, "Tianerx"), 7)
+
+    def test_equipment_bonus_is_required_only_when_an_item_is_equipped(self):
+        state = RuntimeState()
+        unit = state.unit("Tianerx")
+        self.assertEqual(calculate_mobility(state, "Tianerx"), 7)
+
+        unit.equipped_item = "Mobility Chip"
+        with self.assertRaisesRegex(ValueError, "incrementForAbility:3 is not decoded"):
+            calculate_mobility(state, "Tianerx")
+
+        unit.equipped_item_mobility_increment = 4
+        self.assertEqual(calculate_mobility(state, "Tianerx"), 11)
+
+    def test_mobility_delegates_to_boss_and_detects_cycles(self):
+        state = RuntimeState()
+        boss = state.unit("Super Tianerx")
+        subordinate = state.unit("Tianerx")
+        subordinate.boss_unit_name = boss.name
+        self.assertEqual(calculate_mobility(state, subordinate.name), 8)
+
+        boss.boss_unit_name = subordinate.name
+        with self.assertRaisesRegex(ValueError, "bossUnit mobility cycle"):
+            calculate_mobility(state, subordinate.name)
+
+    def test_movement_type_uses_base_mode_and_active_pp_index_4(self):
+        state = RuntimeState()
+        unit = state.unit("Tianerx")  # base Hover = 1
+        pilot = state.pilot("Luke")
+        unit.pilot_name = pilot.name
+        pilot.all_pp_used = False
+        levels = [0] * 15
+        flags = [0] * 15
+        levels[4] = 2
+        flags[4] = 1
+        pilot.pp_levels = tuple(levels)
+        pilot.pp_flags = tuple(flags)
+        self.assertEqual(calculate_movement_type(state, unit.name), 2)
+
+        levels[4] = 1
+        pilot.pp_levels = tuple(levels)
+        self.assertEqual(calculate_movement_type(state, unit.name), 1)
+
+    def test_movement_type_as_boss_overrides_unit_info_and_pilot(self):
+        state = RuntimeState()
+        unit = state.unit("Tianerx")
+        unit.movement_type_as_boss = 0
+        self.assertEqual(calculate_movement_type(state, unit.name), 0)
+
+        unit.movement_type_as_boss = -1
+        self.assertEqual(calculate_movement_type(state, unit.name), 1)
+
+    def test_pp_arrays_are_validated_and_missing_active_data_fails_closed(self):
+        state = RuntimeState()
+        pilot = state.pilot("Luke")
+        pilot.all_pp_used = False
+        with self.assertRaisesRegex(ValueError, "no decoded PP"):
+            active_pp_level(state, "Luke", 4)
+
+        pilot.pp_levels = (0,) * 14
+        pilot.pp_flags = (0,) * 15
+        with self.assertRaisesRegex(ValueError, "15 values"):
+            active_pp_level(state, "Luke", 4)
+
+        with self.assertRaisesRegex(ValueError, "0..14"):
+            active_pp_level(state, "Luke", 15)
+
+    def test_unknown_unit_definition_is_not_guessed(self):
+        state = RuntimeState()
+        state.unit("Scout-1")
+        with self.assertRaisesRegex(ValueError, "no exact native UnitInfo"):
+            calculate_mobility(state, "Scout-1")
+
+    def test_combined_getter_returns_native_order(self):
+        state = RuntimeState()
+        unit = state.unit("HydroKnight")
+        self.assertEqual(calculate_unit_movement_stats(state, unit.name), (7, 0))
+
+
+if __name__ == "__main__":
+    unittest.main()
