@@ -58,9 +58,15 @@ The headless runner retains the parsed subject, predicate, optional object, targ
 
 The native binary assigns paired predicates `provokedwith=1`, `foughtwith=2`, `missed=3`, `attacked=4`, `killing=5`, and `killed=6`. Their collectors filter `eventSet` by condition ID and test the registered nouns with `Noun.matchesUnit:` before adding matching event objects to the `sceneEvents` queue. The native helper's argument order is non-intuitive: `GameEvent.subject` is tested against the callback's `object` Unit, and `GameEvent.object` against the callback's `subject` Unit. The headless `collect_pair_event(...)` API reproduces this matching and queue insertion for these paired predicates.
 
-The Noun matcher reproduces exact named units, pilot-on-unit references, `any-enemy` / `any-ally`, and `any-<model>` when the needed facts are available. The original `Unit.isEnemyUnit` treats an unpiloted unit as enemy and otherwise asks the mounted Pilot; `Pilot.isEnemy` returns `faction != 0`. Therefore a missing pilot faction causes a fail-closed error rather than an invented classification. `any-<model>` requires an explicit `UnitState.model_name`; ambiguous template-pilot references also fail closed. `all-enemy(s)` and `all-ally(ies)` return false in `Noun.matchesUnit:` and are handled by a separate `collectDestroyed` path, which is not yet implemented.
+The Noun matcher reproduces exact named units, pilot-on-unit references, `any-enemy` / `any-ally`, and `any-<model>` when the needed facts are available. The original `Unit.isEnemyUnit` treats an unpiloted unit as enemy and otherwise asks the mounted Pilot; `Pilot.isEnemy` returns `faction != 0`. Therefore a missing pilot faction causes a fail-closed error rather than an invented classification. `any-<model>` requires an explicit `UnitState.model_name`; the native `Unit.isSameModel:` comparison is case-sensitive. Ambiguous template-pilot references also fail closed. `all-enemy(s)` and `all-ally(ies)` return false in `Noun.matchesUnit:` and are handled by the separate destruction collector.
 
-This is only the native registration-to-queue matching step. The runner does **not** yet generate these callbacks from combat/movement, run `collectDestroyed`, evaluate `timeelapsed`, reproduce the special moved-region collector, flush `sceneEvents`, or execute `go N` target sections. Unknown predicate spellings such as `foughtwithdb` and the misspelled `isdestoryed` remain stored without being reinterpreted.
+The separate native collectors use condition IDs `moved=0`, `isdestroyed=7`, and `timeelapsed=8`. `collect_destroyed_events()` mirrors `GameStage.collectDestroyed`: exact and `any-*` unit nouns are checked against the caller-maintained `destroyed_units` collection, while `all-enemies` / `all-allies` are checked against the post-destruction `live_units` collection. The caller must update those collections first; the collector does not simulate damage, death, or unit removal. Missing unit records or unknown factions fail closed.
+
+`collect_moved_events(unit_name, to_cell)` mirrors the supported part of `GameStage.collectMovedWithUnit:toCell:`. It receives a resolved destination cell from the movement layer; it does not move units, calculate paths, or update map state. Registered unit/pilot nouns are matched against that Unit, and `$region(x y width height)` or `$pos(x y)` targets are checked against the cell. The native rectangle check includes its origin and excludes its maximum x/y edges; point targets require exact coordinate equality. The separate native `all-*` movement branch remains unsupported and raises rather than guessing.
+
+The timer remains deliberately unimplemented. `GameStage.timeElapsed` uses both `timeTick` and `stageTime` and calls `Unit.timeElapsed:` while updating the registered time noun. The exact arithmetic has not yet been reproduced, so the runtime does not assume that `$time(N)` means seconds, milliseconds, or a simple absolute timestamp. It is not sent through the pair-event matcher.
+
+These APIs perform only native registration-to-queue matching. They do not generate death or movement callbacks, flush `sceneEvents`, or execute `go N` target sections. Unknown predicate spellings such as `foughtwithdb` and the misspelled `isdestoryed` remain stored without being reinterpreted.
 
 ### `#endchat`
 
@@ -79,7 +85,7 @@ Use `--require-definitions` to refuse placeholder unit/pilot records. The JSON r
 
 ### Event matcher coverage and limits
 
-The event matcher has focused tests for exact unit references, mounted-pilot references, enemy/ally wildcards, model-name wildcards, native subject/object matching order, and de-duplicated queue insertion. It is an externally injected callback, not a combat simulator: a future battle/movement implementation must call it when the corresponding native event occurs. The six paired condition IDs are known from the original collector wrappers; `isdestroyed`, `timeelapsed`, and `moved` are deliberately excluded from this generic path.
+The 17 focused tests cover paired-event matching, exact/any/all destruction conditions, moved unit/pilot/model matching, region and point targets, native model case sensitivity, fail-closed unknown data, and queue de-duplication. The destruction and movement collectors consume externally updated state/callback inputs; they are not combat or movement simulators. `timeelapsed` remains excluded until the native timer arithmetic is reconstructed.
 
 ## Current tested Stage01 result
 
@@ -98,9 +104,9 @@ The section completes without structural/runtime diagnostics. It leaves 8 unit r
 ## Deliberately not executed yet
 
 - attribute-qualified and wildcard `#if` conditions;
-- destroyed/time/moved event collection, `sceneEvents` flushing, action dispatch, and `go N` target execution;
+- timeelapsed evaluation, `sceneEvents` flushing, action dispatch, and `go N` target execution;
 - `#move`, `#attack`, `#board`, `#dismount`, `#win`, and `#lose` gameplay effects;
 - attribute setter side effects (raw values are retained but not interpreted);
 - dialogue layout, image/audio playback, map collision, pathfinding, AI, damage, turn progression, and victory/defeat evaluation.
 
-Paired-event matching now covers the verified native Noun subset, but event-producing gameplay callbacks and the flush/action/target-section path still require additional reconstruction. Attribute predicates require the exact runtime-derived values and links; unit/pilot definitions remain absent from the archive. Unsupported active commands and conditions stop execution so later state cannot be mistaken for a faithful simulation.
+Paired, destruction, and movement registration collectors now cover the verified subsets, but event-producing gameplay callbacks, native timer arithmetic, and the flush/action/target-section path still require additional reconstruction. Attribute predicates require the exact runtime-derived values and links; unit/pilot definitions remain absent from the archive. Unsupported active commands and conditions stop execution so later state cannot be mistaken for a faithful simulation.
