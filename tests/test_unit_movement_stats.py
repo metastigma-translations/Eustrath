@@ -402,7 +402,7 @@ class UnitMovementStatsTests(unittest.TestCase):
             upgrade_status_with_consumable(state, "ScenarioAlias", 0)
         state.unit("Scout-1")
         with self.assertRaisesRegex(ValueError, "item_id"):
-            upgrade_status_with_consumable(state, "Scout-1", 99)
+            upgrade_status_with_consumable(state, "Scout-1", -1)
 
 
 
