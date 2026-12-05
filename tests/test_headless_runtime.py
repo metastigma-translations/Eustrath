@@ -182,7 +182,7 @@ class HeadlessRuntimeTests(unittest.TestCase):
         flushed = runtime.flush_scene_events(doc)
         self.assertTrue(flushed.completed, flushed.diagnostics)
         self.assertIn("branch_ran", runtime.state.flags)
-        self.assertNotIn("sys_preserveevent", runtime.state.flags)
+        self.assertIn("sys_preserveevent", runtime.state.flags)
         self.assertEqual(runtime.state.stage.event_set, [event])
 
     def test_stage_over_clears_scene_event_queue_without_dispatch(self):
