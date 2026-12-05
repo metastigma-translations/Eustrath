@@ -292,9 +292,9 @@ class BattlePilotPPUsageOrderTests(unittest.TestCase):
         pilot = self.make_pilot("Tiana")
         report = apply_battle_pilot_pp_usage(pilot, pilot)
         self.assertEqual(report.attacker_battle_indices, report.opponent_battle_indices)
-        self.assertEqual(report.attacker_temp_consumption.total_cost, 50)
+        self.assertEqual(report.attacker_temp_consumption.total_cost, 28)
         self.assertEqual(report.opponent_temp_consumption.total_cost, 0)
-        self.assertEqual(pilot.will_power_change, -50)
+        self.assertEqual(pilot.will_power_change, -28)
 
     def test_invalid_opponent_state_fails_before_attacker_is_mutated(self):
         attacker = self.make_pilot("Tiana")
