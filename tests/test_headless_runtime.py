@@ -374,6 +374,22 @@ class HeadlessRuntimeTests(unittest.TestCase):
                 hero.name, [1, 1], 2, 1
             )
 
+    def test_appear_mirrors_native_pilot_all_pp_used_array_changes(self):
+        runtime = HeadlessScenarioRuntime()
+        pilot = runtime.state.pilot("Luke")
+        pilot.pp_levels = tuple([9] + [4] * 14)
+        pilot.pp_flags = (1,) * 15
+        doc = parse_scenario(
+            "<begin 1>\\n#mount $unit(Hero) $pilot(Luke)\\n#appear $unit(Hero)\\n<end 1>\\n"
+        )
+        report = runtime.execute_section(doc, "1")
+        self.assertIsNone(report.stopped_at)
+        self.assertTrue(pilot.all_pp_used)
+        self.assertEqual(pilot.pp_levels[0], 0)
+        self.assertEqual(pilot.pp_levels[10], 4)
+        self.assertEqual(pilot.pp_flags[0], 1)
+        self.assertEqual(pilot.pp_flags[1:], (0,) * 14)
+
     def test_mount_seeds_exact_native_unit_info_before_refilling_hp(self):
         runtime = HeadlessScenarioRuntime()
         doc = parse_scenario(
