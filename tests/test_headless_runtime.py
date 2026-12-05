@@ -2073,13 +2073,12 @@ class BattleSceneFinishTransitionTests(unittest.TestCase):
         self.assertFalse(runtime.state.stage.turn_finished_condition_signaled)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
+class PlayATurnRuntimeWrapperTests(unittest.TestCase):
     def test_play_aturn_preparation_exposes_native_player_dispatch_request(self):
         runtime = HeadlessScenarioRuntime()
         unit = runtime.state.unit("Scout-1")
         pilot = runtime.state.pilot("Luke")
+        resolve_pilot_info(pilot)
         unit.pilot_name = pilot.name
         unit.base_stats.max_energy = 101
         unit.current_energy = 90
@@ -2102,11 +2101,129 @@ if __name__ == "__main__":
         self.assertFalse(runtime.state.stage.did_attack)
         self.assertFalse(runtime.state.stage.did_repair)
         self.assertFalse(runtime.state.stage.turn_finished_condition_signaled)
-        self.assertEqual(
-            runtime.state.scene_events[-1]["type"],
-            "native_turn_dispatch_requested",
-        )
-        self.assertEqual(
-            runtime.state.scene_events[-1]["selector"],
-            "startPlayerTurn",
-        )
+        self.assertEqual(runtime.state.scene_events[-1]["type"], "native_turn_dispatch_requested")
+        self.assertEqual(runtime.state.scene_events[-1]["selector"], "startPlayerTurn")
+
+
+class TurnResultPresentationRuntimeTests(unittest.TestCase):
+    def _runtime_with_pilot(self, pilot_name="Luke", will_power=160, pending=40):
+        runtime = HeadlessScenarioRuntime()
+        pilot = runtime.state.pilot(pilot_name)
+        resolve_pilot_info(pilot)
+        pilot.will_power = will_power
+        pilot.will_power_change = pending
+        unit = runtime.state.unit(f"Unit-{pilot_name}")
+        unit.pilot_name = pilot.name
+        runtime.state.stage.live_units = [unit.name]
+        return runtime, unit, pilot
+
+    def test_show_turn_results_commits_clamped_will_and_records_only_real_display_change(self):
+        runtime, unit, pilot = self._runtime_with_pilot(will_power=160, pending=40)
+        runtime.prepare_waiting_user_touch()
+
+        report = runtime.show_turn_results()
+
+        self.assertEqual(pilot.will_power, 180)
+        self.assertEqual(pilot.will_power_change, 0)
+        self.assertEqual(report.flushed[0].report.displayed_change, 20)
+        self.assertEqual(report.display_requests, (unit.name,))
+        types = [event["type"] for event in runtime.state.scene_events]
+        self.assertLess(types.index("pilot_will_power_flushed"), types.index("unit_will_power_display_requested"))
+        self.assertLess(types.index("unit_will_power_display_requested"), types.index("turn_results_screen_show_requested"))
+        self.assertTrue(runtime.state.stage.turn_results_shown)
+
+    def test_special_pilot_pending_will_is_cleared_without_display(self):
+        runtime, unit, pilot = self._runtime_with_pilot("Ascard", will_power=150, pending=70)
+        runtime.prepare_waiting_user_touch()
+
+        report = runtime.show_turn_results()
+
+        self.assertEqual(pilot.will_power, 150)
+        self.assertEqual(pilot.will_power_change, 0)
+        self.assertEqual(report.flushed[0].report.displayed_change, 0)
+        self.assertEqual(report.display_requests, ())
+        self.assertFalse(any(
+            event.get("type") == "unit_will_power_display_requested"
+            for event in runtime.state.scene_events
+        ))
+
+    def test_turn_presentation_waits_for_touch_then_hides_stops_music_and_flushes_events(self):
+        runtime, _unit, pilot = self._runtime_with_pilot(will_power=120, pending=15)
+        runtime.prepare_waiting_user_touch()
+        runtime.show_turn_results()
+        event = {
+            "source_line": 99,
+            "predicate": "timeelapsed",
+            "condition_id": 5,
+            "subject": {"kind": "unit", "value": "Unit-Luke"},
+            "object": None,
+            "action": 1,
+            "argument": "post_turn_flushed",
+            "target_section": None,
+        }
+        runtime.state.stage.event_set.append(event)
+        runtime.state.stage.scene_event_queue.append(event)
+        document = parse_scenario("<begin 1>\\n#endchat\\n<end 1>\\n", "turn-results-test")
+
+        waiting = runtime.finish_turn_presentation(document)
+
+        self.assertIsNone(waiting)
+        self.assertEqual(runtime.state.stage.scene_event_queue, [event])
+        self.assertFalse(runtime.state.stage.turn_presentation_completed)
+        self.assertFalse(any(
+            item.get("type") == "battle_music_stop_requested"
+            for item in runtime.state.scene_events
+        ))
+
+        runtime.signal_user_touch()
+        self.assertTrue(runtime.wait_for_user_touch())
+        report = runtime.finish_turn_presentation(document)
+
+        self.assertIsNotNone(report)
+        self.assertEqual(report.hidden_units, ("Unit-Luke",))
+        self.assertTrue(report.battle_screen_cleared)
+        self.assertTrue(report.battle_music_stop_requested)
+        self.assertTrue(report.event_flush.completed)
+        self.assertEqual(runtime.state.stage.scene_event_queue, [])
+        self.assertIn("post_turn_flushed", runtime.state.flags)
+        self.assertEqual(pilot.will_power_change, 0)
+        events = [item["type"] for item in runtime.state.scene_events]
+        hide_index = events.index("turn_result_screen_hide_requested")
+        clear_index = events.index("turn_result_battle_reference_clear_requested")
+        music_index = events.index("battle_music_stop_requested")
+        dispatch_index = events.index("event_dispatched")
+        complete_index = events.index("turn_presentation_completed")
+        self.assertLess(hide_index, clear_index)
+        self.assertLess(clear_index, music_index)
+        self.assertLess(music_index, dispatch_index)
+        self.assertLess(dispatch_index, complete_index)
+        self.assertTrue(runtime.state.stage.turn_presentation_completed)
+
+    def test_touch_signal_requires_prepared_wait_and_displayed_results(self):
+        runtime = HeadlessScenarioRuntime()
+        with self.assertRaisesRegex(ValueError, "prepareWaitingUserTouch"):
+            runtime.signal_user_touch()
+
+        runtime.prepare_waiting_user_touch()
+        with self.assertRaisesRegex(ValueError, "showTurnResults"):
+            runtime.signal_user_touch()
+
+    def test_show_turn_results_requires_prepared_user_touch_condition(self):
+        runtime = HeadlessScenarioRuntime()
+        with self.assertRaisesRegex(ValueError, "prepareWaitingUserTouch"):
+            runtime.show_turn_results()
+
+    def test_completed_presentation_cannot_be_replayed(self):
+        runtime = HeadlessScenarioRuntime()
+        runtime.prepare_waiting_user_touch()
+        runtime.show_turn_results()
+        runtime.signal_user_touch()
+        document = parse_scenario("<begin 1>\\n#endchat\\n<end 1>\\n", "turn-results-empty")
+        runtime.finish_turn_presentation(document)
+
+        with self.assertRaisesRegex(ValueError, "already completed"):
+            runtime.finish_turn_presentation(document)
+
+
+if __name__ == "__main__":
+    unittest.main()
