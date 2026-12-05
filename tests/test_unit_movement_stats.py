@@ -158,8 +158,6 @@ class UnitMovementStatsTests(unittest.TestCase):
         self.assertIsNone(unit.equipped_item)
 
     def test_mobility_combines_base_upgrade_and_active_pilot_pp_index_10(self):
-
-    def test_mobility_combines_base_upgrade_and_active_pilot_pp_index_10(self):
         state = RuntimeState()
         unit = state.unit("Tianerx")
         pilot = state.pilot("Luke")

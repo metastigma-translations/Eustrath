@@ -659,8 +659,6 @@ class HeadlessRuntimeTests(unittest.TestCase):
         )
 
     def test_require_definitions_accepts_embedded_native_unit_and_pilot_records(self):
-
-    def test_require_definitions_accepts_embedded_native_unit_and_pilot_records(self):
         runtime = HeadlessScenarioRuntime(allow_placeholders=False)
         doc = parse_scenario(
             "<begin 1>\n"

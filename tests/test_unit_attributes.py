@@ -61,8 +61,6 @@ class UnitAttributeTests(unittest.TestCase):
         self.assertEqual(unit.current_hp, 2980)
 
     def test_upgrade_attributes_add_and_clamp_at_zero(self):
-
-    def test_upgrade_attributes_add_and_clamp_at_zero(self):
         state, unit = self.make_unit()
         for name in ("mobility", "armor", "barrier", "power"):
             self.assertTrue(apply_unit_attribute(state, unit, name, "5"))
