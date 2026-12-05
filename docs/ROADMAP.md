@@ -48,6 +48,7 @@
 - [x] Extract 43 native UnitInfo records and 29 named item ability increments; derive all six Unit combat stats and movement getters using native UnitUpgrade, pilot level/PP, equipment ability increments, mechanical-unit rules, and boss delegation.
 - [x] Reconstruct verified #upgrade / #enhance UnitInfo-adjacent-record transitions while preserving scenario instance names.
 - [x] Reconstruct #optimus as its separate Tianerx Optimus UnitInfo pointer and six-WeaponInfo transition, including powerUp=3 and the native ammo-prefix copy.
+- [x] Extract all 43 native Unit.upgradeLimit rows and the separate powerUp=3 Optimus limit; reproduce Unit.upgradeStatusWithConsumable: as a non-mutating six-field preview capped by the native limits.
 - [x] Extract 34 native PilotInfo records, all nine PilotAbility values, and the complete 34 × 15 × 5 PP threshold table; initialize known scenario pilots and recalculate PP values on `ablevel`.
 - [x] Extract the 37 native `DLFieldInfoTable` terrain records, map their two-character short codes to fieldType IDs, and wire the Walk/Hover/Fly cost columns into the mobility-map builder.
 - [ ] Reconstruct remaining map collision/terrain constraints and integrate the complete route builder with gameplay.

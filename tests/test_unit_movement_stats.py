@@ -336,5 +336,74 @@ class UnitMovementStatsTests(unittest.TestCase):
         self.assertEqual(calculate_unit_movement_stats(state, unit.name), (7, 0))
 
 
+    def test_extracts_all_43_native_unit_upgrade_limit_rows(self):
+        from tools.unit_upgrade_limits import UNIT_UPGRADE_LIMITS, OPTIMUS_UNIT_UPGRADE_LIMIT
+
+        self.assertEqual(len(UNIT_UPGRADE_LIMITS), 43)
+        self.assertEqual(UNIT_UPGRADE_LIMITS[0], (2500, 50, 100, 250, 25, 5))
+        self.assertEqual(UNIT_UPGRADE_LIMITS[2], (1000, 30, 50, 100, 10, 5))
+        self.assertEqual(UNIT_UPGRADE_LIMITS[16], (4000, 200, 0, 400, 40, 5))
+        self.assertEqual(UNIT_UPGRADE_LIMITS[42], (2000, 200, 400, 200, 20, 5))
+        self.assertEqual(OPTIMUS_UNIT_UPGRADE_LIMIT, (3000, 100, 100, 300, 30, 5))
+
+    def test_unit_upgrade_limit_uses_native_unit_id_and_optimus_powerup(self):
+        from tools.unit_upgrade_limits import unit_upgrade_limit, OPTIMUS_UNIT_UPGRADE_LIMIT
+
+        state = RuntimeState()
+        state.unit("Tianerx")
+        self.assertEqual(unit_upgrade_limit(state, "Tianerx"), (2500, 50, 100, 250, 25, 5))
+        optimus = state.unit("Tianerx")
+        optimus.unit_info_name = "Tianerx Optimus"
+        optimus.power_up = 3
+        self.assertEqual(unit_upgrade_limit(state, "Tianerx"), OPTIMUS_UNIT_UPGRADE_LIMIT)
+
+    def test_upgrade_status_with_consumable_clamps_each_upgrade_to_native_limit(self):
+        from tools.unit_upgrade_limits import upgrade_status_with_consumable
+
+        state = RuntimeState()
+        unit = state.unit("Tianerx")
+        unit.upgrades.max_hp = 2490
+        unit.upgrades.max_energy = 49
+        unit.upgrades.armor = 99
+        unit.upgrades.barrier = 249
+        unit.upgrades.power = 24
+        unit.upgrades.mobility = 4
+
+        preview = upgrade_status_with_consumable(state, unit.name, 29)
+        self.assertEqual(
+            (preview.max_hp, preview.max_energy, preview.armor,
+             preview.barrier, preview.power, preview.mobility),
+            (2500, 50, 100, 250, 25, 5),
+        )
+        self.assertEqual(unit.upgrades.max_hp, 2490)
+        self.assertEqual(unit.upgrades.mobility, 4)
+
+    def test_upgrade_status_with_consumable_uses_optimus_limit_for_powerup_three(self):
+        from tools.unit_upgrade_limits import upgrade_status_with_consumable
+
+        state = RuntimeState()
+        unit = state.unit("Tianerx")
+        unit.unit_info_name = "Tianerx Optimus"
+        unit.power_up = 3
+        preview = upgrade_status_with_consumable(state, unit.name, 29)
+        self.assertEqual(
+            (preview.max_hp, preview.max_energy, preview.armor,
+             preview.barrier, preview.power, preview.mobility),
+            (250, 50, 100, 150, 10, 1),
+        )
+
+    def test_upgrade_status_with_consumable_rejects_unknown_units_and_items(self):
+        from tools.unit_upgrade_limits import upgrade_status_with_consumable
+
+        state = RuntimeState()
+        state.unit("ScenarioAlias")
+        with self.assertRaisesRegex(ValueError, "no native UnitInfo"):
+            upgrade_status_with_consumable(state, "ScenarioAlias", 0)
+        state.unit("Scout-1")
+        with self.assertRaisesRegex(ValueError, "item_id"):
+            upgrade_status_with_consumable(state, "Scout-1", 99)
+
+
+
 if __name__ == "__main__":
     unittest.main()

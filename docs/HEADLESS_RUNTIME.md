@@ -28,6 +28,14 @@ The native `Unit.reset` method has additional effects that are not fully reconst
 
 The native `ScriptInterpreter.setCommand` routes position, attribute and item references to `Unit.setCellPositionValue:`, `Unit.setAttribute:value:withInterpreter:`, and `Unit.storeItem:`. The headless runner applies positions and stores item references separately from equipment. Known scenario item names are resolved through `tools/item_info.py` to their native ItemInfo IDs (for example, `Fire Jewel` → item ID 2), retained as `stored_item_id`, and left distinct from `equipped_item`; a stored reference is not silently treated as an equipped item or granted equipment bonuses. `tools/unit_attributes.py` implements the verified setter paths for `maxhp`, `hp`, `maxen`, `mobility`, `armor`, `barrier`, `power`, `wpower`, `actcount`, `will`, `abwill`, `ablevel`, `attackpreference`, `attacktype`, `side`, `control`, `movepattern`, `bossunit`, `minhp`, and `repairmodule`. Native `maxhp` changes `UnitUpgrade.maxHP` and refills through the derived `Unit.maxHP` getter; it does not rewrite `UnitInfo.maxHP`. Native `hp` assigns the supplied current-HP value directly rather than applying a delta or clamping inside `Unit.adjustHP:`. Every assignment is also retained verbatim in `script_attributes`; unsupported attributes remain raw and cause the corresponding `#set` record to be reported as partial.
 
+### Consumable upgrade limits
+
+`Unit.upgradeLimit` is a six-integer table indexed by the resolved `UnitInfo.unitId`. All 43 rows are extracted into `tools/unit_upgrade_limits.py` in native `UnitUpgrade` field order: maxHP, maxEnergy, armor, barrier, power, mobility. When `powerUp == 3`, the getter uses a separate fixed Optimus limit vector `(3000, 100, 100, 300, 30, 5)`.
+
+`Unit.upgradeStatusWithConsumable:` returns a preview structure. For each field it computes `min(current UnitUpgrade + Item.incrementForAbility:, Unit.upgradeLimit)`; ability IDs are applied in this order: maxHP 5, maxEnergy 6, armor 0, barrier 1, power 2, mobility 3. The headless helper `upgrade_status_with_consumable(...)` reproduces this calculation but deliberately does not consume an item or commit the returned values to UnitUpgrade; the game action/call site that commits the preview has not yet been reconstructed.
+
+## Native Unit stats and story transformations
+
 ## Native Unit stats and story transformations
 
 The six UnitUpgrade integers are ordered maxHP, maxEnergy, armor, barrier, power, and mobility. Unit.initWithIndex: zeroes the full 0x18-byte structure and initializes powerUp to 0. The adjustMaxHP:, adjustMaxEnergy:, adjustArmor:, adjustBarrier:, adjustPower:, and adjustMobility: methods add to the corresponding upgrade slot and clamp that slot at zero.
