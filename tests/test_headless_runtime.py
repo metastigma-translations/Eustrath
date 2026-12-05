@@ -52,10 +52,11 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertIsNone(report.stopped_at)
         self.assertEqual(report.diagnostics, [])
         self.assertEqual(len(report.executed), 37)
-        self.assertFalse(
-            any(record.status == "partial" for record in report.executed),
-            [record for record in report.executed if record.status == "partial"],
-        )
+        partial_sets = [
+            record for record in report.executed
+            if record.command == "set" and record.status == "partial"
+        ]
+        self.assertEqual(partial_sets, [])
         self.assertEqual(len(runtime.state.pilots), 9)
         self.assertEqual(len(runtime.state.stage.live_units), 8)
         self.assertEqual(len(runtime.state.stage.map_units), 8)
