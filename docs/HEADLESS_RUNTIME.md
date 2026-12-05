@@ -53,6 +53,14 @@ The #upgrade and #enhance commands reproduce the verified adjacent-record transf
 
 The #optimus command is reconstructed from its separate ARMv7 path and static data. It accepts a UnitInfo unitId of 0 or 1, switches UnitInfo to a separate static Tianerx Optimus record (7,000 HP, 300 energy, 150 armor, 700 barrier, 40 power, 9 mobility, Fly), sets powerUp=3 and numWeapons=6, assigns the native six-entry WeaponInfo table, and copies each WeaponInfo +0x24 value into the active ammo prefix. This is separate from the sequential #upgrade/#enhance table. Sprite/weapon presentation and battle behavior remain outside headless scope, so the state mutation is marked partial.
 
+### `#dismount $pilot(name)`
+
+`ScriptInterpreter.dismountCommand` resolves a normal Pilot and calls `GameStage.dismountPilot:`, which calls `Pilot.dismount`. The native Pilot method clears the reciprocal `Unit.pilot` link when the Unit's primary pilot is the caller; otherwise it clears `Unit.passenger` when that is the caller. It then clears `Pilot.unit`. The headless operation preserves this exact primary-pilot/passenger distinction and does not change ally/departed rosters.
+
+### `#resurrect $unit(name)`
+
+`ScriptInterpreter.resurrectCommand` resolves a normal Unit and calls `GameStage.resurrectUnit:`. The stage method acts only when the Unit is in `destroyedUnits`; it then adds the Unit to `liveUnits` and removes it from `destroyedUnits`. This recovered method does not add the Unit to `Map.unitList`, so the headless transition deliberately leaves `map_units` unchanged. Unknown Unit references or Units not in the destroyed collection are no-ops.
+
 ### `#outburst $unit(name)`
 
 `ScriptInterpreter.outburstCommand` resolves a normal Unit and calls `GameStage.unitOutburst:`. The stage method checks the Unit against its map's `unitList`; only a Unit already attached to the map receives `Unit.doOutburst`. That method makes the Unit visible, requests effect ID 20, waits for the effect, and sends `setOutburst:YES` to the mounted Pilot. The headless implementation mirrors the visibility and Pilot outburst state and records the effect request. It does not render the effect or perform the native wait. An unpiloted Unit still becomes visible and requests the effect; the Objective-C nil-message to Pilot is a no-op.
