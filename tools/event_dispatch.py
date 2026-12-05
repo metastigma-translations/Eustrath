@@ -1,10 +1,9 @@
 """Evidence-backed registration matching for #when event collectors.
 
 Paired predicates mirror GameStage.collectEventsWithCondition:unit:unit: and
-...:subject:object:. Destruction and movement use their separate native
-collectors and accept already-updated state / an injected movement callback.
-The timer's Unit.timeElapsed: arithmetic is intentionally not simulated yet.
-None of the collectors flush sceneEvents or execute a target section.
+...:subject:object:. Destruction, movement, and time use separate native
+collectors; movement and time consume externally supplied callbacks/deltas.
+Collectors queue matches but never flush sceneEvents or execute target sections.
 """
 from __future__ import annotations
 
@@ -238,6 +237,45 @@ def _movement_target_matches(target: dict[str, Any], cell: tuple[int, int]) -> b
         raise UnsupportedEventMatch(f"unsupported moved target noun ${kind}(...)")
     raise UnsupportedEventMatch("moved target noun is missing its kind")
 
+
+def collect_timeelapsed_events(state: RuntimeState, time_tick: float) -> list[dict[str, object]]:
+    """Apply one native GameStage.timeElapsed delta to registered $time values.
+
+    The native method reads GameStage.timeTick, subtracts it from each time
+    noun's current value, writes the remaining value back, and queues events
+    whose value reaches zero or below. The caller supplies the measured delta;
+    this function does not advance clocks, flush sceneEvents, or run go N.
+    """
+    import math
+
+    try:
+        delta = float(time_tick)
+    except (TypeError, ValueError) as exc:
+        raise UnsupportedEventMatch("timeTick must be a finite non-negative number") from exc
+    if not math.isfinite(delta) or delta < 0:
+        raise UnsupportedEventMatch("timeTick must be a finite non-negative number")
+
+    matches: list[dict[str, object]] = []
+    for event in state.stage.event_set:
+        if event.get("condition_id") != EVENT_CONDITION_IDS["timeelapsed"]:
+            continue
+        subject = _event_noun(event, "subject", "timeelapsed")
+        if subject.get("kind") != "time":
+            raise UnsupportedEventMatch(f"timeelapsed event at line {event.get('source_line')} must have a $time(...) subject")
+        value = subject.get("value")
+        if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+            raise UnsupportedEventMatch("$time(...) value must be numeric")
+        try:
+            remaining = float(value) - delta
+        except ValueError as exc:
+            raise UnsupportedEventMatch("$time(...) value must be numeric") from exc
+        if not math.isfinite(remaining):
+            raise UnsupportedEventMatch("$time(...) value must be finite")
+        # Native Noun.setValue: stores the updated remaining numeric value.
+        subject["value"] = remaining
+        if remaining <= 0:
+            matches.append(event)
+    return _queue_events(state, "timeelapsed", matches)
 
 def collect_moved_events(state: RuntimeState, unit_name: str,
                          to_cell: tuple[int, int] | list[int] | Position) -> list[dict[str, object]]:
