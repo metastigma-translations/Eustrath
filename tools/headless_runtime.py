@@ -875,15 +875,16 @@ class HeadlessScenarioRuntime:
             return "unit is not in destroyedUnits; native collection transition skipped"
 
         _remove(self.state.stage.destroyed_units, unit_name)
-        _append_unique(self.state.stage.live_units, unit_name)
+        _append_unique(self.state.stage.off_stage_units, unit_name)
         self.state.scene_events.append({
             "type": "unit_resurrected",
             "unit": unit_name,
             "removed_from_destroyed_units": True,
-            "added_to_live_units": True,
+            "added_to_off_stage_units": True,
+            "live_units_changed": False,
             "map_unit_list_changed": False,
         })
-        return "removed from destroyedUnits and added to liveUnits"
+        return "removed from destroyedUnits and added to offStageUnits; #appear is still required"
 
     def _apply_outburst(self, unit_name: str) -> str:
         """Mirror GameStage.unitOutburst: and the logical Unit.doOutburst effects."""
