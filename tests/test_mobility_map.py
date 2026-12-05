@@ -2,6 +2,13 @@ from __future__ import annotations
 
 import unittest
 
+from tools.field_info import (
+    FIELD_MOVEMENT_COSTS,
+    FIELD_TYPE_BY_SHORT_NAME,
+    FIELD_TYPES,
+    MOVEMENT_TYPES,
+    field_type_id,
+)
 from tools.mobility_map import build_mobility_map
 from tools.movement_path import reconstruct_backpointer_path
 from tools.runtime_state import Position
@@ -9,13 +16,24 @@ from tools.runtime_state import Position
 
 class MobilityMapTests(unittest.TestCase):
     @staticmethod
-    def costs(value: int) -> dict[int, tuple[int, ...]]:
-        return {0: (value,) * 16}
+    def costs(value: int) -> dict[int, tuple[int, int, int]]:
+        return {0: (value, value, value)}
 
-    def test_native_mobility_budget_is_unit_mobility_plus_one(self):
+    def test_native_field_table_has_37_types_and_three_movement_modes(self):
+        self.assertEqual(len(FIELD_TYPES), 37)
+        self.assertEqual(MOVEMENT_TYPES, ("Walk", "Hover", "Fly"))
+        self.assertEqual(field_type_id("pl"), 1)
+        self.assertEqual(FIELD_TYPE_BY_SHORT_NAME["cf"], 29)
+        self.assertEqual(FIELD_MOVEMENT_COSTS[1], (1, 1, 1))
+        self.assertEqual(FIELD_MOVEMENT_COSTS[field_type_id("cf")], (128, 128, 1))
+        self.assertEqual(FIELD_MOVEMENT_COSTS[field_type_id("w2")], (128, 3, 1))
+        self.assertEqual(FIELD_TYPES[7].display_name, "Lake, shallow")
+        self.assertEqual(FIELD_TYPES[16].display_name, "Fortress Area")
+
+    def test_native_costs_drive_mobility_without_injected_table(self):
+        # Plain is fieldType 1; Walk costs one point per entered cell.
         result = build_mobility_map(
-            [0, 0, 0], 3, 1, (0, 0), mobility=2, movement_type=0,
-            terrain_costs=self.costs(1),
+            [1, 1, 1], 3, 1, (0, 0), mobility=2, movement_type=0,
         )
         self.assertEqual(result.cell_mobility, (3, 2, 1))
         self.assertEqual(result.backpointers, bytes([1, 2, 2]))
@@ -34,7 +52,7 @@ class MobilityMapTests(unittest.TestCase):
         for start, destination, expected_code in cases:
             with self.subTest(start=start, destination=destination):
                 result = build_mobility_map(
-                    [0] * 9, 3, 3, start, mobility=1, movement_type=0,
+                    [1] * 9, 3, 3, start, mobility=1, movement_type=0,
                     terrain_costs=self.costs(1),
                 )
                 destination_index = destination[1] * 3 + destination[0]
@@ -46,22 +64,24 @@ class MobilityMapTests(unittest.TestCase):
                     [Position(*destination)],
                 )
 
-    def test_movement_type_selects_its_own_cost_column(self):
-        row = [9] * 16
-        row[3] = 1
-        result = build_mobility_map(
-            [0, 0], 2, 1, (0, 0), mobility=1, movement_type=3,
+    def test_movement_type_selects_walk_hover_or_fly_cost(self):
+        row = (9, 1, 2)
+        walk = build_mobility_map(
+            [0, 0], 2, 1, (0, 0), mobility=1, movement_type=0,
             terrain_costs={0: row},
         )
-        self.assertTrue(result.can_reach((1, 0)))
-        self.assertEqual(result.remaining_at((1, 0)), 1)
-
-        row[4] = 2
-        blocked = build_mobility_map(
-            [0, 0], 2, 1, (0, 0), mobility=1, movement_type=4,
+        hover = build_mobility_map(
+            [0, 0], 2, 1, (0, 0), mobility=1, movement_type=1,
             terrain_costs={0: row},
         )
-        self.assertFalse(blocked.can_reach((1, 0)))
+        fly = build_mobility_map(
+            [0, 0], 2, 1, (0, 0), mobility=1, movement_type=2,
+            terrain_costs={0: row},
+        )
+        self.assertFalse(walk.can_reach((1, 0)))
+        self.assertTrue(hover.can_reach((1, 0)))
+        self.assertEqual(hover.remaining_at((1, 0)), 1)
+        self.assertFalse(fly.can_reach((1, 0)))
 
     def test_occupied_cells_use_native_fixed_cost_36(self):
         unreach = build_mobility_map(
@@ -92,12 +112,14 @@ class MobilityMapTests(unittest.TestCase):
     def test_requires_exact_cost_rows_and_valid_dimensions(self):
         with self.assertRaisesRegex(ValueError, "missing terrain cost row"):
             build_mobility_map([7, 7], 2, 1, (0, 0), 1, 0, self.costs(1))
-        with self.assertRaisesRegex(ValueError, "16"):
+        with self.assertRaisesRegex(ValueError, "3 entries"):
             build_mobility_map([0, 0], 2, 1, (0, 0), 1, 0, {0: [1]})
         with self.assertRaisesRegex(ValueError, "movement_type"):
-            build_mobility_map([0], 1, 1, (0, 0), 1, 16, self.costs(1))
+            build_mobility_map([0], 1, 1, (0, 0), 1, 3, self.costs(1))
         with self.assertRaisesRegex(ValueError, "terrain grid"):
             build_mobility_map([0], 2, 1, (0, 0), 1, 0, self.costs(1))
+        with self.assertRaisesRegex(ValueError, "unknown native field"):
+            field_type_id("??")
 
 
 if __name__ == "__main__":
