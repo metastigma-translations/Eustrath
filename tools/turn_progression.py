@@ -233,6 +233,7 @@ def apply_finish_turn_unit_effects(state: RuntimeState) -> FinishTurnUnitEffects
 
     Turn-result presentation, the user-touch wait, music shutdown, and scene
     event flushing are separate finishTurn responsibilities.
+    """
 
     stage = state.stage
     active_name = stage.active_unit
