@@ -292,6 +292,14 @@ The native method starts at ARMv7 `0xbc7c` and sends `clearPPFlags:count:` with 
 
 `pilot_battle_pp_used(...)` mirrors this leaf using `PILOT_BATTLE_PP_USED_INDICES`; `clear_pilot_pp_flags(...)` validates the complete flag array and index vector before mutation. Three focused tests cover the exact slot vector, preservation of PP levels and untouched flags, and fail-closed malformed input. This helper is not yet invoked by a full headless `Battle.finishBattle` operation.
 
+### Native temporary action PP cleanup: `Pilot.consumeTempActPPsCost`
+
+The native loop starts at ARMv7 `0xbd10`. It visits all 15 indices in order. When `ppFlag[index]` is nonzero and the signed `ppLevel[index]` byte is zero, it obtains `+[Pilot abilityCost:](index)`, adds the negative cost to `Pilot.willPowerChange`, and writes the zero PP-level byte back into that PP flag. A nonzero PP level leaves the corresponding flag and pending will unchanged. The `+[Pilot abilityCost:]` implementation at `0xb730` indexes the 15-entry table at data address `0x8d9cc`, reading the 32-bit cost at record offset `+0x08`; extracted costs by index are `[1, 1, 2, 2, 2, 5, 3, 4, 3, 2, 2, 5, 4, 9, 5]`.
+
+`pilot_consume_temp_act_pps_cost(...)` mirrors this behavior; `pilot_ability_cost(...)` exposes the validated table lookup. The composed `apply_battle_pilot_pp_usage(attacker_pilot, opponent_pilot)` reproduces the four calls at `0x27c24..0x27c70`: `battlePPUsed` on attacker then opponent, followed by `consumeTempActPPsCost` on attacker then opponent. Nil Pilot messages are no-ops, and both Pilot records are prevalidated before state mutation. Nine focused tests cover the ability-cost table, conditional slot consumption, preserved active PP, nil Pilot, shared-Pilot idempotence, call ordering and fail-closed input.
+
+**Boundary:** this implements only the PP cleanup tail inside `Battle.finishBattle`. The earlier destruction/event/experience/temp-item/will work and the later `GameStage` turn signaling are still separate and not yet composed into a complete finishBattle operation.
+
 **Boundary:** this closes only the result-consumer call order after the battle scene. The earlier `Battle.finishBattle` event collection, Pilot experience display, temp item/will updates, PP use and temporary action-PP consumption are not yet reconstructed as one operation; neither is scenario `#attack` integration.
 
 ### Native effective Pilot PP
