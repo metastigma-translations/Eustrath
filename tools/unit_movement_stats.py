@@ -1,6 +1,7 @@
 """Derived Unit.mobility and Unit.movementType getters from ARMv7 code."""
 from __future__ import annotations
 
+from tools.item_info import find_item_info, item_increment_for_ability
 from tools.runtime_state import RuntimeState, UnitState
 from tools.unit_info import UnitInfo, find_unit_info
 
@@ -64,6 +65,41 @@ def resolve_unit_info(unit: UnitState) -> UnitInfo:
     return info
 
 
+def _equipped_item_id(unit: UnitState) -> int | None:
+    item_id = unit.equipped_item_id
+    info = find_item_info(unit.equipped_item) if unit.equipped_item is not None else None
+    if item_id is not None:
+        if isinstance(item_id, bool) or not isinstance(item_id, int) or item_id < 0:
+            raise ValueError(f"unit {unit.name!r} equipped_item_id must be a non-negative integer")
+        if info is not None and info.item_id != item_id:
+            raise ValueError(
+                f"unit {unit.name!r} equipped item name/id disagree: "
+                f"{unit.equipped_item!r} vs {item_id}"
+            )
+        if unit.equipped_item is not None and info is None and item_id != 29:
+            raise ValueError(
+                f"unit {unit.name!r} equipped item {unit.equipped_item!r} "
+                "does not match the decoded native item table"
+            )
+        return item_id
+    if unit.equipped_item is None:
+        return None
+    if info is None:
+        raise ValueError(
+            f"unit {unit.name!r} equipped item {unit.equipped_item!r} "
+            "does not match the decoded native item table"
+        )
+    unit.equipped_item_id = info.item_id
+    return info.item_id
+
+
+def _equipment_increment(unit: UnitState, ability_id: int) -> int:
+    item_id = _equipped_item_id(unit)
+    if item_id is None:
+        return 0
+    return item_increment_for_ability(item_id, ability_id)
+
+
 def _calculate_mobility(
     state: RuntimeState,
     unit: UnitState,
@@ -87,15 +123,15 @@ def _calculate_mobility(
         if base is None or upgrade is None:
             raise ValueError(f"unit {unit.name!r} mobility inputs are incomplete")
 
-        if unit.equipped_item is None:
+        if unit.equipped_item is None and unit.equipped_item_id is None:
             equipment_increment = 0
-        elif unit.equipped_item_mobility_increment is None:
-            raise ValueError(
-                f"unit {unit.name!r} has equipped item {unit.equipped_item!r}, "
-                "but Item.incrementForAbility:3 is not decoded"
-            )
         else:
-            equipment_increment = unit.equipped_item_mobility_increment
+            try:
+                equipment_increment = _equipment_increment(unit, 3)
+            except ValueError:
+                if unit.equipped_item_mobility_increment is None:
+                    raise
+                equipment_increment = unit.equipped_item_mobility_increment
 
         pilot_increment = 0
         if unit.pilot_name is not None:
@@ -107,7 +143,7 @@ def _calculate_mobility(
 
 
 def calculate_mobility(state: RuntimeState, unit_name: str) -> int:
-    """Mirror Unit.mobility, including boss delegation and additive bonuses."""
+    """Mirror Unit.mobility: boss delegation, upgrade, item ability 3, pilot PP 10."""
     unit = state.units.get(unit_name)
     if unit is None:
         raise ValueError(f"unit {unit_name!r} is not loaded")
@@ -128,11 +164,8 @@ def calculate_movement_type(state: RuntimeState, unit_name: str) -> int:
 
     info = resolve_unit_info(unit)
     base_type = info.movement_type
-    if unit.pilot_name is None:
-        return base_type
-
-    pilot_increment = active_pp_level(state, unit.pilot_name, 4)
-    return 2 if pilot_increment > base_type else base_type
+    equipment_increment = _equipment_increment(unit, 4)
+    return equipment_increment if equipment_increment > base_type else base_type
 
 
 def calculate_unit_movement_stats(state: RuntimeState, unit_name: str) -> tuple[int, int]:
