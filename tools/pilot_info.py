@@ -225,3 +225,94 @@ def pilot_battle_pp_used(pilot: PilotState) -> tuple[int, ...]:
     """
     return clear_pilot_pp_flags(pilot, PILOT_BATTLE_PP_USED_INDICES)
 
+# +[Pilot abilityCost:] reads the cost word at record +0x08 from the
+# 15-entry native ability-cost table (ARMv7 0xb730; base table 0x8d9cc).
+PILOT_ABILITY_COSTS = (1, 1, 2, 2, 2, 5, 3, 4, 3, 2, 2, 5, 4, 9, 5)
+
+
+def pilot_ability_cost(ability_index: int) -> int:
+    """Mirror +[Pilot abilityCost:] for native PP ability indices 0..14."""
+    if (
+        isinstance(ability_index, bool)
+        or not isinstance(ability_index, int)
+        or not 0 <= ability_index < 15
+    ):
+        raise ValueError("ability index must be an integer in the native 0..14 range")
+    return PILOT_ABILITY_COSTS[ability_index]
+
+
+@dataclass(frozen=True)
+class TempActPPConsumption:
+    pilot_name: str
+    consumed_indices: tuple[int, ...]
+    will_power_change_before: int
+    will_power_change_after: int
+    total_cost: int
+
+
+def pilot_consume_temp_act_pps_cost(pilot: PilotState) -> TempActPPConsumption:
+    """Mirror Pilot.consumeTempActPPsCost (ARMv7 0xbd10).
+
+    For each of the 15 PP slots, native code checks ppFlag[index]. If the flag
+    is nonzero and the signed ppLevel[index] byte is exactly zero, it subtracts
+    +[Pilot abilityCost:](index) from willPowerChange and writes that zero
+    ppLevel byte back into ppFlag[index]. Slots with an active/nonzero PP level
+    are left untouched. PP levels themselves are never modified.
+    """
+    if not isinstance(pilot, PilotState):
+        raise ValueError("pilot must be a PilotState")
+    flags = pilot.pp_flags
+    levels = pilot.pp_levels
+    if flags is None or len(flags) != 15:
+        raise ValueError(
+            f"Pilot {pilot.name!r} needs a decoded 15-entry PP flag array"
+        )
+    if levels is None or len(levels) != 15:
+        raise ValueError(
+            f"Pilot {pilot.name!r} needs a decoded 15-entry PP level array"
+        )
+    for index, value in enumerate(flags):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or not 0 <= value <= 255
+        ):
+            raise ValueError(f"Pilot {pilot.name!r} pp_flags[{index}] is not an unsigned byte")
+    for index, value in enumerate(levels):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or not -128 <= value <= 127
+        ):
+            raise ValueError(f"Pilot {pilot.name!r} pp_levels[{index}] is not a signed byte")
+    before = pilot.will_power_change
+    if (
+        isinstance(before, bool)
+        or not isinstance(before, int)
+        or not -(1 << 31) <= before <= (1 << 31) - 1
+    ):
+        raise ValueError(f"Pilot {pilot.name!r} willPowerChange is not signed 32-bit")
+
+    updated_flags = list(flags)
+    consumed = []
+    total_cost = 0
+    for index, flag in enumerate(flags):
+        if flag != 0 and levels[index] == 0:
+            total_cost += pilot_ability_cost(index)
+            updated_flags[index] = levels[index]
+            consumed.append(index)
+
+    after_unsigned = (before - total_cost) & 0xFFFFFFFF
+    after = after_unsigned - 0x100000000 if after_unsigned & 0x80000000 else after_unsigned
+
+    # Native mutations occur only after the state shape and all inputs validate.
+    pilot.pp_flags = tuple(updated_flags)
+    pilot.will_power_change = after
+    return TempActPPConsumption(
+        pilot_name=pilot.name,
+        consumed_indices=tuple(consumed),
+        will_power_change_before=before,
+        will_power_change_after=after,
+        total_cost=total_cost,
+    )
+
