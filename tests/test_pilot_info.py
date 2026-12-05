@@ -16,6 +16,7 @@ from tools.pilot_info import (
     PILOT_ABILITY_COSTS,
     pilot_ability_cost,
     pilot_consume_temp_act_pps_cost,
+    apply_battle_pilot_pp_usage,
 )
 
 
@@ -230,6 +231,79 @@ class PilotTempActPPConsumptionTests(unittest.TestCase):
             pilot_consume_temp_act_pps_cost(pilot)
         self.assertEqual(pilot.pp_flags, (1,) * 15)
         self.assertEqual(pilot.pp_levels, (0,) * 15)
+
+
+class BattlePilotPPUsageOrderTests(unittest.TestCase):
+    def make_pilot(self, name):
+        pilot = PilotState(name=name)
+        resolve_pilot_info(pilot)
+        pilot.pp_levels = (0,) * 15
+        pilot.pp_flags = (1,) * 15
+        pilot.will_power_change = 0
+        return pilot
+
+    def test_battle_finish_pp_cleanup_uses_native_four_call_order(self):
+        attacker = self.make_pilot("Tiana")
+        opponent = self.make_pilot("Luke")
+
+        report = apply_battle_pilot_pp_usage(attacker, opponent)
+
+        # battlePPUsed clears the nine native battle slots first. Then
+        # consumeTempActPPsCost charges only the six remaining flagged slots.
+        self.assertEqual(report.attacker_battle_indices, (0, 1, 2, 3, 4, 6, 9, 12, 14))
+        self.assertEqual(report.opponent_battle_indices, report.attacker_battle_indices)
+        remaining = (5, 7, 8, 10, 11, 13)
+        expected_cost = sum(PILOT_ABILITY_COSTS[i] for i in remaining)
+        self.assertEqual(report.attacker_temp_consumption.consumed_indices, remaining)
+        self.assertEqual(report.opponent_temp_consumption.consumed_indices, remaining)
+        self.assertEqual(attacker.will_power_change, -expected_cost)
+        self.assertEqual(opponent.will_power_change, -expected_cost)
+        self.assertEqual(attacker.pp_flags, (0,) * 15)
+        self.assertEqual(opponent.pp_flags, (0,) * 15)
+
+    def test_active_level_temp_flags_are_preserved_after_battle_use(self):
+        attacker = self.make_pilot("Tiana")
+        opponent = self.make_pilot("Luke")
+        levels = [0] * 15
+        levels[5] = 2
+        attacker.pp_levels = tuple(levels)
+
+        report = apply_battle_pilot_pp_usage(attacker, opponent)
+
+        self.assertNotIn(5, report.attacker_temp_consumption.consumed_indices)
+        self.assertEqual(attacker.pp_flags[5], 1)
+        self.assertEqual(attacker.will_power_change, -sum(
+            PILOT_ABILITY_COSTS[i] for i in (7, 8, 10, 11, 13)
+        ))
+
+    def test_nil_pilot_messages_are_noops(self):
+        opponent = self.make_pilot("Luke")
+        flags_before = opponent.pp_flags
+        report = apply_battle_pilot_pp_usage(None, opponent)
+        self.assertIsNone(report.attacker_pilot_name)
+        self.assertIsNone(report.attacker_temp_consumption)
+        self.assertEqual(opponent.pp_flags, (0,) * 15)
+        self.assertEqual(opponent.will_power_change, -sum(
+            PILOT_ABILITY_COSTS[i] for i in (5, 7, 8, 10, 11, 13)
+        ))
+        self.assertNotEqual(flags_before, opponent.pp_flags)
+
+    def test_same_pilot_in_both_roles_is_processed_in_native_order_without_double_charge(self):
+        pilot = self.make_pilot("Tiana")
+        report = apply_battle_pilot_pp_usage(pilot, pilot)
+        self.assertEqual(report.attacker_battle_indices, report.opponent_battle_indices)
+        self.assertEqual(report.attacker_temp_consumption.total_cost, 50)
+        self.assertEqual(report.opponent_temp_consumption.total_cost, 0)
+        self.assertEqual(pilot.will_power_change, -50)
+
+    def test_invalid_opponent_state_fails_before_attacker_is_mutated(self):
+        attacker = self.make_pilot("Tiana")
+        opponent = self.make_pilot("Luke")
+        before = (attacker.pp_flags, attacker.will_power_change)
+        opponent.pp_flags = (1,) * 14
+        with self.assertRaisesRegex(ValueError, "15-entry PP flag array"):
+            apply_battle_pilot_pp_usage(attacker, opponent)
+        self.assertEqual((attacker.pp_flags, attacker.will_power_change), before)
 
 
 if __name__ == "__main__":
