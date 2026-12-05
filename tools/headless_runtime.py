@@ -441,6 +441,74 @@ class HeadlessScenarioRuntime:
         """Queue moved registrations for an externally resolved destination cell."""
         return collect_moved_events(self.state, unit_name, to_cell)
 
+    def apply_resolved_movement_path(
+        self,
+        unit_name: str,
+        waypoints: list[Position | tuple[int, int] | list[int]],
+    ) -> list[Position]:
+        """Apply logical positions for an already-resolved map movement path.
+
+        Map.moveUnit:toCell: obtains the route, then calls
+        FieldMapScreen.animateUnit:toCell:duration: for each route cell.
+        That screen method calls Unit.setCellPosition: before starting the
+        visual animation. This method applies only those confirmed logical
+        position updates; route finding, map constraints, audio, and animation
+        remain in their respective external layers.
+        """
+        unit = self.state.units.get(unit_name)
+        if unit is None:
+            raise ValueError(f"movement unit {unit_name!r} is not loaded")
+        # GameStage.unit:moveToCell: schedules movement only for liveUnits.
+        if unit_name not in self.state.stage.live_units:
+            return []
+
+        resolved: list[Position] = []
+        for waypoint in waypoints:
+            if isinstance(waypoint, Position):
+                cell = waypoint
+            elif isinstance(waypoint, (tuple, list)) and len(waypoint) == 2:
+                x, y = waypoint
+                if (
+                    isinstance(x, bool) or isinstance(y, bool)
+                    or not isinstance(x, int) or not isinstance(y, int)
+                ):
+                    raise ValueError("movement waypoints must contain two integer coordinates")
+                cell = Position(x, y)
+            else:
+                raise ValueError("movement waypoints must be Position or two-integer coordinate pairs")
+            resolved.append(cell)
+
+        # Validate the entire externally supplied path before changing state.
+        for index, cell in enumerate(resolved):
+            unit.cell_position = cell
+            self.state.scene_events.append({
+                "type": "unit_position_updated",
+                "method": "setCellPosition:",
+                "unit": unit_name,
+                "position": {"x": cell.x, "y": cell.y},
+                "waypoint_index": index,
+                "visual_animation_simulated": False,
+            })
+        return resolved
+
+    def collect_moved_events_for_active_unit(self) -> list[dict[str, object]]:
+        """Mirror the finishTurn moved-collector input for the active Unit.
+
+        GameStage.finishTurn passes its active Unit and that Unit's current
+        cellPosition to collectMovedWithUnit:toCell:. The caller remains
+        responsible for invoking this at the appropriate finishTurn branch;
+        this helper does not run other turn logic or flush scene events.
+        """
+        unit_name = self.state.stage.active_unit
+        if unit_name is None:
+            return []
+        unit = self.state.units.get(unit_name)
+        if unit is None:
+            raise ValueError(f"active movement unit {unit_name!r} is not loaded")
+        if unit.cell_position is None:
+            raise ValueError(f"active movement unit {unit_name!r} has no resolved cellPosition")
+        return self.collect_moved_events(unit_name, unit.cell_position)
+
     def collect_timeelapsed_events(self, time_tick: float) -> list[dict[str, object]]:
         """Apply one externally measured native timeTick to #when $time events."""
         return collect_timeelapsed_events(self.state, time_tick)
