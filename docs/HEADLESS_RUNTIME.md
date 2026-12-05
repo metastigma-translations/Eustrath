@@ -465,3 +465,22 @@ The ARMv7 \`GameStage.finishTurn\` tail has a distinct active-Unit accounting pa
 - The helper preserves native operation order and fails closed when the active Unit, cell position, flags, PP arrays, or action gauge are not sufficiently known.
 
 This is only the unit-accounting tail, not a complete \`GameStage.finishTurn\`. Callers must resolve the normal/area attack branch first. The helper does not calculate combat, display turn results, wait for touch input, stop music, or flush \`sceneEvents\`; those remain separate work.
+
+
+## Native GameStage active-unit scheduler
+
+The original ARMv7 code confirms the deterministic scheduling leaf in GameStage.findNextActiveUnit:
+
+- Scan liveUnits and inspect each Unit's mounted Pilot. If no live Unit has a Pilot whose isPlayerControlled flag is true, set gameOver; then return without selecting an active Unit when isStageOver is true.
+- isStageOver covers nextScenarioName, endingName, gameOver, and isGameStopped / stopCommand.
+- Otherwise sort liveUnits in place with Unit.compareActionOrder:. Sort by ascending remainingTurn; equal or unordered float comparisons fall through to NSString.compare: on Unit names.
+- Unit.remainingTurn is the native float32 expression (10000.0 - actionGauge) / agility.
+- Unit.agility uses bossUnit.pilot when the Unit has a bossUnit, otherwise its own Pilot. Pilot.agility is the signed-short base agility plus truncation-toward-zero of baseAgility * activePPLevel(8) / 5.
+- The first sorted Unit becomes activeUnit. Its remainingTurn is stored as GameStage.timeTick and added to GameStage.stageTime.
+- The same time tick is passed to every live Unit through Unit.timeElapsed:. That method increases actionGauge by timeTick * Unit.agility. Separately, when stayUntilTime is positive, it subtracts timeTick; an expired value is clamped to zero, and movePattern == 5 becomes 1.
+
+The headless runtime implements this leaf in select_next_active_unit(...) and exposes it through HeadlessScenarioRuntime.find_next_active_unit(). The update uses native binary32 rounding for the relevant float operations, applies the boss-Pilot and PP8 agility rules, updates the live-unit order, active Unit, timeTick, stageTime, action gauges, and stay timers. Units without a Pilot return native agility zero; malformed or unresolved scenario references fail closed.
+
+The battle-finished condition is still represented by a nonblocking headless readiness check: wait_for_turn_finished_signal(...) / wait_till_turn_finished() report whether signalTurnFinished has set the predicate. apply_signaled_finish_turn_effects(...) and apply_signaled_finish_turn_accounting() do not apply the already reconstructed finishTurn Unit tail before that signal.
+
+This is not yet a complete GameStage turn cycle. Native playATurn also performs the stage-time presentation, Unit.becameActive, conditional Pilot.turnPPUsed when not resuming, resets the three action flags, prepares the condition, dispatches player or AI turn handling, waits, and calls finishTurn. The headless runtime does not yet execute those callbacks, runNonPlayerTurn AI, player scripting/UI, the actual blocking condition wait, the remaining finishTurn sequence, or scenario #attack. A complete playable mission is still unavailable.
