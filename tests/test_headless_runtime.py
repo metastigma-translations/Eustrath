@@ -647,5 +647,32 @@ class HeadlessRuntimeTests(unittest.TestCase):
             (0, 0, 0, 0, 0, 0),
         )
 
+    def test_remounting_same_pilot_template_detaches_previous_instance(self):
+        runtime = HeadlessScenarioRuntime()
+        doc = parse_scenario(
+            "<begin 1>\n"
+            "#mount $unit(Scout-1) $pilot(Scout)\n"
+            "#mount $unit(Scout-2) $pilot(Scout)\n"
+            "#mount $unit(Scout-1) $pilot(Scout)\n"
+            "<end 1>\n",
+            "remount-template.txt",
+        )
+        report = runtime.execute_section(doc, "1")
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+
+        first_unit = runtime.state.units["Scout-1"]
+        second_unit = runtime.state.units["Scout-2"]
+        old_first_pilot = runtime.state.pilots["Scout"]
+        second_pilot = runtime.state.pilots[second_unit.pilot_name]
+        new_first_pilot = runtime.state.pilots[first_unit.pilot_name]
+
+        self.assertEqual(first_unit.pilot_name, "Scout#3")
+        self.assertIsNone(old_first_pilot.unit_name)
+        self.assertEqual(second_pilot.unit_name, "Scout-2")
+        self.assertEqual(new_first_pilot.unit_name, "Scout-1")
+        self.assertEqual(second_unit.pilot_name, "Scout#2")
+
+
 if __name__ == "__main__":
     unittest.main()

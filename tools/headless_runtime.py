@@ -312,7 +312,10 @@ class HeadlessScenarioRuntime:
             if old_unit is not None and old_unit.pilot_name == pilot.name:
                 old_unit.pilot_name = None
         old_pilot_name = unit.pilot_name
-        if old_pilot_name and old_pilot_name != pilot_name:
+        if old_pilot_name and old_pilot_name != pilot.name:
+            # Compare against the actual allocated Pilot instance key. The
+            # scenario noun may be a repeated template name (e.g. "Scout"),
+            # while _pilot_for_mount may have allocated "Scout#3".
             old_pilot = self.state.pilots.get(old_pilot_name)
             if old_pilot is not None and old_pilot.unit_name == unit_name:
                 old_pilot.unit_name = None
