@@ -607,5 +607,69 @@ class PlayATurnPreparationTests(unittest.TestCase):
         self.assertEqual((unit.current_energy, pilot.pp_flags, state.stage.did_move), before)
 
 
+class FinishTurnCombatBranchSelectionTests(unittest.TestCase):
+    def make_state(self, weapon_index=0):
+        state = RuntimeState()
+        unit = state.unit("Tianerx")
+        unit.unit_info_name = "Tianerx Optimus"
+        unit.weapon_info_set = "tianerx_optimus"
+        unit.num_weapons = 6
+        unit.ammo = (-1,) * 6
+        state.stage.active_unit = unit.name
+        state.stage.active_weapon = weapon_index
+        state.stage.did_attack = True
+        return state, unit
+
+    def test_no_attack_skips_battle_finalization_branch(self):
+        from tools.turn_progression import select_finish_turn_combat_branch
+
+        state = RuntimeState()
+        state.stage.did_attack = False
+        report = select_finish_turn_combat_branch(state)
+
+        self.assertIsNone(report.dispatch_selector)
+        self.assertTrue(report.supported_here)
+        self.assertFalse(report.did_attack)
+
+    def test_ordinary_weapon_selects_battle_finish(self):
+        from tools.turn_progression import select_finish_turn_combat_branch
+
+        state, unit = self.make_state(weapon_index=0)
+        report = select_finish_turn_combat_branch(state)
+
+        self.assertEqual(report.dispatch_selector, "finishBattle")
+        self.assertTrue(report.supported_here)
+        self.assertEqual(report.weapon_classification.weapon_name, "Thunder Pulse")
+        self.assertFalse(report.weapon_classification.is_area_weapon)
+
+    def test_arch_thunder_selects_area_finish_but_stays_fail_closed(self):
+        from tools.turn_progression import select_finish_turn_combat_branch
+
+        state, unit = self.make_state(weapon_index=5)
+        report = select_finish_turn_combat_branch(state)
+
+        self.assertEqual(report.dispatch_selector, "finishAreaAttack")
+        self.assertFalse(report.supported_here)
+        self.assertIn("0x30-byte", report.unsupported_reason)
+        self.assertTrue(report.weapon_classification.is_area_weapon)
+
+    def test_attacking_unit_without_verified_weapon_table_fails_closed(self):
+        from tools.turn_progression import select_finish_turn_combat_branch
+
+        state, unit = self.make_state(weapon_index=0)
+        unit.weapon_info_set = None
+        with self.assertRaisesRegex(ValueError, "no reconstructed weapon table"):
+            select_finish_turn_combat_branch(state)
+
+    def test_did_attack_unknown_does_not_choose_a_branch(self):
+        from tools.turn_progression import select_finish_turn_combat_branch
+
+        state, _unit = self.make_state()
+        state.stage.did_attack = None
+        with self.assertRaisesRegex(ValueError, "didAttack"):
+            select_finish_turn_combat_branch(state)
+
+
+
 if __name__ == "__main__":
     unittest.main()
