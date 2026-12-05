@@ -16,13 +16,13 @@ try:
     from tools.scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
     from tools.scenario_semantics import build_scenario_plan, semantic_command
     from tools.if_conditions import evaluate_condition
-    from tools.event_dispatch import EVENT_CONDITION_IDS, collect_pair_events
+    from tools.event_dispatch import EVENT_CONDITION_IDS, collect_pair_events, collect_destroyed_events, collect_moved_events
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from runtime_state import RuntimeState, UnitState, PilotState, Position
     from scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
     from scenario_semantics import build_scenario_plan, semantic_command
     from if_conditions import evaluate_condition
-    from event_dispatch import EVENT_CONDITION_IDS, collect_pair_events
+    from event_dispatch import EVENT_CONDITION_IDS, collect_pair_events, collect_destroyed_events, collect_moved_events
 
 
 @dataclass
@@ -381,7 +381,7 @@ class HeadlessScenarioRuntime:
         detail = "event descriptor retained in GameStage.eventSet"
         if registration["condition_id"] is None:
             detail += "; predicate spelling has no verified native condition ID"
-        return detail + "; pair matching is a separate injected callback"
+        return detail + "; event collectors are separate injected callbacks"
 
     def collect_pair_event(
         self, predicate: str, subject_unit_name: str, object_unit_name: str
@@ -390,6 +390,15 @@ class HeadlessScenarioRuntime:
         return collect_pair_events(
             self.state, predicate, subject_unit_name, object_unit_name
         )
+    def collect_destroyed_events(self) -> list[dict[str, object]]:
+        """Queue isdestroyed registrations from caller-maintained post-death collections."""
+        return collect_destroyed_events(self.state)
+
+    def collect_moved_events(
+        self, unit_name: str, to_cell: tuple[int, int] | list[int] | Position
+    ) -> list[dict[str, object]]:
+        """Queue moved registrations for an externally resolved destination cell."""
+        return collect_moved_events(self.state, unit_name, to_cell)
 
     def execute_section(self, document: ScenarioDocument, section_label: str) -> ExecutionReport:
         report = ExecutionReport(document.source, section_label)
