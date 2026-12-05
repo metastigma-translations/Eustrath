@@ -17,6 +17,7 @@ from tools.runtime_state import (
 )
 from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
 from tools.unit_movement_stats import resolve_unit_info, calculate_max_hp, calculate_max_energy
+from tools.pilot_info import pilot_pp_level
 from tools.combat_calculation import AttackCalculation, calculate_attack_with_weapon
 from tools.runtime_state import Position
 from tools.validate_maps import FieldTypeGrid
