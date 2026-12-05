@@ -53,6 +53,10 @@ The #upgrade and #enhance commands reproduce the verified adjacent-record transf
 
 The #optimus command is reconstructed from its separate ARMv7 path and static data. It accepts a UnitInfo unitId of 0 or 1, switches UnitInfo to a separate static Tianerx Optimus record (7,000 HP, 300 energy, 150 armor, 700 barrier, 40 power, 9 mobility, Fly), sets powerUp=3 and numWeapons=6, assigns the native six-entry WeaponInfo table, and copies each WeaponInfo +0x24 value into the active ammo prefix. This is separate from the sequential #upgrade/#enhance table. Sprite/weapon presentation and battle behavior remain outside headless scope, so the state mutation is marked partial.
 
+### `#outburst $unit(name)`
+
+`ScriptInterpreter.outburstCommand` resolves a normal Unit and calls `GameStage.unitOutburst:`. The stage method checks the Unit against its map's `unitList`; only a Unit already attached to the map receives `Unit.doOutburst`. That method makes the Unit visible, requests effect ID 20, waits for the effect, and sends `setOutburst:YES` to the mounted Pilot. The headless implementation mirrors the visibility and Pilot outburst state and records the effect request. It does not render the effect or perform the native wait. An unpiloted Unit still becomes visible and requests the effect; the Objective-C nil-message to Pilot is a no-op.
+
 ### `#appear $unit(name)`
 
 `GameStage.unitAppear:` checks `liveUnits`, adds the unit to `liveUnits`, removes it from `offStageUnits`, calls `Pilot.allPPUsed` when a pilot is mounted, and requests `Map.appearUnit:`. The native `Map.appearUnit:` calls `Map.addUnit:`, which adds the Unit to the Map's `unitList` and sets `Unit.map`. The headless runner therefore tracks `GameStage.liveUnits` and `Map.unitList` separately; appearance adds to both. The map animation itself is not rendered.
