@@ -199,8 +199,6 @@ class UnitMovementStatsTests(unittest.TestCase):
         self.assertEqual(calculate_mobility(state, unit.name), 7)
 
     def test_mobility_combines_base_upgrade_and_active_pilot_pp_index_10(self):
-
-    def test_mobility_combines_base_upgrade_and_active_pilot_pp_index_10(self):
         state = RuntimeState()
         unit = state.unit("Tianerx")
         pilot = state.pilot("Luke")
