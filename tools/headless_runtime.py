@@ -288,6 +288,17 @@ class PrimaryBattleAttackReport:
 
 
 @dataclass(frozen=True)
+class CounterBattleAttackReport:
+    attacker_unit: str
+    opponent_unit: str
+    weapon_index: int
+    hit_die_roll: int
+    critical_die_roll: int | None
+    result: AttackResult
+    resources: WeaponResourceUse
+
+
+@dataclass(frozen=True)
 class FinishTurnCombatExecutionReport:
     """Headless execution of GameStage.finishTurn's normal/area battle branch."""
 
@@ -1897,6 +1908,127 @@ class HeadlessScenarioRuntime:
         })
         return report
 
+    def resolve_counter_battle_attack(
+        self,
+        field_grid: object,
+        *,
+        hit_die_roll: int,
+        critical_die_roll: int | None = None,
+    ) -> CounterBattleAttackReport | None:
+        """Compose the reverse side of Battle.showBattleScene for supported units.
+
+        Native behavior: if the primary AttackResult is destroyed, no counter is
+        built. Otherwise a nonnegative GameStage.opponentWeapon selects the
+        defender's weapon; Battle builds the reverse AttackResult using
+        counterWeapon=-1, then calls Unit.usedWeapon: on the defender.
+        The Tianerx Optimus ordinary table (weapon indices 0..4) is the only
+        counter table currently reconstructed.
+        """
+        battle = self.state.stage.battle
+        if not isinstance(battle, BattleState):
+            raise ValueError("GameStage has no active native Battle state")
+        if type(battle.counter_weapon_resources_consumed) is not bool:
+            raise ValueError("Battle counter-resource guard state is unknown")
+        if battle.counter_weapon_resources_consumed:
+            raise ValueError("Battle counter weapon resources were already consumed")
+        if not battle.primary_weapon_resources_consumed:
+            raise ValueError("primary Unit.usedWeapon: must run before counter resolution")
+        primary = battle.attack_result
+        if type(primary.destroyed) is not bool:
+            raise ValueError("primary AttackResult destroyed state is unknown")
+        if primary.destroyed:
+            battle.counter_result.damage = -1
+            self.state.scene_events.append({
+                "type": "battle_counter_skipped",
+                "reason": "primary_attack_destroyed_target",
+            })
+            return None
+
+        opponent_weapon = self.state.stage.opponent_weapon
+        if isinstance(opponent_weapon, bool) or not isinstance(opponent_weapon, int):
+            raise ValueError("GameStage.opponentWeapon is unknown")
+        if opponent_weapon < 0:
+            battle.counter_result.damage = -1
+            self.state.scene_events.append({
+                "type": "battle_counter_skipped",
+                "reason": "no_opponent_weapon_selected",
+            })
+            return None
+        if opponent_weapon >= 5:
+            raise ValueError(
+                "counter attack builder currently supports ordinary Optimus weapons 0..4"
+            )
+        if not isinstance(battle.opponent_unit, str) or not battle.opponent_unit:
+            raise ValueError("Battle.opponentUnit is unknown")
+        if not isinstance(battle.attack_unit, str) or not battle.attack_unit:
+            raise ValueError("Battle.attackUnit is unknown")
+        if (
+            self.state.stage.opponent_unit is not None
+            and self.state.stage.opponent_unit != battle.opponent_unit
+        ):
+            raise ValueError("GameStage.opponentUnit and Battle.opponentUnit disagree")
+
+        # The defender becomes the counter-attacker and the original attacker
+        # becomes the target. Native Battle.showBattleScene uses counterWeapon=-1.
+        result = attack_result_with_weapon(
+            self.state,
+            battle.opponent_unit,
+            battle.attack_unit,
+            opponent_weapon,
+            field_grid,
+            hit_die_roll=hit_die_roll,
+            critical_die_roll=critical_die_roll,
+            counter_weapon=-1,
+        )
+        previous_result = battle.counter_result
+        battle.counter_result = result
+        result_event = {
+            "type": "battle_counter_attack_result_built",
+            "method": "attackResultWithWeapon:againstUnit:counterWeapon:",
+            "attacker": battle.opponent_unit,
+            "opponent": battle.attack_unit,
+            "weapon_index": opponent_weapon,
+            "hit": result.hit,
+            "critical": result.critical,
+            "damage": result.damage,
+            "destroyed": result.destroyed,
+        }
+        self.state.scene_events.append(result_event)
+        try:
+            resources = use_weapon_resources(
+                self.state,
+                battle.opponent_unit,
+                opponent_weapon,
+            )
+        except Exception:
+            battle.counter_result = previous_result
+            self.state.scene_events.pop()
+            raise
+
+        battle.counter_weapon_resources_consumed = True
+        self.state.scene_events.append({
+            "type": "battle_counter_weapon_resources_consumed",
+            "method": "Unit.usedWeapon:",
+            "unit": resources.unit_name,
+            "weapon_index": resources.weapon_index,
+            "weapon": resources.weapon_name,
+            "ammo_before": resources.ammo_before,
+            "ammo_after": resources.ammo_after,
+            "energy_before": resources.energy_before,
+            "energy_cost": resources.energy_cost,
+            "energy_after": resources.energy_after,
+            "will_power_change_delta": resources.will_power_change_delta,
+        })
+        return CounterBattleAttackReport(
+            attacker_unit=battle.opponent_unit,
+            opponent_unit=battle.attack_unit,
+            weapon_index=opponent_weapon,
+            hit_die_roll=hit_die_roll,
+            critical_die_roll=critical_die_roll,
+            result=result,
+            resources=resources,
+        )
+
     def finish_turn_combat_branch(
         self,
         document: ScenarioDocument,
@@ -1968,10 +2100,28 @@ class HeadlessScenarioRuntime:
         if battle.counter_result.damage is None:
             raise ValueError("Battle counter AttackResult damage is unknown")
         if battle.counter_result.damage >= 0:
-            reason = (
-                "the reverse-counter Unit.usedWeapon: call and native counter-weapon "
-                "selection are not yet integrated"
-            )
+            if not battle.counter_weapon_resources_consumed:
+                reason = (
+                    "the reverse-counter AttackResult / Unit.usedWeapon: sequence "
+                    "has not been executed"
+                )
+            else:
+                reason = (
+                    "counter AttackResult and Unit.usedWeapon: are applied; "
+                    "the regular Battle.finishBattle stage transition can proceed"
+                )
+                finish_report = self.finish_battle(document)
+                self.state.scene_events.append({
+                    "type": "finish_battle_completed_from_finish_turn",
+                    "attacker": battle.attack_unit,
+                    "opponent": battle.opponent_unit,
+                    "countered": True,
+                })
+                return FinishTurnCombatExecutionReport(
+                    branch=branch_report,
+                    battle_finish=finish_report,
+                    resource_costs_verified=True,
+                )
             self.state.scene_events.append({
                 "type": "counter_weapon_resource_step_not_reconstructed",
                 "reason": reason,
