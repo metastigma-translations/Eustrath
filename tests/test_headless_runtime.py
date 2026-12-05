@@ -1713,5 +1713,92 @@ class BattleFinishEventDispatchTests(unittest.TestCase):
 
 
 
+class BattleTempItemRewardTests(unittest.TestCase):
+    def make_kill_report(self, item_name=None, item_id=None):
+        source = "<begin 1>\n<end 1>\n"
+        document = parse_scenario(source, "temp-item-reward.txt")
+        runtime = HeadlessScenarioRuntime()
+        runtime.state.unit("Attacker")
+        target = runtime.state.unit("Target")
+        target.stored_item = item_name
+        target.stored_item_id = item_id
+        runtime.state.stage.live_units = ["Attacker", "Target"]
+        report = runtime.process_kill_with_subject_object(
+            document, "Attacker", "Target"
+        )
+        return runtime, report
+
+    def test_process_kill_returns_the_object_units_stored_item(self):
+        runtime, report = self.make_kill_report("Fire Ingot", 1)
+
+        self.assertEqual(report.returned_item_name, "Fire Ingot")
+        self.assertEqual(report.returned_item_id, 1)
+        self.assertIn("Target", runtime.state.stage.destroyed_units)
+        self.assertNotIn("Target", runtime.state.stage.live_units)
+        crash = next(
+            event for event in runtime.state.scene_events
+            if event.get("type") == "unit_crash_animation_requested"
+        )
+        self.assertEqual(crash["returned_item"], "Fire Ingot")
+
+    def test_finish_battle_adds_consumable_rewards_with_counted_duplicates(self):
+        runtime = HeadlessScenarioRuntime()
+
+        self.assertTrue(runtime.add_temp_item("Fire Ore", 0))
+        self.assertTrue(runtime.add_temp_item("Fire Ore", 0))
+
+        self.assertEqual(runtime.state.stage.temp_item_bag, ["Fire Ore", "Fire Ore"])
+        added = [
+            event for event in runtime.state.scene_events
+            if event.get("type") == "temporary_item_added"
+        ]
+        self.assertEqual([event["count"] for event in added], [1, 2])
+
+    def test_finish_battle_deduplicates_equipment_rewards(self):
+        runtime = HeadlessScenarioRuntime()
+
+        self.assertTrue(runtime.add_temp_item("Fire Jewel", 2))
+        self.assertFalse(runtime.add_temp_item("Fire Jewel", 2))
+
+        self.assertEqual(runtime.state.stage.temp_item_bag, ["Fire Jewel"])
+        self.assertEqual(
+            len([e for e in runtime.state.scene_events if e.get("type") == "temporary_item_added"]),
+            1,
+        )
+        self.assertEqual(
+            len([e for e in runtime.state.scene_events if e.get("type") == "native_effect_requested" and e.get("method") == "addAcquiredItem:"]),
+            1,
+        )
+
+    def test_finish_battle_adds_temp_reward_only_when_kill_returned_item(self):
+        runtime, report = self.make_kill_report(None, None)
+
+        self.assertFalse(runtime.add_temp_item_from_kill(report))
+        self.assertEqual(runtime.state.stage.temp_item_bag, [])
+
+    def test_add_temp_item_rejects_unknown_item_or_mismatched_id_before_mutation(self):
+        runtime = HeadlessScenarioRuntime()
+
+        with self.assertRaisesRegex(ValueError, "no native ItemInfo ID"):
+            runtime.add_temp_item("Unknown Relic")
+        with self.assertRaisesRegex(ValueError, "disagree"):
+            runtime.add_temp_item("Fire Ore", 1)
+
+        self.assertEqual(runtime.state.stage.temp_item_bag, [])
+
+    def test_kill_returned_equipment_is_added_after_event_collection_in_native_order(self):
+        runtime, report = self.make_kill_report("Fire Jewel", 2)
+        self.assertTrue(runtime.add_temp_item_from_kill(report))
+
+        event_types = [event["type"] for event in runtime.state.scene_events]
+        crash_index = event_types.index("unit_crash_animation_requested")
+        acquired_index = next(
+            index for index, event in enumerate(runtime.state.scene_events)
+            if event.get("method") == "addAcquiredItem:"
+        )
+        self.assertLess(crash_index, acquired_index)
+        self.assertEqual(runtime.state.stage.temp_item_bag, ["Fire Jewel"])
+
+
 if __name__ == "__main__":
     unittest.main()
