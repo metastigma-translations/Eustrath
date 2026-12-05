@@ -50,8 +50,8 @@ class MovementPathTests(unittest.TestCase):
     def test_rejects_cycles_and_wrong_origin_marker(self):
         grid = bytearray(3 * 1)
         grid[0] = 1
-        grid[1] = 2  # predecessor x-1, so a valid one-step path
-        grid[2] = 3  # predecessor x+1, producing a two-cell cycle
+        grid[1] = 3  # predecessor x+1 points to cell 2
+        grid[2] = 2  # predecessor x-1 points back to cell 1
         with self.assertRaisesRegex(ValueError, "cycle"):
             reconstruct_backpointer_path(grid, 3, 1, (0, 0), (2, 0))
 
