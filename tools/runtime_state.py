@@ -43,6 +43,9 @@ class PilotState:
     template_name: str | None = None
     pilot_id: int | None = None
     ability: PilotAbility = field(default_factory=PilotAbility)
+    # Native activePPLevel:index = signed ppLevel[index] * ppFlag[index].
+    pp_levels: tuple[int, ...] | None = None
+    pp_flags: tuple[int, ...] | None = None
     level: int | None = None
     experience: int | None = None
     will_power: int | None = None
@@ -85,6 +88,12 @@ class UnitState:
     min_hp: int | None = None
     repair_module: int | None = None
     pilot_name: str | None = None
+    # Exact UnitInfo definition used by this instance; aliased scenario names
+    # may set unit_info_name explicitly when the link is known.
+    unit_info_name: str | None = None
+    unit_info_index: int | None = None
+    base_movement_type: int | None = None
+    equipped_item_mobility_increment: int | None = None
     # Derived from the original UnitInfo through Unit.isSameModel:; unknown
     # until a unit definition/data source supplies it.
     model_name: str | None = None
