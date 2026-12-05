@@ -252,11 +252,10 @@ def _evaluate_unit_attribute(
 
 def _evaluate_term(term: ConditionTerm, state: RuntimeState) -> bool:
     if term.kind == "unit":
-        if term.name.lower() in {"any-enemy", "any-enemies", "any-ally", "any-allies",
-                                 "all-enemy", "all-enemies", "all-ally", "all-allies"}:
-            raise UnsupportedCondition(
-                f"wildcard noun ${term.kind}({term.name}) requires Noun.matchesUnit: semantics"
-            )
+        # ScriptInterpreter.ifStatement calls GameStage.unitIsLive: for
+        # $unit(...). That selector checks exact liveUnits membership; it does
+        # not invoke Noun.matchesUnit:, so event-only values such as any-enemy
+        # resolve false here rather than scanning the roster.
         result = term.name in state.stage.live_units
     elif term.kind == "pilot":
         result = term.name in state.stage.ally_pilots
