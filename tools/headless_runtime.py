@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 try:
-    from tools.runtime_state import RuntimeState, UnitState, PilotState, Position
+    from tools.runtime_state import RuntimeState, UnitState, PilotState, Position, AttackResult, BattleState
     from tools.scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
     from tools.scenario_semantics import build_scenario_plan, semantic_command
     from tools.if_conditions import evaluate_condition
@@ -31,7 +31,7 @@ try:
     from tools.validate_maps import parse_field_type_grid
     from tools.event_dispatch import EVENT_CONDITION_IDS, UnsupportedEventMatch, _unit_is_enemy, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
-    from runtime_state import RuntimeState, UnitState, PilotState, Position
+    from runtime_state import RuntimeState, UnitState, PilotState, Position, AttackResult, BattleState
     from scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
     from scenario_semantics import build_scenario_plan, semantic_command
     from if_conditions import evaluate_condition
@@ -213,6 +213,25 @@ class KillEventReport:
     @property
     def completed(self) -> bool:
         return self.pre_kill_flush is None or self.pre_kill_flush.completed
+
+
+@dataclass
+class BattleFinishEventReport:
+    """The event-callback portion of native Battle.finishBattle."""
+
+    attacker_unit_name: str
+    opponent_unit_name: str
+    primary_outcome: str
+    countered: bool
+    counter_outcome: str | None = None
+    kill_event: KillEventReport | None = None
+    primary_matches: list[dict[str, object]] = field(default_factory=list)
+    counter_matches: list[dict[str, object]] = field(default_factory=list)
+    fought_matches: list[dict[str, object]] = field(default_factory=list)
+
+    @property
+    def completed(self) -> bool:
+        return self.kill_event is None or self.kill_event.completed
 
 class HeadlessScenarioRuntime:
     """Executes the confirmed stage-setup subset without rendering/audio.
@@ -1500,6 +1519,115 @@ class HeadlessScenarioRuntime:
         })
         self.killed_unit(object_unit_name)
         report.killed_matches = self.collect_pair_event("killed", subject_unit_name, object_unit_name)
+        return report
+
+
+    @staticmethod
+    def _require_battle_result_flag(result: AttackResult, field_name: str) -> bool:
+        if not isinstance(result, AttackResult):
+            raise ValueError(f"Battle {field_name} is not a native AttackResult")
+        value = getattr(result, field_name)
+        if not isinstance(value, bool):
+            raise ValueError(f"Battle {field_name}.{field_name} flag is unknown")
+        return value
+
+    def process_battle_finish_events(
+        self, document: ScenarioDocument
+    ) -> BattleFinishEventReport:
+        """Mirror the paired event/kill branch in Battle.finishBattle (0x279e4).
+
+        Native branch order:
+          1. If the primary AttackResult is destroyed, processKill(attack, opponent).
+          2. Otherwise test opponentCountered from counterResult.damage >= 0.
+             If the counter result is destroyed, processKill(opponent, attack).
+          3. If neither result destroyed, collect attacked/missed for the main
+             attack and, when countered, for the reverse counter direction.
+          4. Always collect foughtwith(attack, opponent).
+
+        A kill callback performs its native killing -> pre-kill flush ->
+        crash/killedUnit -> killed order. This method does not apply HP,
+        resources, Pilot EXP, temporary items/will, or later scene-finished
+        result application. Those are distinct calls in the native flow.
+        """
+        battle = self.state.stage.battle
+        if not isinstance(battle, BattleState):
+            raise ValueError("GameStage has no native Battle state")
+        attacker = battle.attack_unit
+        opponent = battle.opponent_unit
+        if not isinstance(attacker, str) or not attacker:
+            raise ValueError("Battle.attackUnit is unknown")
+        if not isinstance(opponent, str) or not opponent:
+            raise ValueError("Battle.opponentUnit is unknown")
+        if attacker not in self.state.units or opponent not in self.state.units:
+            raise ValueError("Battle event callback references an unloaded Unit")
+
+        primary = battle.attack_result
+        if not isinstance(primary, AttackResult):
+            raise ValueError("Battle.attackResult is not a native AttackResult")
+        primary_destroyed = self._require_battle_result_flag(primary, "destroyed")
+
+        # Validate every value the selected native branch will read before
+        # any event queue or collection is mutated.
+        countered = False
+        counter_destroyed = False
+        primary_hit = False
+        counter_hit = False
+        if not primary_destroyed:
+            counter = battle.counter_result
+            if not isinstance(counter, AttackResult):
+                raise ValueError("Battle.counterResult is not a native AttackResult")
+            counter_damage = counter.damage
+            if (
+                isinstance(counter_damage, bool)
+                or not isinstance(counter_damage, int)
+                or not -(1 << 31) <= counter_damage <= (1 << 31) - 1
+            ):
+                raise ValueError("Battle.counterResult.damage is unknown or not signed 32-bit")
+            countered = counter_damage >= 0
+            if countered:
+                counter_destroyed = self._require_battle_result_flag(
+                    counter, "destroyed"
+                )
+            if not countered or not counter_destroyed:
+                primary_hit = self._require_battle_result_flag(primary, "hit")
+                if countered:
+                    counter_hit = self._require_battle_result_flag(counter, "hit")
+
+        report = BattleFinishEventReport(
+            attacker_unit_name=attacker,
+            opponent_unit_name=opponent,
+            primary_outcome="destroyed" if primary_destroyed else (
+                "attacked" if primary_hit else "missed"
+            ),
+            countered=countered,
+            counter_outcome=(
+                "destroyed" if counter_destroyed else
+                ("attacked" if counter_hit else "missed")
+            ) if countered else None,
+        )
+
+        if primary_destroyed:
+            report.kill_event = self.process_kill_with_subject_object(
+                document, attacker, opponent
+            )
+        elif countered and counter_destroyed:
+            report.kill_event = self.process_kill_with_subject_object(
+                document, opponent, attacker
+            )
+        else:
+            report.primary_matches = self.collect_pair_event(
+                "attacked" if primary_hit else "missed", attacker, opponent
+            )
+            if countered:
+                report.counter_matches = self.collect_pair_event(
+                    "attacked" if counter_hit else "missed", opponent, attacker
+                )
+
+        # The binary unconditionally collects foughtwith after the preceding
+        # destroy/hit/miss branch, retaining the original attacker/opponent order.
+        report.fought_matches = self.collect_pair_event(
+            "foughtwith", attacker, opponent
+        )
         return report
 
 
