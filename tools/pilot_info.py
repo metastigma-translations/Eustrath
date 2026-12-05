@@ -6,7 +6,10 @@ import struct
 import zlib
 from dataclasses import dataclass
 
-from tools.runtime_state import PilotAbility, PilotState
+try:
+    from tools.runtime_state import PilotAbility, PilotState
+except ModuleNotFoundError:  # pragma: no cover - direct script execution
+    from runtime_state import PilotAbility, PilotState
 
 
 @dataclass(frozen=True)
