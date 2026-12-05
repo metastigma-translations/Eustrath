@@ -466,7 +466,31 @@ The ARMv7 GameStage.finishTurn tail first resolves the attack/area branch, then 
 
 The helper preflights the active Unit, action flags, position, PP arrays, action gauge, and (for the idle branch) native Pilot ID / pending Will value before mutating state. It records the moved event and the native Will/gauge effects in FinishTurnUnitEffects.
 
-This is only the active-Unit state-accounting part of GameStage.finishTurn. Callers must still resolve finishAreaAttack or finishBattle first. The subsequent prepareWaitingUserTouch, showTurnResults, waitForUserTouch, hideTurnResults, stopBattleMusic, and flushSceneEvents sequence is not yet executed by the headless runtime.
+This is only the active-Unit state-accounting part of GameStage.finishTurn. Callers must still resolve finishAreaAttack or finishBattle first.
+
+## Native turn-result Will flush and user-touch tail
+
+The original ARMv7 control path for GameStage.finishTurn continues after the active-Unit accounting:
+
+1. prepareWaitingUserTouch resets the userTouchCondition predicate.
+2. showTurnResults runs on the main thread. It calls makeObjectsPerformSelector:flushAndShowWillPowerChange on liveUnits, waits for the zero-duration main-thread synchronization point, then asks the field screen to show the turn-result panel.
+3. waitForUserTouch blocks on the BooleanCondition predicate until signalUserTouch is received.
+4. hideTurnResults hides the turn-result panel, calls hideWillPowerChange on liveUnits, and clears the battle reference held by the screen.
+5. The SoundManager receives stopBattleMusic.
+6. GameStage.flushSceneEvents dispatches the queued scenario events.
+
+The state-changing Will portion is now reconstructed:
+
+- Unit.flushAndShowWillPowerChange sends Pilot.flushWillPowerChange to its mounted Pilot, then passes the returned actual delta to UnitSprite.showWillPowerChange:.
+- Pilot.flushWillPowerChange (0xba5c) reads the old willPower, applies pending willPowerChange through adjustWillPower:, clears the pending field, reads the new value and returns new-minus-old. The displayed change is therefore the actual applied difference after clamping, not the raw pending amount.
+- Pilot.adjustWillPower: (0xcca4) ignores Doom Pilot and Mad Elemental. Normal Pilots clamp to 20..180; an Outburst Pilot clamps to 150..300. Addition follows the native signed-int operation.
+- UnitSprite.showWillPowerChange: returns immediately for a zero delta. The headless core records a display request only when the clamped delta is nonzero.
+
+The headless runtime exposes this through flush_live_unit_will_power_changes(...) and HeadlessScenarioRuntime.show_turn_results(). It applies Pilot Will state changes and records, but does not render, the corresponding sprite animation or turn-result panel.
+
+The BooleanCondition handoff is represented by prepare_waiting_user_touch(), signal_user_touch(), and wait_for_user_touch(). The wait is nonblocking in headless mode; tests must explicitly provide the user-touch signal before the final presentation stage proceeds. HeadlessScenarioRuntime.finish_turn_presentation(document) then follows the native final order: hide result UI / Will indicators, clear the screen's battle reference, request stopBattleMusic, and invoke the existing deterministic flush_scene_events(document). UI, audio playback and the real blocking condition wait remain presentation requests rather than simulated framework behavior.
+
+
 
 ## Native GameStage playATurn start transitions
 
