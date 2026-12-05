@@ -827,6 +827,78 @@ class HeadlessRuntimeTests(unittest.TestCase):
         )
         self.assertTrue(ignored["native_map_membership_gate"])
 
+    def test_outburst_applies_native_logical_effect_and_pilot_state(self):
+        runtime = HeadlessScenarioRuntime()
+        doc = parse_scenario(
+            "<begin 1>\n"
+            "#mount $unit(Tianerx) $pilot(Luke)\n"
+            "#appear $unit(Tianerx)\n"
+            "#outburst $unit(Tianerx)\n"
+            "<end 1>\n",
+            "outburst.txt",
+        )
+        report = runtime.execute_section(doc, "1")
+
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        unit = runtime.state.units["Tianerx"]
+        pilot = runtime.state.pilots["Luke"]
+        self.assertTrue(unit.visible)
+        self.assertTrue(pilot.outburst)
+        request = next(
+            event for event in runtime.state.scene_events
+            if event.get("type") == "unit_outburst_requested"
+        )
+        self.assertEqual(request["effect_id"], 20)
+        self.assertTrue(request["pilot_outburst_set"])
+        self.assertFalse(request["effect_rendered"])
+        self.assertEqual(next(r for r in report.executed if r.command == "outburst").status, "partial")
+
+    def test_outburst_is_ignored_when_unit_is_not_in_native_map_list(self):
+        runtime = HeadlessScenarioRuntime()
+        unit = runtime.state.unit("Tianerx")
+        unit.visible = False
+        pilot = runtime.state.pilot("Luke")
+        unit.pilot_name = pilot.name
+        doc = parse_scenario(
+            "<begin 1>\n#outburst $unit(Tianerx)\n<end 1>\n",
+            "outburst-map-gate.txt",
+        )
+        report = runtime.execute_section(doc, "1")
+
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        self.assertFalse(unit.visible)
+        self.assertIsNone(pilot.outburst)
+        ignored = next(
+            event for event in runtime.state.scene_events
+            if event.get("type") == "unit_outburst_ignored"
+        )
+        self.assertTrue(ignored["native_map_membership_gate"])
+
+    def test_outburst_without_pilot_still_makes_unit_visible_and_requests_effect(self):
+        runtime = HeadlessScenarioRuntime()
+        doc = parse_scenario(
+            "<begin 1>\n"
+            "#set $unit(Tianerx) $pos(1 1)\n"
+            "#appear $unit(Tianerx)\n"
+            "#outburst $unit(Tianerx)\n"
+            "<end 1>\n",
+            "outburst-unpiloted.txt",
+        )
+        report = runtime.execute_section(doc, "1")
+
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        unit = runtime.state.units["Tianerx"]
+        self.assertTrue(unit.visible)
+        request = next(
+            event for event in runtime.state.scene_events
+            if event.get("type") == "unit_outburst_requested"
+        )
+        self.assertIsNone(request["pilot"])
+        self.assertFalse(request["pilot_outburst_set"])
+
     def test_require_definitions_accepts_embedded_native_unit_and_pilot_records(self):
         runtime = HeadlessScenarioRuntime(allow_placeholders=False)
         doc = parse_scenario(
