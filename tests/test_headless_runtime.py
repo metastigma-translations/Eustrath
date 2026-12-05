@@ -185,6 +185,20 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertIn("sys_preserveevent", runtime.state.flags)
         self.assertEqual(runtime.state.stage.event_set, [event])
 
+    def test_sys_preserveevent_is_reset_before_the_next_event_dispatch(self):
+        source = "<begin 1>\n#when $unit(Hero) attacked $unit(A), go 2\n#when $unit(Hero) attacked $unit(B), go 3\n<end 1>\n<begin 2>\n#save $flag(sys_preserveevent)\n#save $flag(first_branch)\n<end 2>\n<begin 3>\n#save $flag(second_branch)\n<end 3>\n"
+        doc = parse_scenario(source, "preserve-reset.txt")
+        runtime = HeadlessScenarioRuntime()
+        runtime.state.units["Hero"] = runtime.state.unit("Hero")
+        runtime.execute_section(doc, "1")
+        first, second = runtime.state.stage.event_set
+        runtime.state.stage.scene_event_queue.extend([first, second])
+        flushed = runtime.flush_scene_events(doc)
+        self.assertTrue(flushed.completed, flushed.diagnostics)
+        self.assertIn("first_branch", runtime.state.flags)
+        self.assertIn("second_branch", runtime.state.flags)
+        self.assertNotIn("sys_preserveevent", runtime.state.flags)
+        self.assertEqual(runtime.state.stage.event_set, [first])
     def test_stage_over_clears_scene_event_queue_without_dispatch(self):
         doc = parse_scenario("<begin 1>\n<end 1>\n")
         runtime = HeadlessScenarioRuntime()
