@@ -13,6 +13,9 @@ from tools.pilot_info import (
     PILOT_BATTLE_PP_USED_INDICES,
     clear_pilot_pp_flags,
     pilot_battle_pp_used,
+    PILOT_ABILITY_COSTS,
+    pilot_ability_cost,
+    pilot_consume_temp_act_pps_cost,
 )
 
 
@@ -150,6 +153,83 @@ class PilotBattlePPUseTests(unittest.TestCase):
         pilot.pp_flags = (1,) * 14 + (256,)
         with self.assertRaisesRegex(ValueError, "unsigned byte"):
             pilot_battle_pp_used(pilot)
+
+
+class PilotTempActPPConsumptionTests(unittest.TestCase):
+    def make_pilot(self):
+        pilot = PilotState(name="Tiana")
+        resolve_pilot_info(pilot)
+        pilot.pp_levels = (0,) * 15
+        pilot.pp_flags = (1,) * 15
+        pilot.will_power_change = 7
+        return pilot
+
+    def test_extracts_all_15_native_ability_costs(self):
+        self.assertEqual(
+            PILOT_ABILITY_COSTS,
+            (1, 1, 2, 2, 2, 5, 3, 4, 3, 2, 2, 5, 4, 9, 5),
+        )
+        self.assertEqual(tuple(pilot_ability_cost(i) for i in range(15)), PILOT_ABILITY_COSTS)
+        with self.assertRaisesRegex(ValueError, "0..14"):
+            pilot_ability_cost(15)
+
+    def test_consumes_only_flagged_slots_with_zero_active_pp_level(self):
+        pilot = self.make_pilot()
+        levels = [0] * 15
+        levels[2] = 1
+        levels[7] = 2
+        pilot.pp_levels = tuple(levels)
+        flags_before = pilot.pp_flags
+        levels_before = pilot.pp_levels
+
+        report = pilot_consume_temp_act_pps_cost(pilot)
+
+        expected_indices = tuple(i for i in range(15) if i not in (2, 7))
+        expected_cost = sum(PILOT_ABILITY_COSTS[i] for i in expected_indices)
+        self.assertEqual(report.consumed_indices, expected_indices)
+        self.assertEqual(report.total_cost, expected_cost)
+        self.assertEqual(report.will_power_change_before, 7)
+        self.assertEqual(report.will_power_change_after, 7 - expected_cost)
+        expected_flags = list(flags_before)
+        for i in expected_indices:
+            expected_flags[i] = 0
+        self.assertEqual(pilot.pp_flags, tuple(expected_flags))
+        self.assertEqual(pilot.pp_levels, levels_before)
+
+    def test_unflagged_or_active_level_slots_are_not_consumed(self):
+        pilot = self.make_pilot()
+        flags = [0] * 15
+        flags[3] = 1
+        flags[8] = 1
+        levels = [0] * 15
+        levels[8] = 1
+        pilot.pp_flags = tuple(flags)
+        pilot.pp_levels = tuple(levels)
+
+        report = pilot_consume_temp_act_pps_cost(pilot)
+
+        self.assertEqual(report.consumed_indices, (3,))
+        self.assertEqual(report.total_cost, PILOT_ABILITY_COSTS[3])
+        self.assertEqual(pilot.pp_flags[3], 0)
+        self.assertEqual(pilot.pp_flags[8], 1)
+        self.assertEqual(pilot.pp_levels, tuple(levels))
+
+    def test_missing_or_malformed_pp_arrays_fail_before_any_mutation(self):
+        pilot = self.make_pilot()
+        before = (pilot.pp_flags, pilot.pp_levels, pilot.will_power_change)
+        pilot.pp_levels = None
+        with self.assertRaisesRegex(ValueError, "PP level array"):
+            pilot_consume_temp_act_pps_cost(pilot)
+        pilot.pp_levels = (0,) * 15
+        pilot.pp_flags = (1,) * 14
+        with self.assertRaisesRegex(ValueError, "PP flag array"):
+            pilot_consume_temp_act_pps_cost(pilot)
+        pilot.pp_flags = (1,) * 15
+        pilot.will_power_change = 1 << 31
+        with self.assertRaisesRegex(ValueError, "signed 32-bit"):
+            pilot_consume_temp_act_pps_cost(pilot)
+        self.assertEqual(pilot.pp_flags, (1,) * 15)
+        self.assertEqual(pilot.pp_levels, (0,) * 15)
 
 
 if __name__ == "__main__":
