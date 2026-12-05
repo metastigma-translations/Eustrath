@@ -199,6 +199,43 @@ All other words and the other byte flag are copied unchanged. The method is a ge
 
 `tools/combat_calculation.py` exposes the ordinary-weapon path as `weapon_info_against_unit(...)` and returns an immutable `AdjustedWeaponInfo`. It validates the Tianerx Optimus UnitInfo/table pairing, ammo, Pilot and PP state, and signed native inputs. Arch Thunder (the sixth entry) has a separate target-dependent path using its aim point / attack range and is rejected rather than approximated. Other weapon tables remain unsupported.
 
+### Native ordinary attack calculation
+
+The ordinary path of `Unit(Battle).calculationWithWeapon:againstUnit:counterWeapon:` begins at ARMv7 `0x28cf8`. It fills a 0x1c-byte, seven-field `AttackCalculation` record. The current headless helper supports Tianerx Optimus WeaponInfo entries 0–4 only; Arch Thunder entry 5 uses its separate target-position / aim-point branch in `weaponInfo:againstUnit:` and is rejected.
+
+The method obtains the attacker's and defender's cell terrain through the attacker's Map. The attacker/defender field records contribute:
+- signed short `FieldInfo +0x16` (`raw_values[9]`) to the damage and hit base;
+- elemental terrain values at `FieldInfo +0x0a + elementalType*2`, represented as `raw_values[1 + UnitInfo.elementalType]`.
+
+The native damage channels are reconstructed in this order:
+
+1. Build the signed damage term from attacker Pilot `offensePower` + attacker `effectiveWillPower` - defender field `raw_values[9]` + attacker `effectiveWavePower` + 10 × `Unit.elementalAdjust:ofWeapon:` - defender Pilot `defensePower` - defender `effectiveWillPower`.
+2. Multiply by adjusted WeaponInfo attack power and divide by 100 using signed ARM truncation toward zero.
+3. Apply the PP multiplier: `normalPre = trunc(baseDamage * (100 + 20 * (attackerPP2 - defenderPP3)) / 100)`. `criticalPre` is signed `trunc(normalPre * 5 / 4)`.
+4. Subtract defender `Unit.armor` only when WeaponInfo byte `+0x3c` is zero. Then subtract `Unit.effectiveBarrier` from both channels.
+5. Apply the terrain difference separately to normal and critical damage: `channel += trunc(channel * (attackerField[1 + attackerElement] - defenderField[1 + defenderElement]) / 5)`. Both final channels are clamped to zero or above.
+
+`Unit.effectiveBarrier` at `0xf260` returns the ordinary Unit.barrier when no Pilot is mounted; otherwise it returns signed `trunc(Unit.barrier * Pilot.effectiveWavePower / 100)`. Here `effectiveWavePower` is PilotInfo wave power + current Pilot will power, not pending will-power change.
+
+The native hit chance starts with WeaponInfo `values[3] + 75 - defenderField.raw_values[9] + attackerPilot.accuracy - defenderPilot.dexterity`. It adds the difference between attacker and defender stat terms, where each term is `trunc((trunc(Unit.power * Pilot.effectiveWavePower / 100) + Pilot.effectiveWillPower) / 3)`. It then adds `20 * (attackerPP0 - attackerPP1) + 10 * attackerPP2`, and clamps the final chance to 5..95.
+
+The `counterWeapon` argument has two exact modifier branches:
+- `-3`: double hit chance and divide both nonnegative damage channels by two.
+- `-2`: divide hit chance by two using signed truncation, and scale both nonnegative damage channels by ceil(5/4).
+
+The returned native fields are preserved:
+| Offset | Meaning |
+|---|---|
+| `+0x00` | Normal damage after armor/barrier/terrain/counter adjustment |
+| `+0x04` | Critical damage after the same adjustments |
+| `+0x08` | Hit chance |
+| `+0x0c` | Pre-mitigation normal damage |
+| `+0x10` | Pre-mitigation critical damage |
+| `+0x14` | Defender effectiveBarrier |
+| `+0x18` | WeaponInfo byte flag `+0x3c` |
+
+`tools/combat_calculation.py` exposes the ordinary path as `calculate_attack_with_weapon(...)`. The helper returns an immutable value and does not mutate live HP, ammunition, EN, Pilot will, battle state, or event queues. It does not roll the hit chance, select/apply the critical result, update AttackResult, run the counterattack sequence, dispatch kill events, or implement scenario `#attack`. Other weapon tables and Arch Thunder remain unsupported.
+
 ### Native effective Pilot PP
 
 The ARMv7 `Pilot.effectivePP:againstPilot:` method at `0xcc04` reads the opposing Pilot's `activePPLevel:4` and the receiver's `activePPLevel:4`, computes `max(0, opposingPP4 - ownPP4)`, then subtracts that penalty from the receiver's `activePPLevel:index + activePPLevel:5`. The final value is clamped at zero:
