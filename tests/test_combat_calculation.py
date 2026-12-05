@@ -361,7 +361,7 @@ class AttackCalculationTests(unittest.TestCase):
 
     def test_counter_weapon_sentinel_minus_two_halves_hit_and_scales_damage(self):
         state, attacker, defender, grid = self.make_state()
-        state.pilots[attacker.pilot_name].ability.accuracy = 60
+        state.pilots[attacker.pilot_name].ability.accuracy = 0
         normal = calculate_attack_with_weapon(
             state, attacker.name, defender.name, 0, grid, counter_weapon=-1
         )
