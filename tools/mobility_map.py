@@ -194,3 +194,43 @@ def build_mobility_map(
                 enqueue(next_index, candidate)
 
     return MobilityMap(width, height, tuple(remaining), bytes(backpointers))
+
+
+def build_unit_placement_grid(
+    width: int,
+    height: int,
+    unit_positions: Sequence[Position | tuple[int, int]],
+) -> bytes:
+    """Mirror Map.clearUnitPlacement + Map.placeAllUnits.
+
+    Native Map.placeAllUnits enumerates Map.unitList and marks each Unit's
+    current cell in the byte unitPlaced grid. Missing positions and off-map
+    coordinates fail closed instead of silently omitting an occupant.
+    """
+    if isinstance(width, bool) or not isinstance(width, int) or width <= 0:
+        raise ValueError("width must be a positive integer")
+    if isinstance(height, bool) or not isinstance(height, int) or height <= 0:
+        raise ValueError("height must be a positive integer")
+
+    placed = bytearray(width * height)
+    for index, value in enumerate(unit_positions):
+        if isinstance(value, Position):
+            cell = value
+        elif isinstance(value, tuple) and len(value) == 2:
+            x, y = value
+            if (
+                isinstance(x, bool) or isinstance(y, bool)
+                or not isinstance(x, int) or not isinstance(y, int)
+            ):
+                raise ValueError(f"Map.unitList position {index} must contain integer coordinates")
+            cell = Position(x, y)
+        else:
+            raise ValueError(f"Map.unitList position {index} is missing or malformed")
+
+        if not (0 <= cell.x < width and 0 <= cell.y < height):
+            raise ValueError(
+                f"Map.unitList position {index} ({cell.x}, {cell.y}) is outside the {width}x{height} map"
+            )
+        placed[cell.y * width + cell.x] = 1
+
+    return bytes(placed)
