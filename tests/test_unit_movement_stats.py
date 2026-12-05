@@ -155,6 +155,15 @@ class UnitMovementStatsTests(unittest.TestCase):
         unit.movement_type_as_boss = -1
         self.assertEqual(calculate_movement_type(state, unit.name), 1)
 
+    def test_new_native_pilot_starts_with_zeroed_inline_pp_arrays(self):
+        state = RuntimeState()
+        pilot = state.pilot("Luke")
+        self.assertEqual(len(pilot.pp_levels), 15)
+        self.assertEqual(len(pilot.pp_flags), 15)
+        self.assertEqual(pilot.pp_levels, (0,) * 15)
+        self.assertEqual(pilot.pp_flags, (0,) * 15)
+        self.assertEqual(active_pp_level(state, "Luke", 10), 0)
+
     def test_pp_arrays_are_validated_and_missing_active_data_fails_closed(self):
         state = RuntimeState()
         pilot = state.pilot("Luke")
