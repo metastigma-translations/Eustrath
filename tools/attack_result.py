@@ -868,3 +868,76 @@ def apply_attack_result(
         ),
         pilot_levelled_up=levelled_up,
     )
+
+@dataclass(frozen=True)
+class BattleSceneResultsApplication:
+    """Effects committed by Battle.battleSceneFinished (ARMv7 0x27ccc)."""
+
+    attacker_unit_name: str
+    opponent_unit_name: str
+    opponent_countered: bool
+    attack_application: AttackResultApplication
+    counter_application: AttackResultApplication | None
+
+
+def apply_battle_scene_results(state: RuntimeState) -> BattleSceneResultsApplication:
+    """Mirror the result-application order in Battle.battleSceneFinished.
+
+    The native method first sends the primary AttackResult to
+    Battle.applyAttackResult:by:target: (attackUnit -> opponentUnit). It then
+    asks Battle.opponentCountered. That getter reads the first signed word of
+    Battle.counterResult and returns true when its sign bit is clear
+    (counterResult.damage >= 0). When true, the native method applies the
+    counter result in the reverse direction (opponentUnit -> attackUnit).
+
+    A negative counterResult.damage is the native no-counter sentinel. Zero
+    is not that sentinel: a zero-damage counter result is still passed through
+    the consumer. The helper deliberately does not perform finishBattle's
+    earlier event/resource bookkeeping or battleSceneFinished's later
+    GameStage signaling; those remain separate call-site work.
+    """
+    battle = state.stage.battle
+    if battle is None:
+        raise ValueError("GameStage has no active native Battle state")
+    attacker_name = battle.attack_unit
+    opponent_name = battle.opponent_unit
+    if not isinstance(attacker_name, str) or not attacker_name:
+        raise ValueError("Battle.attackUnit is unknown")
+    if not isinstance(opponent_name, str) or not opponent_name:
+        raise ValueError("Battle.opponentUnit is unknown")
+    if not isinstance(battle.attack_result, AttackResult):
+        raise ValueError("Battle.attackResult is not a native AttackResult")
+    if not isinstance(battle.counter_result, AttackResult):
+        raise ValueError("Battle.counterResult is not a native AttackResult")
+
+    # Read the native opponentCountered predicate before mutating either side.
+    # Its implementation is MVN + logical shift-right-by-31 on this word.
+    counter_damage = _require_int32(
+        battle.counter_result.damage,
+        "Battle.counterResult.damage / opponentCountered word",
+    )
+    opponent_countered = counter_damage >= 0
+
+    attack_application = apply_attack_result(
+        state,
+        attacker_name,
+        opponent_name,
+        battle.attack_result,
+    )
+    counter_application = None
+    if opponent_countered:
+        counter_application = apply_attack_result(
+            state,
+            opponent_name,
+            attacker_name,
+            battle.counter_result,
+        )
+
+    return BattleSceneResultsApplication(
+        attacker_unit_name=attacker_name,
+        opponent_unit_name=opponent_name,
+        opponent_countered=opponent_countered,
+        attack_application=attack_application,
+        counter_application=counter_application,
+    )
+
