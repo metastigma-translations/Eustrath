@@ -223,7 +223,7 @@ class HeadlessScenarioRuntime:
 
     SUPPORTED = {
         "join", "mount", "set", "earn", "upgrade", "enhance", "optimus", "appear", "ignite", "when", "save", "delete", "endchat",
-        "if", "elseif", "else", "endif", "move", "outburst", "dismount", "resurrect", "board", "retreat", "depart", "bluewing", "movebluewing",
+        "if", "elseif", "else", "endif", "move", "place", "outburst", "dismount", "resurrect", "board", "retreat", "depart", "bluewing", "movebluewing",
     }
 
     def __init__(
@@ -263,6 +263,11 @@ class HeadlessScenarioRuntime:
         definition_name = unit.unit_info_name or unit.name
         if has_native_definition:
             resolve_unit_info(unit)
+        # GameStage.createOffStageUnit: assigns the current Map to each new
+        # Unit before it enters offStageUnits. Keep that map reference separate
+        # from Map.unitList membership, which is added later by #appear.
+        if unit.map_name is None and self.state.stage.map_data_filename is not None:
+            unit.map_name = self.state.stage.map_data_filename
         return unit
 
     def _pilot(self, name: str) -> PilotState:
@@ -673,6 +678,84 @@ class HeadlessScenarioRuntime:
         except (OSError, UnicodeError) as exc:
             raise ValueError(f"cannot read native map {map_path}: {exc}") from exc
         return parse_field_type_grid(source, str(map_path))
+
+    def _apply_place(self, directive: Directive) -> str:
+        """Mirror GameStage.unit:placeNearUnit: without invoking movement AI."""
+        refs = [token for token in directive.tokens if token.kind == "REFERENCE"]
+        if (
+            len(refs) != 2
+            or refs[0].name != "unit"
+            or refs[1].name != "unit"
+            or not refs[0].argument
+            or not refs[1].argument
+        ):
+            raise ValueError("#place requires $unit(actor) followed by $unit(target)")
+
+        actor_name = refs[0].argument
+        target_name = refs[1].argument
+        actor = self.state.units.get(actor_name)
+        target = self.state.units.get(target_name)
+        if actor is None:
+            raise ValueError(f"#place actor Unit {actor_name!r} is not loaded")
+        if target is None:
+            raise ValueError(f"#place target Unit {target_name!r} is not loaded")
+        if actor.map_name is None:
+            raise ValueError(
+                f"#place actor Unit {actor_name!r} has no resolved Map reference"
+            )
+        if actor.map_name != self.state.stage.map_data_filename:
+            raise ValueError(
+                f"#place actor Unit {actor_name!r} belongs to map {actor.map_name!r}, "
+                f"not the active stage map {self.state.stage.map_data_filename!r}"
+            )
+        if target.cell_position is None:
+            raise ValueError(
+                f"#place target Unit {target_name!r} has no resolved cellPosition"
+            )
+
+        grid = self._load_current_map_grid()
+        positions: list[Position] = []
+        # Map.emptyCellNearCell: consults Map.unitList occupancy only. The actor
+        # itself need not be present there: this method does not call
+        # Map.includesUnit: or require the actor to be visible/live.
+        for map_unit_name in self.state.stage.map_units:
+            map_unit = self.state.units.get(map_unit_name)
+            if map_unit is None:
+                raise ValueError(f"Map.unitList entry {map_unit_name!r} has no UnitState")
+            if map_unit.cell_position is None:
+                raise ValueError(
+                    f"Map.unitList unit {map_unit_name!r} has no cellPosition"
+                )
+            positions.append(map_unit.cell_position)
+
+        unit_placed = build_unit_placement_grid(grid.width, grid.height, positions)
+        destination = empty_cell_near_cell(
+            unit_placed, grid.width, grid.height, target.cell_position
+        )
+        start = actor.cell_position
+        # GameStage.unit:placeNearUnit: calls Unit.setCellPosition: directly.
+        # This is not unit:moveToCell: / moveToUnit:, so there is no mobility
+        # path, didMove flag, moved callback, animation, or move sound here.
+        actor.cell_position = destination
+        self.state.scene_events.append({
+            "type": "unit_place_processed",
+            "method": "GameStage.unit:placeNearUnit:",
+            "unit": actor_name,
+            "near_unit": target_name,
+            "start": None if start is None else {"x": start.x, "y": start.y},
+            "target_cell": {
+                "x": target.cell_position.x,
+                "y": target.cell_position.y,
+            },
+            "resolved_empty_cell": {"x": destination.x, "y": destination.y},
+            "actor_in_map_unit_list": actor_name in self.state.stage.map_units,
+            "movement_path_simulated": False,
+        })
+        return (
+            f"native #place positioned {actor_name!r} at the first empty cell "
+            f"({destination.x}, {destination.y}) near {target_name!r}; "
+            "no movement path or animation is involved"
+        )
 
     def _apply_move(self, directive: Directive) -> str:
         """Execute the verified logical portion of ScriptInterpreter.moveCommand."""
@@ -1651,6 +1734,8 @@ class HeadlessScenarioRuntime:
                     detail = self._apply_set(node, section_label, document.source)
                 elif name == "move":
                     detail = self._apply_move(node)
+                elif name == "place":
+                    detail = self._apply_place(node)
                 elif name == "earn":
                     detail = self._apply_earn(node)
                 elif name in {"upgrade", "enhance"} and len(refs) == 1 and refs[0].name == "unit":
@@ -1717,7 +1802,7 @@ class HeadlessScenarioRuntime:
                     status = "partial"  # Native state mutation is modeled; sprite/weapon presentation is not rendered.
                 if name in {"appear", "disappear"}:
                     status = "partial"  # Map membership changes are mirrored; animations are not rendered.
-                if name in {"ignite", "when", "move", "outburst", "bluewing", "movebluewing"}:
+                if name in {"ignite", "when", "move", "place", "outburst", "bluewing", "movebluewing"}:
                     status = "partial"  # Effects/events and presentation animations are not rendered.
                 report.executed.append(ExecutionRecord(section_label, node.line, name, status, detail))
             except (ValueError, KeyError) as exc:

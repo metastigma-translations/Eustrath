@@ -1237,6 +1237,98 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertEqual(runtime.state.stage.map_units, ["Tianerx"])
         self.assertIsNone(unit.equipped_item)
 
+    def test_place_positions_actor_at_native_empty_cell_near_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "StageTest.fd").write_text(
+                ("pl pl pl\n" * 3), encoding="utf-8"
+            )
+            runtime = HeadlessScenarioRuntime(map_directory=Path(directory))
+            doc = parse_scenario(
+                "<begin header>\n#mapfield: StageTest\n<end header>\n"
+                "<begin 1>\n"
+                "#set $unit(Target) $pos(1 1)\n"
+                "#set $unit(Actor) $pos(0 0)\n"
+                "#appear $unit(Target)\n"
+                "#appear $unit(Actor)\n"
+                "#place $unit(Actor) $unit(Target)\n"
+                "<end 1>\n",
+                "place-near-target.txt",
+            )
+            report = runtime.execute_section(doc, "1")
+
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        self.assertEqual(runtime.state.units["Actor"].cell_position, Position(1, 0))
+        self.assertEqual(runtime.state.units["Actor"].map_name, "StageTest")
+        place_record = next(
+            event for event in runtime.state.scene_events
+            if event.get("type") == "unit_place_processed"
+        )
+        self.assertEqual(place_record["method"], "GameStage.unit:placeNearUnit:")
+        self.assertEqual(place_record["near_unit"], "Target")
+        self.assertEqual(place_record["target_cell"], {"x": 1, "y": 1})
+        self.assertEqual(place_record["resolved_empty_cell"], {"x": 1, "y": 0})
+        self.assertTrue(place_record["actor_in_map_unit_list"])
+        self.assertFalse(place_record["movement_path_simulated"])
+        execution = next(record for record in report.executed if record.command == "place")
+        self.assertEqual(execution.status, "partial")
+        self.assertFalse(any(
+            event.get("type") == "unit_move_processed"
+            for event in runtime.state.scene_events
+        ))
+
+    def test_place_uses_actor_map_reference_without_map_unit_list_gate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "StageTest.fd").write_text(
+                ("pl pl pl\n" * 3), encoding="utf-8"
+            )
+            runtime = HeadlessScenarioRuntime(map_directory=Path(directory))
+            doc = parse_scenario(
+                "<begin header>\n#mapfield: StageTest\n<end header>\n"
+                "<begin 1>\n"
+                "#set $unit(Target) $pos(1 1)\n"
+                "#appear $unit(Target)\n"
+                "#set $unit(Actor) $pos(0 0)\n"
+                "#place $unit(Actor) $unit(Target)\n"
+                "<end 1>\n",
+                "place-off-map-list-actor.txt",
+            )
+            report = runtime.execute_section(doc, "1")
+
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        self.assertEqual(runtime.state.units["Actor"].cell_position, Position(1, 0))
+        self.assertNotIn("Actor", runtime.state.stage.map_units)
+        place_record = next(
+            event for event in runtime.state.scene_events
+            if event.get("type") == "unit_place_processed"
+        )
+        self.assertFalse(place_record["actor_in_map_unit_list"])
+
+    def test_place_fails_closed_when_target_position_is_unknown(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "StageTest.fd").write_text(
+                ("pl pl pl\n" * 3), encoding="utf-8"
+            )
+            runtime = HeadlessScenarioRuntime(map_directory=Path(directory))
+            doc = parse_scenario(
+                "<begin header>\n#mapfield: StageTest\n<end header>\n"
+                "<begin 1>\n"
+                "#set $unit(Actor) $pos(0 0)\n"
+                "#place $unit(Actor) $unit(Target)\n"
+                "<end 1>\n",
+                "place-missing-target-position.txt",
+            )
+            report = runtime.execute_section(doc, "1")
+
+        self.assertIsNotNone(report.stopped_at)
+        self.assertEqual(report.stopped_at.command, "place")
+        self.assertIn("no resolved cellPosition", report.diagnostics[-1])
+        self.assertFalse(any(
+            event.get("type") == "unit_place_processed"
+            for event in runtime.state.scene_events
+        ))
+
     def test_bluewing_commands_record_world_map_show_and_move_requests(self):
         runtime = HeadlessScenarioRuntime()
         doc = parse_scenario(
