@@ -248,9 +248,11 @@ def collect_timeelapsed_events(state: RuntimeState, time_tick: float) -> list[di
     """
     import math
 
+    if isinstance(time_tick, bool):
+        raise UnsupportedEventMatch("timeTick must be a finite non-negative number")
     try:
         delta = float(time_tick)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise UnsupportedEventMatch("timeTick must be a finite non-negative number") from exc
     if not math.isfinite(delta) or delta < 0:
         raise UnsupportedEventMatch("timeTick must be a finite non-negative number")
@@ -267,7 +269,7 @@ def collect_timeelapsed_events(state: RuntimeState, time_tick: float) -> list[di
             raise UnsupportedEventMatch("$time(...) value must be numeric")
         try:
             remaining = float(value) - delta
-        except ValueError as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             raise UnsupportedEventMatch("$time(...) value must be numeric") from exc
         if not math.isfinite(remaining):
             raise UnsupportedEventMatch("$time(...) value must be finite")
