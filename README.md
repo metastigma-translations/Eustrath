@@ -27,12 +27,12 @@ The original executable is used as a behavioral reference. It is not itself port
 ### Headless runtime foundation
 
 - `tools/runtime_state.py` — platform-neutral `GameStage`, `Unit`, `Pilot`, and `Battle` records. Unknown values remain `None`.
-- `tools/headless_runtime.py` and `tools/run_headless.py` — conservative executor for the verified opening setup subset.
+- `tools/headless_runtime.py`, `tools/if_conditions.py`, and `tools/run_headless.py` — conservative executor for verified opening setup operations and a limited native `#if` condition subset.
 - `docs/HEADLESS_RUNTIME.md` — native evidence, supported behavior, and current limitations.
 
-The headless runner currently handles `#join`, `#mount`, `#set` position/item storage (attribute payloads are preserved raw), `#appear`, `#ignite` effect requests, `#when` event registration, and `#endchat` as a UI marker. It does **not** evaluate conditions or triggers, render effects, calculate combat, simulate AI, or advance turns. It stops at unsupported commands rather than guessing.
+The headless runner handles `#join`, `#mount`, `#set` position/item storage (attribute payloads are preserved raw), `#appear`, `#ignite` effect requests, `#when` event registration, `#endchat`, and conditional branch selection. The verified condition subset is `$unit(...)` live-unit membership, `$pilot(...)` ally-roster membership, `$flag(...)` flag membership, comma/colon AND/OR with native short-circuiting, and postfix `not`. Attribute-qualified conditions and wildcard unit nouns remain unsupported and fail closed. Event registrations are not yet matched or dispatched. The runner does not render effects, calculate combat, simulate AI, or advance turns.
 
-Against the supplied Stage01 opening section, it processes 37 commands: 2 joins, 8 mounts, 10 sets, 8 appearances, 1 ignition request, 6 event registrations, and 2 chat markers. It leaves 8 units in the live collection and records 6 pending event descriptors. This is a deterministic setup-state pass, not a playable mission.
+Against the supplied Stage01 opening section, the setup pass processes 37 commands: 2 joins, 8 mounts, 10 sets, 8 appearances, 1 ignition request, 6 event registrations, and 2 chat markers. It leaves 8 units in the live collection and records 6 pending event descriptors. This is a deterministic setup-state pass, not a playable mission.
 
 ## Run locally
 
@@ -62,7 +62,7 @@ The headless CLI accepts decoded UTF-8 scenario text. Its JSON summary omits dia
 
 1. Evidence inventory and reproducible format tools — in place.
 2. Structural parser, command registry, and initial runtime data model — in place as a first pass.
-3. Headless setup execution — first subset in place; condition evaluation and remaining command semantics are ongoing.
+3. Headless setup execution and simple conditional branches — limited verified subset in place; attribute predicates and event dispatch remain ongoing.
 4. Deterministic simulation of one early mission — not yet achieved.
 5. Windows/Linux renderer and input/audio adapters.
 6. Android platform adapter reusing the same core.

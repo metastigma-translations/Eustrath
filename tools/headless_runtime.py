@@ -15,10 +15,20 @@ try:
     from tools.runtime_state import RuntimeState, UnitState, PilotState, Position
     from tools.scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
     from tools.scenario_semantics import build_scenario_plan, semantic_command
+    from tools.if_conditions import evaluate_condition
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from runtime_state import RuntimeState, UnitState, PilotState, Position
     from scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
     from scenario_semantics import build_scenario_plan, semantic_command
+    from if_conditions import evaluate_condition
+
+
+@dataclass
+class _ConditionalFrame:
+    parent_active: bool
+    branch_taken: bool
+    active: bool
+    else_seen: bool = False
 
 
 @dataclass(frozen=True)
@@ -137,7 +147,10 @@ class HeadlessScenarioRuntime:
     tables. This runner does not infer their combat stats or AI behavior.
     """
 
-    SUPPORTED = {"join", "mount", "set", "appear", "ignite", "when", "endchat"}
+    SUPPORTED = {
+        "join", "mount", "set", "appear", "ignite", "when", "endchat",
+        "if", "elseif", "else", "endif",
+    }
 
     def __init__(self, state: RuntimeState | None = None, *, allow_placeholders: bool = True):
         self.state = state or RuntimeState()
@@ -372,11 +385,9 @@ class HeadlessScenarioRuntime:
         if section is None:
             report.diagnostics.append(f"{document.source}: section {section_label!r} not found")
             return report
-        for command in plan.commands:
-            if command.section == section_label and command.diagnostics:
-                report.diagnostics.extend(command.diagnostics)
-        if report.diagnostics:
-            return report
+        # Do not reject semantic warnings in branches that the native
+        # conditional interpreter will skip. Active commands are validated at
+        # their own dispatch point below.
 
         # GameStage metadata is set from the header before event block execution.
         meta = plan.metadata
@@ -388,6 +399,16 @@ class HeadlessScenarioRuntime:
         self.state.stage.win_condition = meta.win_condition
         self.state.stage.lose_condition = meta.lose_condition
 
+        conditional_stack: list[_ConditionalFrame] = []
+
+        def branch_is_active() -> bool:
+            return all(frame.active for frame in conditional_stack)
+
+        def record_control(node: Directive, detail: str) -> None:
+            report.executed.append(
+                ExecutionRecord(section_label, node.line, node.name, "executed", detail)
+            )
+
         for node in section.nodes:
             if not isinstance(node, Directive):
                 # Dialogue and comment lines belong to the UI layer and are
@@ -395,6 +416,54 @@ class HeadlessScenarioRuntime:
                 continue
             name = node.name
             try:
+                if name == "if":
+                    parent_active = branch_is_active()
+                    condition = evaluate_condition(node.payload, self.state) if parent_active else False
+                    conditional_stack.append(_ConditionalFrame(
+                        parent_active=parent_active,
+                        branch_taken=condition,
+                        active=parent_active and condition,
+                    ))
+                    record_control(node, f"#if evaluated to {condition}" if parent_active
+                                   else "#if nested in an inactive parent; expression not evaluated")
+                    continue
+
+                if name == "elseif":
+                    if not conditional_stack:
+                        raise ValueError("#elseif without an open #if")
+                    frame = conditional_stack[-1]
+                    if frame.else_seen:
+                        raise ValueError("#elseif after #else")
+                    should_evaluate = frame.parent_active and not frame.branch_taken
+                    condition = evaluate_condition(node.payload, self.state) if should_evaluate else False
+                    frame.active = should_evaluate and condition
+                    frame.branch_taken = frame.branch_taken or condition
+                    record_control(node, f"#elseif evaluated to {condition}" if should_evaluate
+                                   else "#elseif skipped because a prior branch was selected or parent is inactive")
+                    continue
+
+                if name == "else":
+                    if not conditional_stack:
+                        raise ValueError("#else without an open #if")
+                    frame = conditional_stack[-1]
+                    if frame.else_seen:
+                        raise ValueError("duplicate #else")
+                    frame.else_seen = True
+                    frame.active = frame.parent_active and not frame.branch_taken
+                    frame.branch_taken = True
+                    record_control(node, f"#else active={frame.active}")
+                    continue
+
+                if name == "endif":
+                    if not conditional_stack:
+                        raise ValueError("#endif without an open #if")
+                    conditional_stack.pop()
+                    record_control(node, "conditional block closed")
+                    continue
+
+                if not branch_is_active():
+                    continue
+
                 refs = [t for t in node.tokens if t.kind == "REFERENCE"]
                 if name == "join" and len(refs) == 1 and refs[0].name == "pilot":
                     detail = self._apply_join(refs[0].argument or "")
@@ -436,6 +505,11 @@ class HeadlessScenarioRuntime:
                 report.diagnostics.append(f"{document.source}:{node.line}: #{name}: {exc}")
                 report.stopped_at = ExecutionRecord(section_label, node.line, name, "error", str(exc))
                 break
+
+        if report.stopped_at is None and conditional_stack:
+            report.diagnostics.append(
+                f"{document.source}: section {section_label!r} ended with {len(conditional_stack)} open conditional block(s)"
+            )
         return report
 
 

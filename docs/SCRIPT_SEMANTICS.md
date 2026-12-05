@@ -113,7 +113,15 @@ Two scenario-level cross-reference observations remain unresolved: `Stage43` and
 
 The parser verifies nested `#if` / `#elseif` / `#else` / `#endif` structure. The 57 files contain 258 `#if`, 30 `#elseif`, 68 `#else`, and 258 `#endif` directives.
 
-The condition payload may include `$unit`, `$pilot`, `$flag`, and `$attr` references, the words `is` and `not`, and comma/colon separators. The disassembly confirms a dedicated `ifStatement` method and the Unit attribute query method `isAttribute:value:withInterpreter:`. The exact grouping, short-circuit order, and boolean meaning of comma/colon and trailing `not` have not yet been established. The semantic layer therefore preserves the full token sequence and does not evaluate conditions.
+The ARMv7 `ScriptInterpreter.ifStatement` body confirms these basic checks:
+
+- `$unit(name)` calls `GameStage.unitIsLive:`;
+- `$pilot(name)` calls `GameStage.pilotIsAlly:`;
+- `$flag(name)` calls `GameStage.hasFlag:`.
+
+Comma is AND and colon is OR. The native interpreter short-circuits false AND and true OR, and a postfix `not` negates the preceding condition. These basic checks and nested branch selection are implemented in `tools/if_conditions.py` and `tools/headless_runtime.py`.
+
+The same native method also calls `Unit.isAttribute:value:withInterpreter:` for `$attr(...)` qualifiers. The data model does not yet reconstruct the effective values needed by `hpisbelow` (`hp` and computed `maxHP`), `side` (faction resolution), or `levelisabove` (native object relationship and level getter), so these conditions remain unsupported and fail closed. Wildcard nouns are also deferred until `Noun.matchesUnit:` semantics are implemented. The parser still preserves their original tokens and payloads.
 
 ## Runtime state schema recovered from metadata
 
@@ -136,13 +144,13 @@ The Python records model these fields only. They are not yet a simulation and do
 ## Remaining unknowns before a real interpreter
 
 1. Formal grammar and types for each `$attr` value, including enum and compound movement-pattern forms.
-2. Full `#if` operator precedence and boolean semantics.
+2. Attribute-qualified `#if` values and wildcard noun matching.
 3. Event registration timing, event queue ordering, and edge cases for missing targets.
 4. Exact effects and preconditions for each `#set` modifier and each unit/pilot lifecycle command.
 5. The meaning of the `$hit` argument values, especially sentinel values such as `-1`.
 6. Whether rare misspellings are tolerated by the original dispatcher or are unreachable legacy script lines.
 
-The next implementation milestone is to recover these rules from method bodies and cross-check each rule against scenario patterns before adding any executable state transition.
+The next implementation milestone is event predicate matching and event queue/flush behavior; additional state transitions remain gated on native method evidence and scenario cross-checks.
 
 ## Additional native command-body evidence
 

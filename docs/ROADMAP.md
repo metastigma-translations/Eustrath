@@ -19,7 +19,8 @@
 - [x] Register observed command handlers, common argument shapes, and event collector selectors.
 - [x] Add a platform-neutral `GameStage` / `Unit` / `Pilot` / `Battle` state schema from Objective-C metadata.
 - [x] Add dialogue-free structural and semantic inventories.
-- [ ] Formalize all command-specific value types, dialogue metadata, and conditional expression semantics.
+- [x] Recover the basic `#if` grammar: `$unit` / `$pilot` / `$flag` presence checks, comma/colon boolean operators, postfix `not`, and short-circuit behavior.
+- [ ] Formalize attribute-qualified conditions, wildcard noun matching, and remaining command-specific value types/dialogue metadata.
 - [ ] Build an asset-reference index from NIBs and scenario metadata.
 
 **Exit condition:** command-specific parsers are deterministic, tested, and do not require the original iOS frameworks. The structural and semantic first pass is complete; runtime evaluation remains ongoing.
@@ -33,14 +34,15 @@
 - [x] Record `#ignite` effect requests without simulating the native effect gate, rendering, or timing.
 - [x] Register `#when` event descriptors in the stage event set without evaluating or flushing them.
 - [ ] Recover and implement remaining `#set` attribute setter side effects.
-- [ ] Implement `#if` expression evaluation and conditional branch selection.
-- [ ] Reconstruct event dispatch, matching, queue/flush ordering, and target-section transitions.
+- [x] Implement the verified `#if` / `#elseif` / `#else` / `#endif` presence-condition subset and nested branch selection.
+- [ ] Implement attribute-qualified conditions (`hpisbelow`, `side`, `levelisabove`) and wildcard unit nouns.
+- [ ] Reconstruct event dispatch, predicate matching, queue/flush ordering, and target-section transitions.
 - [ ] Model map cells, equipment definitions, teams, and verified initial stage state.
 - [ ] Reconstruct movement/pathfinding and terrain constraints.
 - [ ] Reconstruct combat resolution, turn order, and battle state transitions.
 - [ ] Add deterministic replay logs and regression tests for known scenario slices.
 
-**Current checkpoint:** the Stage01 opening setup section processes 37 commands, constructs 8 live units, and registers 6 event descriptors. It is not a playable mission: conditions, event firing, combat, AI, visuals, and turn progression remain unimplemented.
+**Current checkpoint:** the Stage01 opening setup section processes 37 commands, constructs 8 live units, and registers 6 event descriptors. The headless interpreter also evaluates verified unit/pilot/flag presence conditions and selects nested conditional branches, including native short-circuit behavior. Attribute predicates and event firing/dispatch, combat, AI, visuals, and turn progression remain unimplemented; this is not yet a playable mission.
 
 **Exit condition:** at least one complete early mission runs headlessly with deterministic state transitions and regression coverage.
 

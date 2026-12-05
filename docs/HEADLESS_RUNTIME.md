@@ -38,6 +38,18 @@ The native `ScriptInterpreter.setCommand` routes position, attribute and item re
 
 The headless runner records a request for effect `19`, but does not simulate the internal execution gate, change visual state, render the effect, or wait for its animation. A mounted-pilot reference is resolved to the linked unit. The operation is therefore marked partial.
 
+### Conditional blocks: `#if`, `#elseif`, `#else`, `#endif`
+
+The ARMv7 `ScriptInterpreter.ifStatement` body dispatches the basic noun checks through these `GameStage` methods:
+
+- `$unit(name)` → `GameStage.unitIsLive:` (membership in `liveUnits`);
+- `$pilot(name)` → `GameStage.pilotIsAlly:` (membership in `allyPilots`);
+- `$flag(name)` → `GameStage.hasFlag:` (membership in the stage flag collection).
+
+The native expression scanner uses comma as AND and colon as OR. It folds the expression as it scans and short-circuits a false AND or true OR, so later terms are not evaluated after the result is determined. A postfix `not` negates its immediately preceding condition. The headless runtime implements those checks and executes nested conditional branches, including `#elseif` selection.
+
+Conditions qualified by `$attr(...)` are intentionally rejected while their native runtime-derived inputs are incomplete. This includes `hpisbelow` (which uses `hp` and the computed `maxHP` getter), `side` (which depends on faction resolution), and `levelisabove` (which reads a runtime level through the native object graph). Wildcard unit nouns such as `any-enemy` are also refused until `Noun.matchesUnit:` is reproduced. An unsupported active condition stops the section; an expression in an inactive parent branch is not evaluated.
+
 ### `#when ... , go N`
 
 The native `ScriptInterpreter.whenStatement` constructs an event object and sets its subject, condition, object, action, and argument. It then calls `GameStage.addEvent:`; that method adds the event to the stage's `eventSet`.
@@ -75,10 +87,10 @@ The section completes without structural/runtime diagnostics. It leaves 8 unit r
 
 ## Deliberately not executed yet
 
-- `#if`, `#elseif`, and `#else` branch evaluation;
+- attribute-qualified and wildcard `#if` conditions;
 - event condition matching, dispatch, flushing, and `go N` target execution;
 - `#move`, `#attack`, `#board`, `#dismount`, `#win`, and `#lose` gameplay effects;
 - attribute setter side effects (raw values are retained but not interpreted);
 - dialogue layout, image/audio playback, map collision, pathfinding, AI, damage, turn progression, and victory/defeat evaluation.
 
-These require additional disassembly and/or the missing unit/pilot definitions and media resources. Unsupported commands stop execution so later state cannot be mistaken for a faithful simulation.
+Event dispatch requires additional disassembly. Attribute predicates require the exact runtime-derived values and links; unit/pilot definitions remain absent from the archive. Unsupported active commands and conditions stop execution so later state cannot be mistaken for a faithful simulation.
