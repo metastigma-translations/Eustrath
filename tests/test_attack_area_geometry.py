@@ -231,6 +231,9 @@ class AIAreaAttackSelectionTests(unittest.TestCase):
         self.assertFalse(too_small.selected)
         self.assertEqual(too_small.candidate_points_tested, 0)
 
+        # The native liveUnits.count guard runs before the Arch Thunder ID0
+        # rejection; move to four live Units to exercise that later branch.
+        self.add_unit(state, "Enemy C", Position(10, 7), 1)
         with self.assertRaisesRegex(ValueError, "rejects Arch Thunder"):
             select_ai_area_attack_aim_point(
                 state, attacker.name, 0, field_grid=self.map_grid()
