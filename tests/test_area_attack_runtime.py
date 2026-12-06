@@ -179,5 +179,111 @@ class AreaAttackRuntimeTests(unittest.TestCase):
         self.assertIn(attacker.name, runtime.state.stage.live_units)
 
 
+    def test_finish_area_attack_aggregates_exp_then_clears_active_will_and_battle_pp(self):
+        runtime, attacker, target, attacker_pilot, _target_pilot = self.make_runtime()
+        attacker_pilot.level = 1
+        attacker_pilot.experience = 950
+        attacker_pilot.will_power_change = 23
+        levels = list(attacker_pilot.pp_levels)
+        flags = list(attacker_pilot.pp_flags)
+        levels[6] = 2
+        for index in (0, 5, 6, 9, 14):
+            flags[index] = 1
+        attacker_pilot.pp_levels = tuple(levels)
+        attacker_pilot.pp_flags = tuple(flags)
+        hp_max_before = calculate_max_hp(runtime.state, attacker.name)
+        energy_max_before = calculate_max_energy(runtime.state, attacker.name)
+        attacker.current_hp = hp_max_before
+        attacker.current_energy = energy_max_before
+        runtime.state.stage.is_game_over = False
+        record = make_area_attack_result_record(
+            target.name,
+            self.result(damage=10, hit=True, critical=False, experience=30),
+        )
+        runtime.state.stage.area_attack_results.append(record)
+        document = parse_scenario("<begin 1>\n<end 1>\n", "area-finish.txt")
+
+        report = runtime.finish_area_attack(document)
+
+        self.assertTrue(report.completed)
+        self.assertTrue(report.queue_cleared)
+        self.assertEqual(len(report.processed_targets), 1)
+        self.assertEqual(report.total_experience_before_pilot, 30)
+        self.assertEqual(report.experience_gain_after_pp6, 60)
+        self.assertEqual(attacker_pilot.experience, 10)
+        self.assertEqual(attacker_pilot.level, 2)
+        self.assertEqual(report.will_power_change_before_clear, attacker_pilot.will_power_change + 0)
+        self.assertEqual(report.will_power_change_after_clear, 0)
+        self.assertEqual(attacker_pilot.will_power_change, 0)
+        self.assertEqual(report.pp_used_indices, (0, 1, 2, 3, 4, 6, 9, 12, 14))
+        self.assertEqual(attacker_pilot.pp_flags[5], 1)
+        for index in report.pp_used_indices:
+            self.assertEqual(attacker_pilot.pp_flags[index], 0)
+        self.assertEqual(
+            attacker.current_hp,
+            calculate_max_hp(runtime.state, attacker.name),
+        )
+        self.assertEqual(
+            attacker.current_energy,
+            calculate_max_energy(runtime.state, attacker.name),
+        )
+        self.assertEqual(runtime.state.stage.area_attack_results, [])
+        self.assertTrue(any(
+            event.get("method") == "FieldMapScreen.setExperience:"
+            and event.get("experience") == 60
+            for event in runtime.state.scene_events
+        ))
+        self.assertEqual(
+            runtime.state.scene_events[-1]["method"],
+            "removeAllObjects",
+        )
+
+    def test_finish_area_attack_stops_after_first_record_when_game_over(self):
+        runtime, _attacker, target, attacker_pilot, _target_pilot = self.make_runtime()
+        attacker_pilot.experience = 100
+        runtime.state.stage.is_game_over = True
+        first = make_area_attack_result_record(
+            target.name,
+            self.result(damage=10, hit=True, critical=False, experience=15),
+        )
+        second = make_area_attack_result_record(
+            target.name,
+            self.result(damage=10, hit=True, critical=False, experience=25),
+        )
+        runtime.state.stage.area_attack_results.extend((first, second))
+        document = parse_scenario("<begin 1>\n<end 1>\n", "area-game-over.txt")
+
+        report = runtime.finish_area_attack(document)
+
+        self.assertTrue(report.completed)
+        self.assertTrue(report.stopped_for_game_over)
+        self.assertEqual(len(report.processed_targets), 1)
+        self.assertEqual(report.total_experience_before_pilot, 15)
+        self.assertEqual(attacker_pilot.experience, 115)
+        self.assertEqual(runtime.state.stage.area_attack_results, [])
+        self.assertEqual(target.current_hp, 90)
+
+    def test_finish_area_attack_fails_closed_when_game_over_state_is_unknown(self):
+        runtime, _attacker, target, attacker_pilot, _target_pilot = self.make_runtime()
+        runtime.state.stage.is_game_over = None
+        before_will = attacker_pilot.will_power_change
+        record = make_area_attack_result_record(
+            target.name,
+            self.result(damage=10, hit=True, critical=False, experience=15),
+        )
+        runtime.state.stage.area_attack_results.append(record)
+        document = parse_scenario("<begin 1>\n<end 1>\n", "area-unknown-game-over.txt")
+
+        report = runtime.finish_area_attack(document)
+
+        self.assertFalse(report.completed)
+        self.assertFalse(report.queue_cleared)
+        self.assertIn("isGameOver is unresolved", report.unsupported_reason)
+        self.assertEqual(runtime.state.stage.area_attack_results, [record])
+        self.assertEqual(target.current_hp, 100)
+        self.assertEqual(attacker_pilot.will_power_change, before_will)
+
+
+
 if __name__ == "__main__":
     unittest.main()
