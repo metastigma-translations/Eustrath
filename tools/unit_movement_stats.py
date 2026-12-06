@@ -5,6 +5,7 @@ from tools.item_info import find_item_id, item_increment_for_ability
 from tools.pilot_info import find_pilot_info, resolve_pilot_info
 from tools.runtime_state import RuntimeState, UnitState
 from tools.unit_info import UnitInfo, find_unit_info_for_instance_name
+from tools.weapon_info import native_weapon_table
 
 
 def active_pp_level(state: RuntimeState, pilot_name: str, index: int) -> int:
@@ -55,6 +56,25 @@ def resolve_unit_info(
     unit.unit_info_name = info.model_name
     unit.model_name = info.model_name
     unit.unit_info_index = info.index
+    # Unit.initWeaponInfo: slices the global 0x40-byte WeaponInfo array by
+    # UnitInfo.unitId, initializes numWeapons, then copies each +0x24 word
+    # into the parallel ammo array. Preserve already-mutated ammo on repeat
+    # resolution; rebuild only when the resolved native unitId changes.
+    table_id = info.unit_id
+    table_tag = "tianerx_optimus" if table_id == 1 else f"native_unit_id_{table_id}"
+    existing_tag = unit.weapon_info_set
+    if existing_tag != table_tag:
+        unit.weapon_info_set = table_tag
+        weapon_table = native_weapon_table(table_id)
+        unit.num_weapons = len(weapon_table)
+        unit.ammo = tuple(weapon.ammo_capacity for weapon in weapon_table)
+    else:
+        weapon_table = native_weapon_table(table_id)
+        if unit.num_weapons is None:
+            unit.num_weapons = len(weapon_table)
+        if unit.ammo is None:
+            unit.ammo = tuple(weapon.ammo_capacity for weapon in weapon_table)
+
     if refresh_base_stats or unit.base_stats.max_hp is None:
         unit.base_stats.max_hp = info.max_hp
     if refresh_base_stats or unit.base_stats.max_energy is None:
