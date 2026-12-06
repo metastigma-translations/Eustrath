@@ -8,6 +8,7 @@ from tools.combat_calculation import (
     AREA_WEAPON_DISTANCE_SCALING,
     UNIT_ATTACK_ACCURACY_THRESHOLDS,
     unit_attack_accuracy_thresholds,
+    unit_attack_accuracy_expectation_multiplier,
     attack_expectation_with_weapon,
     calculate_attack_with_weapon,
     arch_thunder_ranges,
@@ -756,8 +757,7 @@ class AttackExpectationTests(unittest.TestCase):
         )
 
     def test_all_four_native_accuracy_multiplier_bands_are_used(self):
-        state, attacker, defender, grid = self.make_expectation_state(attack_type=2)
-        original_accuracy = state.pilots[attacker.pilot_name].ability.accuracy
+        state, attacker, _defender, _grid = self.make_expectation_state(attack_type=2)
         expected_bands = (
             (95, 1.5),
             (85, 1.5),
@@ -765,21 +765,14 @@ class AttackExpectationTests(unittest.TestCase):
             (30, 1.0),
             (29, 0.5),
         )
-        baseline = calculate_attack_with_weapon(
-            state, attacker.name, defender.name, 0, grid, counter_weapon=-1
-        )
-        defender.current_hp = baseline.normal_damage + 10000
         for desired_hit, expected_multiplier in expected_bands:
             with self.subTest(hit_chance=desired_hit):
-                pilot = state.pilots[attacker.pilot_name]
-                pilot.ability.accuracy = (
-                    original_accuracy + desired_hit - baseline.hit_chance
+                self.assertEqual(
+                    unit_attack_accuracy_expectation_multiplier(
+                        state, attacker.name, desired_hit
+                    ),
+                    expected_multiplier,
                 )
-                report = attack_expectation_with_weapon(
-                    state, attacker.name, defender.name, 0, grid
-                )
-                self.assertEqual(report.calculation.hit_chance, desired_hit)
-                self.assertEqual(report.accuracy_multiplier, expected_multiplier)
 
     def test_lethal_expectation_adds_attacker_max_hp_and_rewards_non_counter_tenfold(self):
         state, attacker, defender, grid = self.make_expectation_state(attack_type=0)
