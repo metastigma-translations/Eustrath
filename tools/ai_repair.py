@@ -20,10 +20,20 @@ from tools.mobility_map import (
     build_unit_placement_grid,
 )
 from tools.runtime_state import Position, RuntimeState, UnitState
+from tools.attack_result import (
+    adjusted_hp,
+    commit_pilot_experience_gain,
+    prepare_pilot_experience_gain,
+)
+from tools.pilot_info import (
+    PILOT_REPAIR_PP_USED_INDICES,
+    pilot_repair_pp_used,
+)
 from tools.unit_movement_stats import (
     calculate_max_hp,
     calculate_mobility,
     calculate_movement_type,
+    resolve_unit_info,
 )
 
 
@@ -217,24 +227,51 @@ def select_ai_repair_action(
     return best_selection
 
 
-def prepare_ai_repair_selection(
+@dataclass(frozen=True)
+class AIRepairMapPreparation:
+    mobility_map: MobilityMap
+    unit_placed: bytes
+
+
+@dataclass(frozen=True)
+class GameStageRepairApplication:
+    active_unit_name: str
+    repair_unit_name: str
+    active_pilot_name: str | None
+    repair_amount: int
+    advanced_repair_unit: bool
+    hp_before: int
+    hp_after: int
+    hp_restored: int
+    experience_base: int | None
+    experience_gain: int | None
+    experience_application: object | None
+    will_power_change_before: int | None
+    will_power_change_after: int | None
+    pp_used_indices: tuple[int, ...]
+    did_repair: bool
+
+
+@dataclass(frozen=True)
+class AIRepairExecution:
+    selection: AIRepairSelection | None
+    movement_path: tuple[Position, ...]
+    repair: GameStageRepairApplication | None
+
+    @property
+    def repaired(self) -> bool:
+        return self.selection is not None and self.repair is not None
+
+
+def prepare_ai_repair_map(
     state: RuntimeState,
     terrain_types: Sequence[int],
     width: int,
     height: int,
     *,
     terrain_costs: Mapping[int, Sequence[int]] | None = None,
-) -> AIRepairSelection | None:
-    """Build the native AI movement map, then run Map.repairByAI: selection.
-
-    The AI mobility getter returns zero for movePattern == 5 and otherwise
-    delegates to Unit.mobility. The movement map is built with Map.unitList
-    occupancy and native Unit.movementType; Map.repairByAI: then refreshes
-    placement and clears the active Unit's cell before selecting a destination.
-
-    The result is a decision only: movement execution and the stage repair
-    callback are intentionally not performed here.
-    """
+) -> AIRepairMapPreparation:
+    """Build the exact mobility/occupancy inputs consumed by Map.repairByAI:."""
     if not isinstance(state, RuntimeState):
         raise ValueError("state must be a RuntimeState")
     active_name = state.stage.active_unit
@@ -245,7 +282,10 @@ def prepare_ai_repair_selection(
         raise ValueError(f"active Unit {active_name!r} is not loaded")
     if not isinstance(active_unit.cell_position, Position):
         raise ValueError(f"active Unit {active_name!r} cellPosition is unresolved")
-    if active_unit.move_pattern is None:
+    if (
+        isinstance(active_unit.move_pattern, bool)
+        or not isinstance(active_unit.move_pattern, int)
+    ):
         raise ValueError(f"active Unit {active_name!r} movePattern is unresolved")
 
     unit_order = state.stage.map_units
@@ -261,9 +301,12 @@ def prepare_ai_repair_selection(
         positions.append(unit.cell_position)
 
     placement = build_unit_placement_grid(width, height, positions)
-    ai_mobility = 0 if active_unit.move_pattern == 5 else calculate_mobility(state, active_name)
+    ai_mobility = (
+        0 if active_unit.move_pattern == 5
+        else calculate_mobility(state, active_name)
+    )
     movement_type = calculate_movement_type(state, active_name)
-    movement_map = build_mobility_map(
+    mobility_map = build_mobility_map(
         terrain_types,
         width,
         height,
@@ -273,4 +316,232 @@ def prepare_ai_repair_selection(
         terrain_costs=terrain_costs,
         unit_placed=placement,
     )
-    return select_ai_repair_action(state, movement_map, placement)
+    return AIRepairMapPreparation(
+        mobility_map=mobility_map,
+        unit_placed=placement,
+    )
+
+
+def prepare_ai_repair_selection(
+    state: RuntimeState,
+    terrain_types: Sequence[int],
+    width: int,
+    height: int,
+    *,
+    terrain_costs: Mapping[int, Sequence[int]] | None = None,
+) -> AIRepairSelection | None:
+    """Build the native AI movement map, then select repair target/approach."""
+    prepared = prepare_ai_repair_map(
+        state, terrain_types, width, height, terrain_costs=terrain_costs
+    )
+    return select_ai_repair_action(
+        state, prepared.mobility_map, prepared.unit_placed
+    )
+
+
+def _pilot_level(state: RuntimeState, unit: UnitState) -> int:
+    if unit.pilot_name is None:
+        return 0
+    pilot = state.pilots.get(unit.pilot_name)
+    if pilot is None:
+        raise ValueError(
+            f"Unit {unit.name!r} references unloaded Pilot {unit.pilot_name!r}"
+        )
+    if isinstance(pilot.level, bool) or not isinstance(pilot.level, int):
+        raise ValueError(f"Pilot {pilot.name!r}.level is unresolved")
+    return pilot.level
+
+
+def _repair_experience_for_target(
+    base_experience: int,
+    active_level: int,
+    target_level: int,
+) -> int:
+    """Mirror Pilot.experience:adjustedForTarget: (ARMv7 0xcc65)."""
+    difference = target_level - active_level
+    if difference >= 0:
+        gain = base_experience * (difference + 1)
+    else:
+        divisor = 1 - difference
+        gain = base_experience // divisor
+    return max(10, gain)
+
+
+def apply_game_stage_repair(
+    state: RuntimeState,
+    repair_unit_name: str,
+) -> GameStageRepairApplication:
+    """Mirror GameStage.repairUnit: and Unit.repair: after repair aiming.
+
+    Native repair amount is active Pilot level * 40 + floor(target maxHP / 10).
+    UnitInfo unitId 2 is the advanced repair model and receives the whole
+    amount; all other repairers receive ceil(amount / 2).
+    """
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    active_name = state.stage.active_unit
+    if not isinstance(active_name, str) or not active_name:
+        raise ValueError("GameStage.activeUnit is unresolved")
+    active_unit = state.units.get(active_name)
+    target_unit = state.units.get(repair_unit_name)
+    if active_unit is None:
+        raise ValueError(f"active Unit {active_name!r} is not loaded")
+    if target_unit is None:
+        raise ValueError(f"repair target Unit {repair_unit_name!r} is not loaded")
+    if target_unit.current_hp is None:
+        raise ValueError(f"repair target Unit {repair_unit_name!r} currentHP is unresolved")
+
+    active_pilot_name = active_unit.pilot_name
+    active_pilot = None
+    if active_pilot_name is not None:
+        active_pilot = state.pilots.get(active_pilot_name)
+        if active_pilot is None:
+            raise ValueError(
+                f"active Unit {active_name!r} references unloaded Pilot "
+                f"{active_pilot_name!r}"
+            )
+    active_level = _pilot_level(state, active_unit)
+    target_level = _pilot_level(state, target_unit)
+
+    unit_info = resolve_unit_info(active_unit)
+    advanced = unit_info.unit_id == 2
+    target_max_hp = calculate_max_hp(state, repair_unit_name)
+    base_amount = active_level * 40 + target_max_hp // 10
+    repair_amount = base_amount if advanced else (base_amount + 1) // 2
+
+    hp_before = target_unit.current_hp
+    hp_after = adjusted_hp(state, repair_unit_name, repair_amount)
+    hp_restored = hp_after - hp_before
+
+    is_ally = (
+        active_pilot is not None
+        and isinstance(active_pilot.faction, int)
+        and not isinstance(active_pilot.faction, bool)
+        and active_pilot.faction == 0
+    )
+    experience_base: int | None = None
+    experience_gain: int | None = None
+    experience_plan = None
+    if is_ally and hp_restored > 0:
+        experience_base = hp_restored // 5
+        experience_gain = _repair_experience_for_target(
+            experience_base, active_level, target_level
+        )
+        experience_plan = prepare_pilot_experience_gain(
+            state, active_pilot_name, experience_gain
+        )
+
+    # All arithmetic and XP inputs are preflighted before mutating Unit HP.
+    state.scene_events.append({
+        "type": "repair_aiming_requested",
+        "method": "FieldMapScreen.showRepairAimingFromCell:toCell:",
+        "from_unit": active_name,
+        "from": (
+            {"x": active_unit.cell_position.x, "y": active_unit.cell_position.y}
+            if isinstance(active_unit.cell_position, Position) else None
+        ),
+        "to_unit": repair_unit_name,
+        "to": (
+            {"x": target_unit.cell_position.x, "y": target_unit.cell_position.y}
+            if isinstance(target_unit.cell_position, Position) else None
+        ),
+        "rendered": False,
+    })
+    target_unit.current_hp = hp_after
+    if (
+        repair_unit_name in state.stage.map_units
+        and hp_restored > 0
+    ):
+        state.scene_events.append({
+            "type": "unit_pp_repair_effect_requested",
+            "method": "Map.addEffect:wait:",
+            "unit": repair_unit_name,
+            "effect": 11,
+            "wait": True,
+            "rendered": False,
+        })
+        state.scene_events.append({
+            "type": "map_unit_hp_animation_requested",
+            "method": "animateHPChangeForUnit:from:to:",
+            "unit": repair_unit_name,
+            "hp_before": hp_before,
+            "hp_after": hp_after,
+            "rendered": False,
+        })
+
+    state.stage.did_repair = True
+    will_before = None
+    will_after = None
+    pp_used: tuple[int, ...] = ()
+    experience_application = None
+    if is_ally and hp_restored > 0:
+        assert active_pilot is not None and active_pilot_name is not None
+        will_before = active_pilot.will_power_change
+        if (
+            isinstance(will_before, bool)
+            or not isinstance(will_before, int)
+            or not -(1 << 31) <= will_before < (1 << 31)
+        ):
+            raise ValueError(
+                f"Pilot {active_pilot_name!r}.willPowerChange is not signed 32-bit"
+            )
+        if active_pilot.pilot_id == 11:
+            active_pilot.will_power_change = (
+                ((will_before + 2 + (1 << 31)) & 0xFFFFFFFF) - (1 << 31)
+            )
+        will_after = active_pilot.will_power_change
+        assert experience_plan is not None
+        experience_application = commit_pilot_experience_gain(
+            state, experience_plan
+        )
+        state.scene_events.append({
+            "type": "repair_experience_awarded",
+            "method": "GameStage.pilot:getExperience:",
+            "pilot": active_pilot_name,
+            "experience_base": experience_base,
+            "experience_adjusted_for_target": experience_gain,
+            "experience_after_pp6": experience_application.gain_after_pp6,
+            "saved_player_pilot": True,
+            "experience_display_requested": (
+                active_pilot.player_controlled is True
+            ),
+            "rendered": False,
+        })
+        state.scene_events.append({
+            "type": "repair_will_triggered",
+            "method": "Pilot.triggerWillPowerChangeByRepair",
+            "pilot": active_pilot_name,
+            "will_power_change_before": will_before,
+            "will_power_change_after": will_after,
+            "trigger_applied": active_pilot.pilot_id == 11,
+        })
+        pp_used = pilot_repair_pp_used(active_pilot)
+        state.scene_events.append({
+            "type": "repair_pp_used",
+            "method": "Pilot.repairPPUsed",
+            "pilot": active_pilot_name,
+            "cleared_indices": list(pp_used),
+        })
+
+    state.scene_events.append({
+        "type": "unit_status_changed",
+        "method": "GameStage.unitStatusChanged:",
+        "unit": repair_unit_name,
+    })
+    return GameStageRepairApplication(
+        active_unit_name=active_name,
+        repair_unit_name=repair_unit_name,
+        active_pilot_name=active_pilot_name,
+        repair_amount=repair_amount,
+        advanced_repair_unit=advanced,
+        hp_before=hp_before,
+        hp_after=hp_after,
+        hp_restored=hp_restored,
+        experience_base=experience_base,
+        experience_gain=experience_gain,
+        experience_application=experience_application,
+        will_power_change_before=will_before,
+        will_power_change_after=will_after,
+        pp_used_indices=pp_used,
+        did_repair=True,
+    )
