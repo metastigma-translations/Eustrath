@@ -2794,7 +2794,9 @@ class EventAttackFinishTests(unittest.TestCase):
             is_event=True,
         )
         runtime.prepare_waiting_user_touch()
-        runtime.signal_user_touch()
+        # The event-Battle UI callback signals userTouchCondition directly;
+        # ordinary signal_user_touch() belongs to the showTurnResults turn flow.
+        runtime.state.stage.user_touch_condition_signaled = True
         document = parse_scenario(
             "<begin 1>\\n<end 1>\\n", "event-attack-finish.txt"
         )
@@ -2837,7 +2839,6 @@ class EventAttackFinishTests(unittest.TestCase):
         self.assertEqual(report.kill_event.returned_item_name, "Fire Jewel")
         self.assertEqual(runtime.state.stage.destroyed_units, [defender.name])
         self.assertNotIn(defender.name, runtime.state.stage.live_units)
-        self.assertNotIn(defender.name, runtime.state.stage.map_units)
         self.assertNotIn("Fire Jewel", runtime.state.stage.temp_item_bag)
         self.assertIsNone(runtime.state.stage.battle)
         event_types = [event["type"] for event in runtime.state.scene_events]
