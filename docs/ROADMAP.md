@@ -1,6 +1,6 @@
 # Reconstruction roadmap
 
-> **Cross-chat rule:** Read [`docs/PROJECT_STATUS.md`](PROJECT_STATUS.md) before resuming work. Every new/resumed session must report the overall port-completion percentage, the weighted stage breakdown, the current blockers, and the current PR/branch/CI state. Update the status snapshot after meaningful implementation milestones. The overall percentage must not be calculated from checkbox counts alone.
+> **Cross-chat rule:** Read [`docs/PROJECT_STATUS.md`](PROJECT_STATUS.md) and [`docs/SOURCE_MATERIALS.md`](SOURCE_MATERIALS.md) before resuming work. Never ask the user to re-upload the original `Eustrath HD.7z` archive or `Eustrath HD` Mach-O executable; retrieve the already supplied copies from the Library and verify their recorded SHA-256 hashes. Every new/resumed session must report the overall port-completion percentage, the weighted stage breakdown, the current blockers, and the current PR/branch/CI state. Update the status snapshot after meaningful implementation milestones. The overall percentage must not be calculated from checkbox counts alone.
 
 The project-wide progress calculation and persistent handoff instructions live in [`docs/PROJECT_STATUS.md`](PROJECT_STATUS.md). The checklist below tracks individual reconstruction tasks; it is not itself the overall port-completion percentage.
 
