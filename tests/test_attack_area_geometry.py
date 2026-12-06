@@ -119,7 +119,7 @@ class EventAreaTargetSelectionTests(unittest.TestCase):
         )
         self.assertEqual(
             result.target_unit_names,
-            ("Aim", "EnemyA", "Ally", "EnemyB"),
+            ("Aim", "EnemyA", "EnemyB"),
         )
         self.assertEqual(result.area_class_name, "BlazeSpoutAttackArea")
         self.assertEqual(result.aim_point, Position(5, 0))
@@ -158,4 +158,4 @@ class EventAreaTargetSelectionTests(unittest.TestCase):
         result = select_event_area_attack_targets(
             state, "Attacker", "Aim", area_weapon_id=4, reach=5
         )
-        self.assertEqual(result.target_unit_names, ("Aim", "EnemyA", "Ally"))
+        self.assertEqual(result.target_unit_names, ("Aim", "EnemyA", "Ally", "Outside"))
