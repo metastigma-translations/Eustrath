@@ -2896,7 +2896,6 @@ class HeadlessScenarioRuntime:
         )
 
     def area_attack(
-    def area_attack(
         self,
         field_grid: Any,
         rolls_by_target: dict[str, tuple[int, int | None]],
