@@ -2685,7 +2685,7 @@ class PrimaryBattleAttackCompositionTests(unittest.TestCase):
         self.assertEqual(defender.ammo, before)
         self.assertFalse(battle.counter_weapon_resources_consumed)
 
-    def_counter_attack_fails_closed_for_missing_energy_after_native_table_resolution(self):
+    def test_counter_attack_fails_closed_for_missing_energy_after_native_table_resolution(self):
         runtime, _attacker, defender, _pilot = self.make_runtime()
         runtime.state.stage.opponent_weapon = 0
         battle = runtime.state.stage.battle
