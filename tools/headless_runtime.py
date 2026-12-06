@@ -377,6 +377,19 @@ class GenericAreaAttackProductionReport:
 
 
 @dataclass(frozen=True)
+class NonPlayerAIAreaAttackExecutionReport:
+    """Headless mirror of GameStage.areaAttackByAI:isEvent:damage:."""
+
+    active_unit_name: str
+    weapon_index: int
+    area_weapon_id: int
+    producer: GenericAreaAttackProductionReport
+    resources: WeaponResourceUse
+    presentation_requested: bool
+    area_results_queued: int
+
+
+@dataclass(frozen=True)
 class AreaAttackTurnReport:
     """Headless composition of GameStage.areaAttack at ARMv7 0x17a80."""
 
@@ -553,7 +566,7 @@ class NonPlayerTurnAreaAttackBranchReport:
     area_weapon_id: int
     weapon_available: bool
     aim_selection: NativeAIAreaAimSelection | None
-    area_attack: AreaAttackTurnReport | None
+    area_attack: NonPlayerAIAreaAttackExecutionReport | None
     callback_returned_early: bool
     ai_policy_continues: bool
 
@@ -2817,16 +2830,18 @@ class HeadlessScenarioRuntime:
         self,
         field_grid: FieldTypeGrid,
         rolls_by_target: dict[str, tuple[int, int | None]],
+        *,
+        aim_selection: NativeAIAreaAimSelection | None = None,
     ) -> GenericAreaAttackProductionReport:
-        """Mirror the generic non-event branch called by GameStage.areaAttack.
+        """Mirror genericAreaAttackByUnit:weapon:isEvent:damage: for isEvent=NO.
 
-        GameStage.aimAreaAttackByAI:target:nil first chooses a shape aim point.
-        genericAreaAttackByUnit:weapon:isEvent:damage: then walks a snapshot of
-        liveUnits, skips activeUnit, tests each cell against that shape and
-        calls attackWithAreaWeaponBy:opponent: for every included target.
-        That wrapper builds one area AttackResult and queues its 0x30-byte copy.
-        The enclosing areaAttackByAI method consumes Unit.usedWeapon: once
-        after this method returns.
+        The caller's aimAreaAttackByAI:target:nil result may be supplied as
+        aim_selection; direct generic-area callers can omit it and let this
+        helper perform the nil-target aim search itself. The generic method
+        snapshots liveUnits, skips activeUnit, tests each cell against the
+        selected shape, builds one AttackResult per target and queues its
+        copied 0x30-byte record. Weapon resources are spent by the enclosing
+        areaAttack or areaAttackByAI wrapper, not by this target loop.
         """
         attacker_name = self.state.stage.active_unit
         if not isinstance(attacker_name, str) or not attacker_name:
@@ -2848,12 +2863,21 @@ class HeadlessScenarioRuntime:
         if not isinstance(rolls_by_target, dict):
             raise ValueError("generic area rolls must map target Unit names to (hit, critical) pairs")
 
-        aim_selection: NativeAIAreaAimSelection = select_ai_area_attack_aim_point(
-            self.state,
-            attacker_name,
-            area_id,
-            field_grid=field_grid,
-        )
+        if aim_selection is None:
+            aim_selection = select_ai_area_attack_aim_point(
+                self.state,
+                attacker_name,
+                area_id,
+                field_grid=field_grid,
+            )
+        elif (
+            aim_selection.attacker_unit_name != attacker_name
+            or aim_selection.area_weapon_id != area_id
+            or not aim_selection.selected
+        ):
+            raise ValueError(
+                "provided AI area aim selection does not match the active Unit/weapon or was not selected"
+            )
         target_selection = select_ai_area_attack_targets(self.state, aim_selection)
         target_names = tuple(target.unit_name for target in target_selection.targets)
         if set(rolls_by_target) != set(target_names):
@@ -2934,6 +2958,130 @@ class HeadlessScenarioRuntime:
             gain=aim_selection.gain,
             candidate_points_tested=aim_selection.candidate_points_tested,
             targets=tuple(queued),
+        )
+
+    def execute_area_attack_by_ai(
+        self,
+        field_grid: FieldTypeGrid,
+        rolls_by_target: dict[str, tuple[int, int | None]],
+        *,
+        aim_selection: NativeAIAreaAimSelection,
+    ) -> NonPlayerAIAreaAttackExecutionReport:
+        """Mirror GameStage.areaAttackByAI:isEvent:damage: for non-event AI.
+
+        Native method order (IMP 0x178bd):
+        1. Request FieldMapScreen.showAreaAttackSceneByUnit:.
+        2. Read Unit.areaWeaponIndex (the runNonPlayerTurn caller has already
+           stored the expected index in GameStage.activeWeapon).
+        3. Call genericAreaAttackByUnit:weapon:isEvent:damage: with isEvent=NO
+           and damage=0; that method builds/queues each live target result.
+        4. Call Unit.usedWeapon: once after the complete target loop.
+
+        Unlike GameStage.areaAttack, this AI wrapper does not save the Player
+        Pilot, set didAttack, clear attackArea, or signal turnFinishedCondition.
+        The surrounding runNonPlayerTurn caller performs didAttack and the
+        turn-finished signal after this method returns.
+        """
+        stage = self.state.stage
+        active_name = stage.active_unit
+        if not isinstance(active_name, str) or not active_name:
+            raise ValueError("GameStage.activeUnit is unknown during areaAttackByAI")
+        active_unit = self.state.units.get(active_name)
+        if active_unit is None:
+            raise ValueError(f"GameStage.activeUnit {active_name!r} is not loaded")
+        weapon_index = stage.active_weapon
+        if isinstance(weapon_index, bool) or not isinstance(weapon_index, int):
+            raise ValueError("GameStage.activeWeapon must be set by runNonPlayerTurn before areaAttackByAI")
+        if stage.area_attack_resources_consumed:
+            raise ValueError("previous area-attack resource handoff has not been finalized")
+        if stage.area_attack_results:
+            raise ValueError("GameStage.areaAttackResults must be empty before areaAttackByAI")
+        if stage.turn_finished_condition_signaled:
+            raise ValueError("turnFinishedCondition must be unsignaled before areaAttackByAI")
+
+        # First native side effect in this wrapper: request the area scene.
+        self.state.scene_events.append({
+            "type": "area_attack_scene_requested",
+            "method": "FieldMapScreen.showAreaAttackSceneByUnit:",
+            "unit": active_name,
+            "weapon_index": weapon_index,
+            "rendered": False,
+            "blocking_wait_simulated": False,
+            "source": "GameStage.areaAttackByAI",
+        })
+
+        # The wrapper re-reads areaWeaponIndex after the scene request.
+        selection = unit_area_weapon_selection(self.state, active_name)
+        self.state.scene_events.append({
+            "type": "ai_area_attack_weapon_index_read",
+            "method": "Unit.areaWeaponIndex",
+            "unit": active_name,
+            "weapon_index": selection.weapon_index,
+            "area_weapon_id": selection.area_weapon_id,
+            "source": "GameStage.areaAttackByAI",
+        })
+        if selection.weapon_index != weapon_index:
+            raise ValueError(
+                "GameStage.activeWeapon does not match the wrapper's Unit.areaWeaponIndex"
+            )
+        if not 1 <= selection.area_weapon_id <= 6:
+            raise ValueError(
+                f"AI generic area wrapper does not support areaWeaponId {selection.area_weapon_id}"
+            )
+
+        preview_state = deepcopy(self.state)
+        preview_resources = use_weapon_resources(
+            preview_state, active_name, weapon_index
+        )
+
+        producer = self.produce_generic_area_attack_results(
+            field_grid,
+            rolls_by_target,
+            aim_selection=aim_selection,
+        )
+        resources = use_weapon_resources(self.state, active_name, weapon_index)
+        if resources != preview_resources:
+            raise AssertionError(
+                "Unit.usedWeapon: result changed after AI area-result producer preflight"
+            )
+
+        stage.area_attack_resources_consumed = True
+        stage.area_attack_resource_unit = active_name
+        stage.area_attack_resource_weapon = weapon_index
+        self.state.scene_events.append({
+            "type": "area_attack_weapon_resources_consumed",
+            "method": "Unit.usedWeapon:",
+            "unit": resources.unit_name,
+            "weapon_index": resources.weapon_index,
+            "weapon": resources.weapon_name,
+            "ammo_before": resources.ammo_before,
+            "ammo_after": resources.ammo_after,
+            "energy_before": resources.energy_before,
+            "energy_cost": resources.energy_cost,
+            "energy_after": resources.energy_after,
+            "will_power_change_delta": resources.will_power_change_delta,
+            "source": "GameStage.areaAttackByAI",
+        })
+        self.state.scene_events.append({
+            "type": "ai_area_attack_wrapper_completed",
+            "method": "GameStage.areaAttackByAI:isEvent:damage:",
+            "unit": active_name,
+            "weapon_index": weapon_index,
+            "area_weapon_id": selection.area_weapon_id,
+            "is_event": False,
+            "damage_argument": 0,
+            "queued_target_count": len(producer.targets),
+            "did_attack_set_by_wrapper": False,
+            "turn_finished_signaled_by_wrapper": False,
+        })
+        return NonPlayerAIAreaAttackExecutionReport(
+            active_unit_name=active_name,
+            weapon_index=weapon_index,
+            area_weapon_id=selection.area_weapon_id,
+            producer=producer,
+            resources=resources,
+            presentation_requested=True,
+            area_results_queued=len(producer.targets),
         )
 
     def area_attack(
