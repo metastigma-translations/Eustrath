@@ -3,6 +3,7 @@ from __future__ import annotations
 import unittest
 
 from tools.ai_turn import prepare_non_player_turn_pp_activations
+from tools.headless_runtime import HeadlessScenarioRuntime
 from tools.runtime_state import PilotAbility, PilotState, RuntimeState, UnitState
 from tools.unit_movement_stats import calculate_max_hp, resolve_unit_info
 
@@ -187,6 +188,26 @@ class NonPlayerTurnPPPreludeTests(unittest.TestCase):
         self.assertEqual(unit.current_hp, (maximum_hp + 1) // 2)
         self.assertEqual(pilot.will_power, 110)
 
+
+
+    def test_headless_runtime_exposes_pp_prefix_without_claiming_full_ai_turn(self):
+        state, unit, pilot, maximum_hp = self.make_state(
+            will_power=140, pp8=5, pp13=1, hp=None
+        )
+        unit.current_hp = maximum_hp
+        runtime = HeadlessScenarioRuntime(state=state)
+
+        report = runtime.prepare_non_player_turn_pp_activations(
+            random_nibbles=(0, 4)
+        )
+
+        self.assertEqual(report.activated_indices, (13, 8))
+        summary = next(
+            event for event in runtime.state.scene_events
+            if event.get("type") == "non_player_turn_pp_prefix_completed"
+        )
+        self.assertFalse(summary["complete_ai_callback"])
+        self.assertEqual(summary["activated_pp_indices"], [13, 8])
 
 if __name__ == "__main__":
     unittest.main()
