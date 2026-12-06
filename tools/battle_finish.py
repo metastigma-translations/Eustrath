@@ -4,7 +4,7 @@ from __future__ import annotations
 import base64
 import struct
 import zlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 try:
     from tools.runtime_state import AttackResult, PilotState, RuntimeState, UnitState
@@ -393,34 +393,96 @@ def apply_battle_finish_will_adjustments(
     )
 
 
+@dataclass(frozen=True)
+class AreaAttackWillPlan:
+    attacker_unit_name: str
+    target_unit_name: str
+    destroyed: bool
+    triggers: tuple[_PlannedTrigger, ...]
+
+
+def prepare_area_attack_will_adjustment(
+    state: RuntimeState,
+    attacker_unit_name: str,
+    target_unit_name: str,
+    result: AttackResult,
+    *,
+    target_will_be_removed: bool = False,
+) -> AreaAttackWillPlan:
+    """Validate one native area-result Will adjustment without mutating state.
+
+    When a hit destroys the target, processAreaAttackResult: first calls
+    processKillWithSubject:object:, and only then calls adjustWillAfterAttack:.
+    That kill removes the target from liveUnits before the trigger-8 ally scan.
+    This preflight option models the post-kill list while validating, allowing
+    callers to perform the kill transition before committing the planned Will.
+    """
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    planned_state = state
+    if target_will_be_removed:
+        shadow_stage = replace(
+            state.stage,
+            live_units=[
+                name for name in state.stage.live_units
+                if name != target_unit_name
+            ],
+        )
+        planned_state = RuntimeState(
+            stage=shadow_stage,
+            units=state.units,
+            pilots=state.pilots,
+            flags=state.flags,
+            scene_events=state.scene_events,
+        )
+    triggers = _plan_side(
+        planned_state, "area", attacker_unit_name, target_unit_name, result
+    )
+    for trigger in triggers:
+        if trigger.pilot is not None:
+            _require_i32(
+                trigger.pilot.will_power_change,
+                f"Pilot {trigger.pilot.name!r}.willPowerChange",
+            )
+    return AreaAttackWillPlan(
+        attacker_unit_name=attacker_unit_name,
+        target_unit_name=target_unit_name,
+        destroyed=bool(result.destroyed),
+        triggers=triggers,
+    )
+
+
+def commit_area_attack_will_adjustment(
+    plan: AreaAttackWillPlan,
+) -> BattleWillSideAdjustment:
+    """Commit a previously validated area-result Will trigger plan."""
+    if not isinstance(plan, AreaAttackWillPlan):
+        raise ValueError("plan must be an AreaAttackWillPlan")
+    for trigger in plan.triggers:
+        if trigger.pilot is not None:
+            _require_i32(
+                trigger.pilot.will_power_change,
+                f"Pilot {trigger.pilot.name!r}.willPowerChange",
+            )
+    applications = _commit_will_triggers(plan.triggers)
+    return BattleWillSideAdjustment(
+        "area",
+        plan.attacker_unit_name,
+        plan.target_unit_name,
+        plan.destroyed,
+        applications,
+    )
+
+
 def apply_area_attack_will_adjustment(
     state: RuntimeState,
     attacker_unit_name: str,
     target_unit_name: str,
     result: AttackResult,
 ) -> BattleWillSideAdjustment:
-    """Mirror one GameStage.adjustWillAfterAttackBy:target:result: call.
-
-    Arch Thunder invokes this once for each per-target AttackResult, after any
-    hit/destroyed target has been processed and removed from liveUnits. It is
-    the same native trigger table/branch logic as one side of the ordinary
-    Battle primary/counter Will adjustment, but there is no reverse counter.
-    """
-    planned = _plan_side(
-        state, "area", attacker_unit_name, target_unit_name, result
-    )
-    # Validate all pending deltas before the first Will mutation.
-    for trigger in planned:
-        if trigger.pilot is not None:
-            _require_i32(
-                trigger.pilot.will_power_change,
-                f"Pilot {trigger.pilot.name!r}.willPowerChange",
-            )
-    applications = _commit_will_triggers(planned)
-    return BattleWillSideAdjustment(
-        "area",
-        attacker_unit_name,
-        target_unit_name,
-        bool(result.destroyed),
-        applications,
+    """Plan and commit one GameStage.adjustWillAfterAttackBy:target:result: call."""
+    return commit_area_attack_will_adjustment(
+        prepare_area_attack_will_adjustment(
+            state, attacker_unit_name, target_unit_name, result
+        )
     )
