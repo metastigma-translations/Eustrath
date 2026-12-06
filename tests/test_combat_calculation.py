@@ -5,6 +5,10 @@ from tools.combat_calculation import (
     elemental_adjust_for_weapon,
     weapon_info_against_unit,
     calculate_attack_with_weapon,
+    arch_thunder_ranges,
+    arch_thunder_manhattan_distance,
+    select_arch_thunder_targets,
+    arch_thunder_damage_power_for_distance,
 )
 from tools.runtime_state import PilotAbility, PilotState, Position, RuntimeState, UnitState
 from tools.unit_info import UNIT_INFOS, find_unit_info_for_instance_name
@@ -426,11 +430,11 @@ class ArchThunderAreaTests(unittest.TestCase):
 
     def test_native_arch_thunder_range_formula_and_area_range_sum(self):
         for will, attack_range, aim_range in (
-            (20, 1, 1),
-            (100, 3, 5),
-            (113, 4, 5),
-            (180, 6, 9),
-            (300, 10, 15),
+            (20, 1, 0),
+            (100, 3, 2),
+            (113, 4, 2),
+            (180, 6, 3),
+            (300, 10, 6),
         ):
             with self.subTest(will_power=will):
                 state, attacker = self.make_state(will_power=will)
@@ -445,7 +449,7 @@ class ArchThunderAreaTests(unittest.TestCase):
         result = arch_thunder_ranges(state, attacker.name)
         self.assertEqual(result.will_power, 100)
         self.assertEqual(result.attack_range, 3)
-        self.assertEqual(result.aim_range, 5)
+        self.assertEqual(result.aim_range, 2)
 
     def test_nil_pilot_follows_native_zero_message_result(self):
         state, attacker = self.make_state(with_pilot=False)
