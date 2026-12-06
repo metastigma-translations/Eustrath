@@ -530,3 +530,230 @@ def flush_pilot_will_power_change(pilot: PilotState) -> PilotWillPowerFlushRepor
         displayed_change=displayed,
         ignored_special_pilot=pilot.is_doom_pilot or pilot.is_mad_elemental,
     )
+
+
+@dataclass(frozen=True)
+class PilotPPActivationReport:
+    """One native Pilot.activatePP: call (ARMv7 IMP 0xbe05 / Thumb 0xbe04)."""
+
+    pilot_name: str
+    ability_index: int
+    pp_level: int
+    will_before: int
+    will_after: int
+    will_cost: int
+    pp_flag_before: int
+    pp_flag_after: int
+    unit_name: str | None
+    hp_before: int | None
+    hp_after: int | None
+    restore_amount: int
+    effect_requested: bool
+
+
+def _validate_pp_slot_arrays(pilot: PilotState) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    if not isinstance(pilot, PilotState):
+        raise ValueError("pilot must be a PilotState")
+    levels = pilot.pp_levels
+    flags = pilot.pp_flags
+    if levels is None or len(levels) != 15:
+        raise ValueError(f"Pilot {pilot.name!r} needs a decoded 15-entry PP level array")
+    if flags is None or len(flags) != 15:
+        raise ValueError(f"Pilot {pilot.name!r} needs a decoded 15-entry PP flag array")
+    for index, value in enumerate(levels):
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 127:
+            raise ValueError(f"Pilot {pilot.name!r} pp_levels[{index}] must be a non-negative signed byte")
+    for index, value in enumerate(flags):
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 255:
+            raise ValueError(f"Pilot {pilot.name!r} pp_flags[{index}] must be an unsigned byte")
+    return tuple(levels), tuple(flags)
+
+
+def pilot_pp_disabled(state, pilot_name: str, ability_index: int) -> bool:
+    """Mirror Pilot.ppDisabled: (ARMv7 IMP 0xbf4d / Thumb 0xbf4c).
+
+    PP7 is disabled exactly when the mounted Unit reports isMaxHP. PP11 is
+    never disabled. Other PP slots return their corresponding ppFlag byte.
+    """
+    from tools.runtime_state import RuntimeState
+
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    if isinstance(ability_index, bool) or not isinstance(ability_index, int) or not 0 <= ability_index < 15:
+        raise ValueError("PP ability index must be an integer in 0..14")
+    pilot = state.pilots.get(pilot_name)
+    if pilot is None:
+        raise ValueError(f"Pilot {pilot_name!r} is not loaded")
+    _levels, flags = _validate_pp_slot_arrays(pilot)
+
+    if ability_index == 11:
+        return False
+    if ability_index == 7:
+        # [nil isMaxHP] returns NO, so a Pilot with no linked Unit is not
+        # disabled by this special predicate.
+        unit_name = pilot.unit_name
+        if unit_name is None:
+            return False
+        unit = state.units.get(unit_name)
+        if unit is None:
+            raise ValueError(f"Pilot {pilot_name!r} references unloaded Unit {unit_name!r}")
+        if unit.current_hp is None:
+            raise ValueError(f"Unit {unit_name!r} HP is unknown for PP7 availability")
+        from tools.unit_movement_stats import calculate_max_hp
+        maximum_hp = calculate_max_hp(state, unit_name)
+        return unit.current_hp == maximum_hp
+    return flags[ability_index] != 0
+
+
+def pilot_can_use_pp(state, pilot_name: str, ability_index: int) -> bool:
+    """Mirror Pilot.canUsePP: (ARMv7 IMP 0xbf01 / Thumb 0xbf00).
+
+    The native short-circuit order is Will > 49, ppLevel[index] > 0, and
+    ppDisabled[index] == NO.
+    """
+    from tools.runtime_state import RuntimeState
+
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    if isinstance(ability_index, bool) or not isinstance(ability_index, int) or not 0 <= ability_index < 15:
+        raise ValueError("PP ability index must be an integer in 0..14")
+    pilot = state.pilots.get(pilot_name)
+    if pilot is None:
+        raise ValueError(f"Pilot {pilot_name!r} is not loaded")
+    levels, _flags = _validate_pp_slot_arrays(pilot)
+    if isinstance(pilot.will_power, bool) or not isinstance(pilot.will_power, int):
+        raise ValueError(f"Pilot {pilot_name!r} Will power is unknown")
+    if pilot.will_power <= 49:
+        return False
+    if levels[ability_index] <= 0:
+        return False
+    return not pilot_pp_disabled(state, pilot_name, ability_index)
+
+
+def activate_pilot_pp(state, pilot_name: str, ability_index: int) -> PilotPPActivationReport:
+    """Mirror Pilot.activatePP: including its three special selector branches.
+
+    PP7 calls Unit.restoreByAbility: with the raw ppLevel[7] value and does not
+    set a PP flag. PP11 skips both the Unit effect and PP-flag write. All other
+    slots request Unit.setEffect:, set ppFlag[index] = 1, then all slots pay
+    +[Pilot abilityCost:] through Pilot.adjustWillPower:.
+    """
+    from copy import deepcopy
+    from tools.attack_result import adjusted_hp
+    from tools.runtime_state import RuntimeState
+    from tools.unit_movement_stats import calculate_max_hp
+
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    if isinstance(ability_index, bool) or not isinstance(ability_index, int) or not 0 <= ability_index < 15:
+        raise ValueError("Pilot.activatePP: ability index must be an integer in 0..14")
+    pilot = state.pilots.get(pilot_name)
+    if pilot is None:
+        raise ValueError(f"Pilot {pilot_name!r} is not loaded")
+    levels, flags = _validate_pp_slot_arrays(pilot)
+    if isinstance(pilot.will_power, bool) or not isinstance(pilot.will_power, int):
+        raise ValueError(f"Pilot {pilot_name!r} Will power is unknown")
+
+    unit_name = pilot.unit_name
+    unit = state.units.get(unit_name) if unit_name is not None else None
+    if unit_name is not None and unit is None:
+        raise ValueError(f"Pilot {pilot_name!r} references unloaded Unit {unit_name!r}")
+
+    hp_before = None
+    hp_after = None
+    restore_amount = 0
+    effect_requested = False
+    next_flags = list(flags)
+
+    if ability_index == 7:
+        if unit is not None:
+            if unit.current_hp is None:
+                raise ValueError(f"Unit {unit.name!r} HP is unknown for Pilot.restoreByAbility:")
+            maximum_hp = calculate_max_hp(state, unit.name)
+            restore_amount = ((levels[7] + 1) * maximum_hp) // 10
+            hp_before = unit.current_hp
+            hp_after = adjusted_hp(state, unit.name, restore_amount)
+    elif ability_index == 11:
+        # This native branch pays PP cost without setting a transient flag or
+        # forwarding Unit.setEffect:.
+        pass
+    else:
+        next_flags[ability_index] = 1
+        effect_requested = unit is not None and unit.map_name is not None
+
+    # Preflight the Will adjustment on a copy: no HP / PP flag / event is
+    # committed if a special Pilot's Will state is unresolved.
+    pilot_copy = deepcopy(pilot)
+    will_after = adjust_pilot_will_power(
+        pilot_copy, -pilot_ability_cost(ability_index)
+    )
+    will_before = pilot.will_power
+    will_cost = pilot_ability_cost(ability_index)
+
+    # Native Unit.restoreByAbility: delegates to Unit.repair: -> adjustHP:.
+    if unit is not None and ability_index == 7 and hp_after is not None:
+        unit.current_hp = hp_after
+        # Unit.repair: requests these presentation effects only when the
+        # Unit belongs to Map.unitList and its HP increased.
+        if unit.name in state.stage.map_units and hp_after > hp_before:
+            state.scene_events.append({
+                "type": "unit_pp_repair_effect_requested",
+                "method": "Map.addEffect:wait:",
+                "unit": unit.name,
+                "effect": 11,
+                "wait": True,
+                "rendered": False,
+            })
+            state.scene_events.append({
+                "type": "map_unit_hp_animation_requested",
+                "method": "animateHPChangeForUnit:from:to:",
+                "unit": unit.name,
+                "hp_before": hp_before,
+                "hp_after": hp_after,
+                "rendered": False,
+            })
+    if unit is not None and ability_index not in (7, 11) and effect_requested:
+        state.scene_events.append({
+            "type": "unit_pp_effect_requested",
+            "method": "Map.addEffect:wait:",
+            "unit": unit.name,
+            "effect": ability_index,
+            "wait": True,
+            "rendered": False,
+        })
+
+    if ability_index not in (7, 11):
+        pilot.pp_flags = tuple(next_flags)
+    # adjustWillPower: writes the clamped value; it does not accumulate a
+    # pending willPowerChange delta.
+    pilot.will_power = will_after
+    state.scene_events.append({
+        "type": "pilot_pp_activated",
+        "method": "Pilot.activatePP:",
+        "pilot": pilot_name,
+        "ability_index": ability_index,
+        "pp_level": levels[ability_index],
+        "will_before": will_before,
+        "will_after": will_after,
+        "will_cost": will_cost,
+        "pp_flag_before": flags[ability_index],
+        "pp_flag_after": pilot.pp_flags[ability_index],
+        "restore_amount": restore_amount,
+        "hp_before": hp_before,
+        "hp_after": hp_after,
+    })
+    return PilotPPActivationReport(
+        pilot_name=pilot_name,
+        ability_index=ability_index,
+        pp_level=levels[ability_index],
+        will_before=will_before,
+        will_after=will_after,
+        will_cost=will_cost,
+        pp_flag_before=flags[ability_index],
+        pp_flag_after=pilot.pp_flags[ability_index],
+        unit_name=unit_name,
+        hp_before=hp_before,
+        hp_after=hp_after,
+        restore_amount=restore_amount,
+        effect_requested=effect_requested,
+    )
