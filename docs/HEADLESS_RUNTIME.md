@@ -672,4 +672,24 @@ Eight focused selector tests cover already-in-range early return, radii/bounds, 
 5. The direct Map method is not given the separate `GameStage.unit:moveToCell:` / `Map.includesUnit:` membership gate used by scenario `#move`. No `didMove` flag or `moved` event is fabricated for this internal event-Battle repositioning.
 6. If no candidate has positive remaining mobility, the start point is preserved and a headless native-alert request is recorded. Area weapons fail closed into their separate generic event-area path.
 
-Five runtime tests cover the chosen movement path and 10000 score origin, already-in-range early exit without map I/O, no-candidate failure, direct Map movement without the GameStage membership gate, and unsupported weapon tables / indices. The combined suite now has 488 passing tests. This composes only the movement pre-step; `ScriptInterpreter.attackCommand` still does not dispatch `GameStage.unitAttack`, create the ordinary event Battle, or execute the later `finishEventAttack` tail end-to-end.
+Five runtime tests cover the chosen movement path and 10000 score origin, already-in-range early exit without map I/O, no-candidate failure, direct Map movement without the GameStage membership gate, and unsupported weapon tables / indices. The selector is now consumed by the ordinary scripted event-attack command path below; generic event-area and unextracted weapon-table branches remain separate.
+
+
+### Ordinary scripted `#attack` command and event-Battle composition
+
+`HeadlessScenarioRuntime.execute_section(..., event_attack_rolls=...)` now dispatches the parsed `#attack $unit(attacker) $unit(opponent) $weapon(index) $hit(value)` form for the extracted Tianerx Optimus ordinary weapon entries 0–4.
+
+The composition mirrors the ordinary branch of the ARMv7 call sequence:
+
+1. Validate the four reference kinds and resolve `$weapon` / `$hit` as signed decimal integers. Both attacker and opponent must be in `GameStage.liveUnits`, matching the native `GameStage.unitAttack:opponent:weapon:damage:` gate.
+2. Run `move_unit_for_event_attack(...)`, which handles selected-weapon range, occupancy, mobility 10000, candidate scan and logical movement.
+3. Build the pure result using `attack_result_with_weapon(..., counter_weapon=-1)`; apply `$hit` through `apply_event_attack_damage_argument(...)`. Positive values replace damage, zero/other negatives retain the calculated value, and `-1` uses an explicitly injected die roll to force destruction when the result did not already destroy the target.
+4. Call `Unit.usedWeapon:` resource accounting only after the final result has been built and adjusted.
+5. Create an event `BattleState` with `counter_weapon=-1`, `is_event=True`, copy the final AttackResult into it, and record the `showEventBattleSceneWithResult:` / player-status-save / animation requests. Rendering and blocking are not simulated.
+6. Expose `signal_event_user_touch()` as the event-Battle UI callback handoff. Once signaled, the existing `finish_event_attack(document)` tail performs the destroy/kill-event path if needed, always checks game over, and clears the Battle.
+
+Deterministic randomness is explicit: pass an `EventAttackRolls` value keyed by the original directive line to `execute_section`. It provides the hit roll, critical roll when a hit requires one, and the `DLRollDice(100)` force-destroy roll only when required. An absent roll set stops the directive before any mutation; the full route is preflighted on a cloned RuntimeState before committing logical movement, resource costs, Battle state and event records.
+
+Five focused tests cover a surviving event Battle and its touch/finish tail, positive damage override, injected `$hit(-1)` destruction and kill processing, missing-roll atomic failure, and fail-closed area-weapon separation. The paired CI suite contains **493 tests** and passes `python -m compileall -q tools tests`.
+
+Scope remains limited: other Unit WeaponInfo tables are not extracted; Arch Thunder / generic event-area event attacks are still a separate unsupported path; player/AI turn callbacks, actual UI/animation/audio, blocking waits and a complete mission remain outstanding. Event Battle completion is not routed through ordinary `Battle.finishBattle` or the active-turn Arch Thunder `GameStage.areaAttack` path.
