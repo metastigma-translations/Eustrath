@@ -8,7 +8,7 @@ The original files are retained in the user's ChatGPT Library at its root. They 
 
 | Library file | Size | Purpose / verified identity |
 |---|---:|---|
-| `Eustrath HD.7z` | 750,984 bytes | User-supplied original Eustrath HD archive |
+| `Eustrath HD.7z` | 750,984 bytes | User-supplied original Eustrath HD archive; SHA-256: `2bbba0a21c77dbfdcedce3ff664bef8dfb7f79967e52dd59b82d4d80ea74c0f4` |
 | `Eustrath HD` | 1,152,992 bytes | Standalone extracted original game executable; verified 32-bit little-endian Mach-O ARMv7 |
 | `eustrath_recovery_bundle.zip` | 259,242 bytes | Recovery bundle with decoded scenarios and original field-map data |
 | `Eustrath_first_pass_audit.md` | 2,518 bytes | First-pass audit of the supplied app/archive |
