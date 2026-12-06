@@ -3,6 +3,7 @@ import unittest
 from tools.attack_result import (
     adjusted_hp,
     adjust_attack_result_to_damage,
+    apply_event_attack_damage_argument,
     attack_result_against_unit,
     attack_result_with_weapon,
     apply_attack_result,
@@ -122,6 +123,113 @@ class AttackResultAdjustmentTests(unittest.TestCase):
             adjust_attack_result_to_damage(state, "Unknown unit", result, 250)
         self.assertEqual((result.damage, result.hp), (100, 900))
 
+
+
+class EventAttackDamageArgumentTests(unittest.TestCase):
+    def make_state(self):
+        state = RuntimeState()
+        defender = UnitState(name="Defender")
+        defender.unit_info_name = "Tianerx Optimus"
+        resolve_unit_info(defender)
+        state.units[defender.name] = defender
+        return state, defender
+
+    @staticmethod
+    def make_result(*, damage=100, hp=900, destroyed=False):
+        return AttackResult(
+            damage=damage,
+            hp=hp,
+            destroyed=destroyed,
+            native_word_0x28=5,
+            hit=True,
+            critical=False,
+        )
+
+    def result_snapshot(self, result):
+        return (
+            result.damage, result.hp, result.destroyed,
+            result.native_word_0x20, result.native_word_0x28,
+            result.hit, result.critical,
+        )
+
+    def test_nil_zero_and_other_negative_arguments_keep_calculated_result(self):
+        state, defender = self.make_state()
+        for value in (None, 0, -2, -10):
+            result = self.make_result()
+            before = self.result_snapshot(result)
+            report = apply_event_attack_damage_argument(
+                state, defender.name, result, value
+            )
+            self.assertEqual(report.branch, "calculated")
+            self.assertIsNone(report.adjustment)
+            self.assertEqual(self.result_snapshot(result), before)
+
+    def test_positive_argument_uses_existing_native_adjuster(self):
+        state, defender = self.make_state()
+        result = self.make_result()
+        report = apply_event_attack_damage_argument(
+            state, defender.name, result, 250
+        )
+        self.assertEqual(report.branch, "positive_override")
+        self.assertEqual(report.damage_argument, 250)
+        self.assertEqual(report.adjustment.damage_after, 250)
+        self.assertEqual(result.damage, 250)
+        self.assertEqual(result.hp, 750)
+        self.assertFalse(result.destroyed)
+
+    def test_minus_one_force_destroy_uses_base_damage_hp_and_injected_roll(self):
+        state, defender = self.make_state()
+        result = self.make_result(damage=100, hp=900)
+        report = apply_event_attack_damage_argument(
+            state, defender.name, result, -1, force_destroy_die_roll=55
+        )
+        self.assertEqual(report.branch, "force_destroy")
+        self.assertEqual(report.forced_damage, 1255)
+        self.assertEqual(report.force_destroy_die_roll, 55)
+        self.assertEqual(result.damage, 1255)
+        self.assertEqual(result.hp, 0)
+        self.assertTrue(result.destroyed)
+        self.assertEqual(report.adjustment.damage_delta, 1155)
+
+    def test_minus_one_already_destroyed_does_not_consume_a_die(self):
+        state, defender = self.make_state()
+        result = self.make_result(damage=100, hp=0, destroyed=True)
+        before = self.result_snapshot(result)
+        report = apply_event_attack_damage_argument(
+            state, defender.name, result, -1
+        )
+        self.assertEqual(report.branch, "already_destroyed")
+        self.assertIsNone(report.force_destroy_die_roll)
+        self.assertEqual(self.result_snapshot(result), before)
+
+    def test_minus_one_requires_known_destroyed_flag_and_roll(self):
+        state, defender = self.make_state()
+        result = self.make_result()
+        result.destroyed = None
+        before = self.result_snapshot(result)
+        with self.assertRaisesRegex(ValueError, "destroyed must be known"):
+            apply_event_attack_damage_argument(
+                state, defender.name, result, -1, force_destroy_die_roll=0
+            )
+        self.assertEqual(self.result_snapshot(result), before)
+
+        result = self.make_result()
+        with self.assertRaisesRegex(ValueError, "die roll must be known"):
+            apply_event_attack_damage_argument(state, defender.name, result, -1)
+        self.assertEqual(self.result_snapshot(result), (
+            100, 900, False, None, 5, True, False
+        ))
+
+    def test_minus_one_rejects_out_of_range_roll_without_mutation(self):
+        state, defender = self.make_state()
+        result = self.make_result()
+        before = self.result_snapshot(result)
+        for die in (-1, 100):
+            with self.assertRaisesRegex(ValueError, "must be in 0..99"):
+                apply_event_attack_damage_argument(
+                    state, defender.name, result, -1, force_destroy_die_roll=die
+                )
+            self.assertEqual(self.result_snapshot(result), before)
 
 
 class AdjustedHpTests(unittest.TestCase):
