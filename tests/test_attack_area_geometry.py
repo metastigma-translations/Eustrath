@@ -6,6 +6,7 @@ from tools.attack_area_geometry import (
     native_area_attack_gain_score,
     resolve_mass_attack_area_shape,
     select_ai_area_attack_aim_point,
+    select_ai_area_attack_targets,
 )
 from tools.runtime_state import (
     PilotAbility, PilotState, Position, RuntimeState, UnitState,
@@ -258,6 +259,85 @@ class AIAreaAttackSelectionTests(unittest.TestCase):
                 state, attacker.name, 3,
                 attacker.cell_position, attacker.cell_position, 2,
             )
+
+
+
+
+class NativeAIAreaTargetSelectionTests(unittest.TestCase):
+    def make_selected_bigbang(self):
+        state = RuntimeState()
+        attacker = UnitState(
+            name="Legnus",
+            unit_info_name="Legnus",
+            cell_position=Position(10, 10),
+            pilot_name="Attacker Pilot",
+        )
+        resolve_unit_info(attacker)
+        state.units[attacker.name] = attacker
+        state.pilots[attacker.pilot_name] = PilotState(
+            name=attacker.pilot_name,
+            ability=PilotAbility(),
+            faction=0,
+            level=10,
+            will_power=100,
+            pp_levels=(0,) * 15,
+            pp_flags=(0,) * 15,
+        )
+        state.stage.active_unit = attacker.name
+        state.stage.live_units[:] = [attacker.name]
+        for name, pos in (
+            ("Enemy A", Position(10, 9)),
+            ("Enemy B", Position(11, 10)),
+            ("Enemy C", Position(10, 11)),
+            ("Outside", Position(15, 15)),
+        ):
+            unit = UnitState(name=name, unit_info_name="Inishiard", cell_position=pos)
+            resolve_unit_info(unit)
+            state.units[name] = unit
+            state.stage.live_units.append(name)
+        return state, attacker
+
+    def test_selects_live_targets_after_ai_aim_and_preserves_live_order(self):
+        state, attacker = self.make_selected_bigbang()
+        aim = select_ai_area_attack_aim_point(
+            state,
+            attacker.name,
+            4,
+            field_grid=FieldTypeGrid("<ai-area-targets>", 21, 21, (1,) * 441),
+        )
+
+        selection = select_ai_area_attack_targets(state, aim)
+
+        self.assertEqual(selection.area_weapon_id, 4)
+        self.assertEqual(selection.area_class_name, "BigBangAttackArea")
+        self.assertEqual(
+            tuple(target.unit_name for target in selection.targets),
+            ("Enemy A", "Enemy B", "Enemy C"),
+        )
+        self.assertEqual(
+            tuple(target.distance_from_attacker for target in selection.targets),
+            (1, 1, 1),
+        )
+
+    def test_unselected_ai_shape_has_no_targets_and_does_not_mutate_state(self):
+        state, attacker = self.make_selected_bigbang()
+        state.stage.live_units[:] = [attacker.name, "Enemy A", "Enemy B"]
+        state.stage.live_units.extend(("Enemy C", "Outside"))
+        # Make the three in-range units allies, so the gain is negative/zero.
+        for unit_name in ("Enemy A", "Enemy B", "Enemy C"):
+            state.units[unit_name].pilot_name = attacker.pilot_name
+        before = tuple(state.stage.live_units)
+        aim = select_ai_area_attack_aim_point(
+            state,
+            attacker.name,
+            4,
+            field_grid=FieldTypeGrid("<ai-area-empty>", 21, 21, (1,) * 441),
+        )
+        self.assertFalse(aim.selected)
+        selection = select_ai_area_attack_targets(state, aim)
+        self.assertEqual(selection.targets, ())
+        self.assertEqual(tuple(state.stage.live_units), before)
+
 
 
 if __name__ == "__main__":
