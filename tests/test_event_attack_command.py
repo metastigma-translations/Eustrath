@@ -7,7 +7,7 @@ from pathlib import Path
 from tools.headless_runtime import EventAttackRolls, HeadlessScenarioRuntime
 from tools.runtime_state import Position, UnitState
 from tools.scenario_parser import parse_scenario
-from tools.unit_info import resolve_unit_info
+from tools.unit_movement_stats import resolve_unit_info
 from tools.pilot_info import resolve_pilot_info
 from tools.unit_movement_stats import calculate_max_energy, calculate_max_hp
 from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
@@ -30,7 +30,6 @@ class ScriptedEventAttackCommandTests(unittest.TestCase):
         attacker.ammo = (-1, -1, -1, -1, -1, 2)
         attacker.cell_position = Position(1, 3)
         attacker.min_hp = 0
-        attacker.current_hp = calculate_max_hp(runtime.state, attacker.name)
         runtime.state.units[attacker.name] = attacker
 
         pilot = runtime.state.pilot("Tiana")
@@ -43,6 +42,7 @@ class ScriptedEventAttackCommandTests(unittest.TestCase):
         pilot.player_controlled = True
         pilot.unit_name = attacker.name
         attacker.pilot_name = pilot.name
+        attacker.current_hp = calculate_max_hp(runtime.state, attacker.name)
         attacker.current_energy = calculate_max_energy(runtime.state, attacker.name)
 
         opponent = UnitState(name="Target")
@@ -50,11 +50,11 @@ class ScriptedEventAttackCommandTests(unittest.TestCase):
         resolve_unit_info(opponent)
         opponent.cell_position = Position(6, 3)
         opponent.min_hp = 0
+        runtime.state.units[opponent.name] = opponent
         opponent.current_hp = (
             target_hp if target_hp is not None
             else calculate_max_hp(runtime.state, opponent.name)
         )
-        runtime.state.units[opponent.name] = opponent
 
         runtime.state.stage.live_units[:] = [attacker.name, opponent.name]
         runtime.state.stage.map_units[:] = [attacker.name, opponent.name]
