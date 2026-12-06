@@ -404,5 +404,124 @@ class AttackCalculationTests(unittest.TestCase):
             calculate_attack_with_weapon(state, attacker.name, defender.name, 0, bad_grid)
 
 
+
+class ArchThunderAreaTests(unittest.TestCase):
+    def make_state(self, *, will_power=100, pending_will=0, with_pilot=True):
+        state = RuntimeState()
+        attacker = UnitState(name="Tianerx Optimus")
+        attacker.unit_info_name = "Tianerx Optimus"
+        attacker.weapon_info_set = "tianerx_optimus"
+        attacker.num_weapons = len(OPTIMUS_TIANERX_WEAPONS)
+        resolve_unit_info(attacker)
+        state.units[attacker.name] = attacker
+        if with_pilot:
+            attacker.pilot_name = "Arch Pilot"
+            state.pilots[attacker.pilot_name] = PilotState(
+                name=attacker.pilot_name,
+                will_power=will_power,
+                will_power_change=pending_will,
+            )
+        state.stage.live_units.append(attacker.name)
+        return state, attacker
+
+    def test_native_arch_thunder_range_formula_and_area_range_sum(self):
+        for will, attack_range, aim_range in (
+            (20, 1, 1),
+            (100, 3, 5),
+            (113, 4, 5),
+            (180, 6, 9),
+            (300, 10, 15),
+        ):
+            with self.subTest(will_power=will):
+                state, attacker = self.make_state(will_power=will)
+                result = arch_thunder_ranges(state, attacker.name)
+                self.assertEqual(result.will_power, will)
+                self.assertEqual(result.attack_range, attack_range)
+                self.assertEqual(result.aim_range, aim_range)
+                self.assertEqual(result.area_weapon_range, attack_range + aim_range)
+
+    def test_range_uses_current_pilot_will_not_pending_will_change(self):
+        state, attacker = self.make_state(will_power=100, pending_will=80)
+        result = arch_thunder_ranges(state, attacker.name)
+        self.assertEqual(result.will_power, 100)
+        self.assertEqual(result.attack_range, 3)
+        self.assertEqual(result.aim_range, 5)
+
+    def test_nil_pilot_follows_native_zero_message_result(self):
+        state, attacker = self.make_state(with_pilot=False)
+        result = arch_thunder_ranges(state, attacker.name)
+        self.assertEqual(result.will_power, 0)
+        self.assertEqual(result.attack_range, 0)
+        self.assertEqual(result.aim_range, 0)
+        self.assertEqual(result.area_weapon_range, 0)
+
+    def test_unresolved_pilot_and_unverified_weapon_state_fail_closed(self):
+        state, attacker = self.make_state()
+        state.pilots[attacker.pilot_name].will_power = None
+        with self.assertRaisesRegex(ValueError, "will_power"):
+            arch_thunder_ranges(state, attacker.name)
+        state.pilots[attacker.pilot_name].will_power = 100
+        attacker.weapon_info_set = None
+        with self.assertRaises(ValueError):
+            arch_thunder_ranges(state, attacker.name)
+        attacker.weapon_info_set = "tianerx_optimus"
+        attacker.num_weapons = 5
+        with self.assertRaises(ValueError):
+            arch_thunder_ranges(state, attacker.name)
+
+    def test_arch_thunder_distance_is_native_manhattan_not_euclidean(self):
+        self.assertEqual(
+            arch_thunder_manhattan_distance(Position(1, 2), Position(4, 6)),
+            7,
+        )
+        self.assertEqual(
+            arch_thunder_manhattan_distance(Position(-2, 4), Position(1, 0)),
+            7,
+        )
+
+    def test_target_selection_uses_focus_cell_live_order_and_no_faction_filter(self):
+        state, attacker = self.make_state(will_power=100)
+        attacker.cell_position = Position(0, 0)
+        state.stage.live_units.extend(("Enemy", "Ally", "Outside"))
+        state.units["Enemy"] = UnitState(
+            name="Enemy", cell_position=Position(8, 5), faction=1
+        )
+        state.units["Ally"] = UnitState(
+            name="Ally", cell_position=Position(5, 8), faction=0
+        )
+        state.units["Outside"] = UnitState(
+            name="Outside", cell_position=Position(7, 7), faction=1
+        )
+        result = select_arch_thunder_targets(
+            state, attacker.name, Position(5, 5)
+        )
+        self.assertEqual(result.attack_range, 3)
+        self.assertEqual(
+            [(target.unit_name, target.distance) for target in result.targets],
+            [("Enemy", 3), ("Ally", 3)],
+        )
+
+    def test_missing_live_unit_position_fails_closed(self):
+        state, attacker = self.make_state(will_power=100)
+        state.stage.live_units.append("Unknown position")
+        state.units["Unknown position"] = UnitState(name="Unknown position")
+        with self.assertRaisesRegex(ValueError, "cell position"):
+            select_arch_thunder_targets(state, attacker.name, Position(0, 0))
+
+    def test_distance_attenuation_matches_native_integer_ratio(self):
+        self.assertEqual(arch_thunder_damage_power_for_distance(1500, 0, 3), 1500)
+        self.assertEqual(arch_thunder_damage_power_for_distance(1500, 1, 3), 1125)
+        self.assertEqual(arch_thunder_damage_power_for_distance(1500, 3, 3), 375)
+        self.assertEqual(arch_thunder_damage_power_for_distance(1000, 2, 4), 600)
+        self.assertEqual(arch_thunder_damage_power_for_distance(101, 2, 4), 60)
+
+    def test_distance_attenuation_rejects_targets_outside_range_and_bad_words(self):
+        for args in ((100, 4, 3), (100, -1, 3), (100, 0, -1), (True, 0, 3)):
+            with self.subTest(args=args):
+                with self.assertRaises(ValueError):
+                    arch_thunder_damage_power_for_distance(*args)
+
+
+
 if __name__ == "__main__":
     unittest.main()
