@@ -8,6 +8,8 @@ This is not a source-level recompilation. The supplied archive contains a 32-bit
 
 ## Verified source material
 
+- Persistent inventory of the original user-supplied files is maintained in [docs/SOURCE_MATERIALS.md](docs/SOURCE_MATERIALS.md). **Do not ask the user to upload the Eustrath HD archive or Mach-O executable again.** Retrieve the existing Library copy by its exact name and verify its recorded SHA-256 before binary analysis.
+
 - 57 encrypted `.isn` scenarios; all 57 are reproducibly decoded by the repository toolchain.
 - 55 `.fd` field maps: 58,850 cells and 33 distinct two-character tile codes.
 - 42 `.nib` UIKit / Interface Builder archives exposing view structure, outlets, and references to external art assets.
