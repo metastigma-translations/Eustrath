@@ -119,3 +119,17 @@ A direct reread of the TBB and literal pool surrounding `Unit.areaWeaponRange` a
 - ID7 `0xe9e4`: immediate 10.
 
 This supersedes the earlier divisor notes in this file. The corrected switch is now mirrored in `tools/combat_calculation.py` and exercised by area-ID-specific tests, including non-divisible Will values.
+
+
+## Active-turn generic non-event area path — 2026-12-06
+
+The active-turn outer caller `GameStage.areaAttack` (Thumb `0x17a80`) now has headless composition for its two verified branches:
+
+- Area ID0: dedicated Arch Thunder focusCell / class-global aim-point producer, per-target `areaAttackResultWithWeapon:againstUnit:`, 0x30-byte queue snapshots, one outer `Unit.usedWeapon:`, then `didAttack`, clear attack area and signal turnFinishedCondition.
+- Generic IDs1..6: native nil-target `aimAreaAttackByAI:target:nil` scoring / perimeter selection, ordered `genericAreaAttackByUnit:weapon:isEvent:NO:damage:` target fan-out, one per-target area AttackResult through `attackWithAreaWeaponBy:opponent:`, immutable 0x30-byte result queue records, one outer `Unit.usedWeapon:`, then the same stage flags/signals. After the signal, `finish_turn_combat_branch(...)` dispatches the shared `finishAreaAttack` result consumer without constructing BattleState.
+- Target enumeration snapshots `GameStage.liveUnits`, skips the active attacker, checks each candidate cell against the chosen shape, preserves array order and applies no faction filter. Faction scoring is confined to the nil-target aim-selection step (`gainOfAreaAttack:`).
+- The active-turn integration test exercises generic ID4 BigBang with three selected live targets, verifies the full queue/resource/flag/signal ordering, then runs the shared finish consumer and verifies all three HP applications and result-queue cleanup.
+
+This is not execution of the higher-level `runNonPlayerTurn` callback or AI action-selection policy; the caller remains a deterministic headless entry point with injected dice and field grid. It does not render FieldMapScreen/UI or block for native waits.
+
+Paired CI at HEAD `4877a1d8a90e3efac9548fd75511006fd1194020`: push #1145 and pull_request #1146 both passed with 542 tests and compileall.
