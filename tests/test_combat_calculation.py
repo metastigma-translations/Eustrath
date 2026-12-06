@@ -18,7 +18,7 @@ from tools.combat_calculation import (
 from tools.runtime_state import PilotAbility, PilotState, Position, RuntimeState, UnitState
 from tools.unit_info import UNIT_INFOS, find_unit_info_for_instance_name
 from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS, native_weapon_table_for_unit
-from tools.unit_movement_stats import resolve_unit_info
+from tools.unit_movement_stats import resolve_unit_info, calculate_max_hp
 from tools.validate_maps import FieldTypeGrid
 
 
@@ -656,12 +656,55 @@ class AttackCalculationTests(unittest.TestCase):
         self.assertGreaterEqual(result.critical_damage, 0)
 
 
-class AttackExpectationTests(AttackCalculationTests):
+class AttackExpectationTests(unittest.TestCase):
     def make_expectation_state(self, *, attack_type: int = 2):
-        state, attacker, defender, grid = self.make_state()
+        state = RuntimeState()
+        attacker = UnitState(name="Tianerx Optimus")
+        attacker.unit_info_name = "Tianerx Optimus"
+        attacker.weapon_info_set = "tianerx_optimus"
+        attacker.num_weapons = len(OPTIMUS_TIANERX_WEAPONS)
+        attacker.attack_adjust = 17
+        attacker.ammo = (9, 8, 7, 6, 5, -1, 0)
+        attacker.pilot_name = "Attacker Pilot"
+        attacker.cell_position = Position(0, 0)
         attacker.attack_type = attack_type
+        resolve_unit_info(attacker)
+        state.units[attacker.name] = attacker
+        state.pilots[attacker.pilot_name] = PilotState(
+            name=attacker.pilot_name,
+            ability=PilotAbility(
+                offense_power=115, defense_power=99, accuracy=117,
+                dexterity=120, agility=111, wave_power=125,
+                initial_will_power=113, min_critical=5, pilot_exp=500,
+            ),
+            level=11,
+            will_power=113,
+            pp_levels=(2, 1, 2, 0, 1, 1, 0, 0, 0, 2, 0, 0, 1, 0, 0),
+            pp_flags=(1,) * 15,
+        )
+        defender = UnitState(name="Defender")
+        defender.unit_info_name = "Inishiard"
+        defender.pilot_name = "Defender Pilot"
+        defender.cell_position = Position(1, 0)
+        resolve_unit_info(defender)
+        state.units[defender.name] = defender
+        state.pilots[defender.pilot_name] = PilotState(
+            name=defender.pilot_name,
+            ability=PilotAbility(
+                offense_power=80, defense_power=90, accuracy=100,
+                dexterity=92, agility=85, wave_power=94,
+                initial_will_power=91, min_critical=1, pilot_exp=300,
+            ),
+            level=8,
+            will_power=91,
+            pp_levels=(0, 0, 1, 2, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+            pp_flags=(1,) * 15,
+        )
         attacker.current_hp = calculate_max_hp(state, attacker.name)
         defender.current_hp = calculate_max_hp(state, defender.name) // 2
+        grid = FieldTypeGrid(
+            path="<test>", width=2, height=1, field_types=(1, 2)
+        )
         return state, attacker, defender, grid
 
     def test_native_accuracy_thresholds_are_indexed_by_attack_type(self):
