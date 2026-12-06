@@ -293,12 +293,17 @@ class DynamicWeaponInfoTests(unittest.TestCase):
         pilot = state.pilots[attacker.pilot_name]
         pilot.level = 11
         pilot.will_power = 113
-        defender = UnitState(name="Defender", unit_info_name="Inishiard")
+        defender = UnitState(
+            name="Defender",
+            unit_info_name="Inishiard",
+            cell_position=Position(0, 0),
+        )
         resolve_unit_info(defender)
         state.units[defender.name] = defender
         with self.assertRaisesRegex(ValueError, "aim point"):
             weapon_info_against_unit(state, attacker.name, defender.name, 5)
         state.arch_thunder_aim_point = Position(0, 0)
+        defender.cell_position = None
         with self.assertRaisesRegex(ValueError, "cell position"):
             weapon_info_against_unit(state, attacker.name, defender.name, 5)
 
