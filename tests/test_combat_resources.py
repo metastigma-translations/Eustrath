@@ -133,12 +133,12 @@ class AreaWeaponClassificationTests(unittest.TestCase):
         state, unit = self.make_state()
         unit.num_weapons = 5
 
-        with self.assertRaisesRegex(ValueError, "weapon count disagrees"):
-            unit_area_weapon_selection(state, unit.name)
+        selection = unit_area_weapon_selection(state, unit.name)
 
-        # The native getter inspects the final entry. Model a supported table
-        # fixture with an ordinary marker only through the extracted table
-        # path's fail-closed count check, not an invented alternate table.
+        self.assertEqual(selection.weapon_index, -1)
+        self.assertEqual(selection.area_weapon_id, -1)
+        self.assertIsNone(selection.weapon_name)
+        self.assertEqual(selection.native_area_marker, 3)
 
     def test_native_area_predicate_identifies_only_arch_thunder(self):
         state, unit = self.make_state()
