@@ -1,7 +1,7 @@
-"""Verified Unit.usedWeapon: resource accounting for the extracted Optimus table.
+"""Verified Unit.usedWeapon: resource accounting for every extracted Unit table.
 
-Only Tianerx Optimus has a fully extracted WeaponInfo table in this repository.
-Other weapon sets fail closed rather than borrowing these values.
+All 43 static native WeaponInfo tables are sliced by UnitInfo.unitId from the
+original executable. Unknown/uninitialized tables still fail closed.
 """
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 from tools.runtime_state import RuntimeState
 from tools.unit_movement_stats import active_pp_level, calculate_max_energy
-from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
+from tools.weapon_info import native_weapon_table_for_unit
 
 
 @dataclass(frozen=True)
@@ -63,21 +63,15 @@ def unit_area_weapon_selection(
     unit = state.units.get(unit_name)
     if unit is None:
         raise ValueError(f"unit {unit_name!r} is not loaded")
-    if unit.weapon_info_set != "tianerx_optimus":
+    try:
+        table = native_weapon_table_for_unit(unit, require_exact_count=False)
+    except ValueError as exc:
         raise ValueError(
             f"unit {unit_name!r} has no reconstructed weapon table for areaWeaponIndex"
-        )
-    if (
-        isinstance(unit.num_weapons, bool)
-        or not isinstance(unit.num_weapons, int)
-        or not 1 <= unit.num_weapons <= len(OPTIMUS_TIANERX_WEAPONS)
-    ):
-        raise ValueError(
-            f"unit {unit_name!r} weapon count is outside the extracted Optimus table"
-        )
+        ) from exc
 
     last_index = unit.num_weapons - 1
-    weapon = OPTIMUS_TIANERX_WEAPONS[last_index]
+    weapon = table[last_index]
     marker = weapon.area_attack_marker
     if marker != 0:
         return NativeAreaWeaponSelection(
@@ -101,29 +95,29 @@ def unit_is_area_weapon(
     unit_name: str,
     weapon_index: int,
 ) -> AreaWeaponClassification:
-    """Mirror Unit.isAreaWeapon: for the only fully extracted weapon table.
+    """Mirror Unit.isAreaWeapon: by testing WeaponInfo's signed +0x08 marker.
 
-    The native method reads the signed WeaponInfo word at +0x08 and returns
-    true exactly when it is zero. In the reconstructed Tianerx Optimus table
-    this identifies Arch Thunder; ordinary weapon entries return false.
+    The native method returns true exactly when the selected record's marker
+    is zero; the resulting areaWeaponId comes from the same record's +0x0c.
     """
+
     if isinstance(weapon_index, bool) or not isinstance(weapon_index, int):
         raise ValueError("weapon index must be an integer")
     unit = state.units.get(unit_name)
     if unit is None:
         raise ValueError(f"unit {unit_name!r} is not loaded")
-    if unit.weapon_info_set != "tianerx_optimus":
+    try:
+        table = native_weapon_table_for_unit(unit)
+    except ValueError as exc:
         raise ValueError(
             f"unit {unit_name!r} has no reconstructed weapon table for isAreaWeapon:"
-        )
-    if unit.num_weapons != len(OPTIMUS_TIANERX_WEAPONS):
-        raise ValueError(f"unit {unit_name!r} weapon count disagrees with Optimus table")
+        ) from exc
     if not 0 <= weapon_index < unit.num_weapons:
         raise ValueError(
             f"weapon index {weapon_index} is outside native range 0..{unit.num_weapons - 1}"
         )
 
-    weapon = OPTIMUS_TIANERX_WEAPONS[weapon_index]
+    weapon = table[weapon_index]
     return AreaWeaponClassification(
         unit_name=unit_name,
         weapon_index=weapon_index,
@@ -138,7 +132,7 @@ def use_weapon_resources(
     unit_name: str,
     weapon_index: int,
 ) -> WeaponResourceUse:
-    """Mirror Unit.usedWeapon: resource effects for Tianerx Optimus.
+    """Mirror Unit.usedWeapon: resource effects for any extracted Unit table.
 
     Native behavior:
     - positive ammo is decremented; zero and negative values stay unchanged;
@@ -154,13 +148,12 @@ def use_weapon_resources(
     unit = state.units.get(unit_name)
     if unit is None:
         raise ValueError(f"unit {unit_name!r} is not loaded")
-    if unit.weapon_info_set != "tianerx_optimus":
+    try:
+        table = native_weapon_table_for_unit(unit)
+    except ValueError as exc:
         raise ValueError(
-            f"unit {unit_name!r} has no reconstructed weapon table; "
-            "only tianerx_optimus is supported"
-        )
-    if unit.num_weapons != len(OPTIMUS_TIANERX_WEAPONS):
-        raise ValueError(f"unit {unit_name!r} weapon count disagrees with Optimus table")
+            f"unit {unit_name!r} has no reconstructed native weapon table"
+        ) from exc
     if not 0 <= weapon_index < unit.num_weapons:
         raise ValueError(
             f"weapon index {weapon_index} is outside native range 0..{unit.num_weapons - 1}"
@@ -172,7 +165,7 @@ def use_weapon_resources(
     if isinstance(unit.current_energy, bool) or not isinstance(unit.current_energy, int):
         raise ValueError(f"unit {unit_name!r} current energy must be an integer")
 
-    weapon = OPTIMUS_TIANERX_WEAPONS[weapon_index]
+    weapon = table[weapon_index]
     pilot = None
     pp14 = 0
     if unit.pilot_name is not None:
