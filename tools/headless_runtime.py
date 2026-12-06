@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 try:
+    from tools.ai_turn import NonPlayerTurnPPReport, prepare_non_player_turn_pp_activations as _prepare_non_player_turn_pp_activations
     from tools.runtime_state import RuntimeState, UnitState, PilotState, Position, AttackResult, BattleState, AreaAttackResultRecord
     from tools.attack_result import (apply_battle_scene_results, BattleSceneResultsApplication, adjusted_hp, PilotExperienceApplication, prepare_pilot_experience_gain, commit_pilot_experience_gain)
     from tools.attack_result import attack_result_with_weapon, area_attack_result_with_weapon
@@ -56,6 +57,7 @@ try:
     from tools.area_attack import make_area_attack_result_record, decode_area_attack_result_record
     from tools.turn_progression import (ActiveUnitSelectionReport, FinishTurnUnitEffects, TurnStartReport, TurnResultsFlushReport, FinishTurnCombatBranchReport, prepare_active_unit_turn, select_next_active_unit, select_finish_turn_combat_branch, wait_for_turn_finished_signal, apply_signaled_finish_turn_effects, flush_live_unit_will_power_changes, prepare_waiting_user_touch, mark_turn_results_shown, signal_user_touch, wait_for_user_touch_signal)
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
+    from ai_turn import NonPlayerTurnPPReport, prepare_non_player_turn_pp_activations as _prepare_non_player_turn_pp_activations
     from runtime_state import RuntimeState, UnitState, PilotState, Position, AttackResult, BattleState, AreaAttackResultRecord
     from attack_result import (apply_battle_scene_results, BattleSceneResultsApplication, adjusted_hp, PilotExperienceApplication, prepare_pilot_experience_gain, commit_pilot_experience_gain)
     from attack_result import attack_result_with_weapon, area_attack_result_with_weapon
@@ -4244,6 +4246,39 @@ class HeadlessScenarioRuntime:
                 "active_unit": report.active_unit,
                 "action_gauge_after": report.action_gauge_after,
             })
+        return report
+
+    def prepare_non_player_turn_pp_activations(
+        self,
+        *,
+        random_nibbles: tuple[int, ...] = (),
+    ) -> NonPlayerTurnPPReport:
+        """Run only the verified Pilot PP activation prefix of runNonPlayerTurn.
+
+        This does not execute repair target selection, AI movement, attack
+        choice, target choice, battle setup, or the native blocking/UI waits.
+        Random values are the low four bits of successive native arc4random()
+        calls, injected only when the corresponding PP branch reaches them.
+        """
+        report = _prepare_non_player_turn_pp_activations(
+            self.state,
+            random_nibbles=random_nibbles,
+        )
+        self.state.scene_events.append({
+            "type": "non_player_turn_pp_prefix_completed",
+            "method": "GameStage.runNonPlayerTurn",
+            "active_unit": report.active_unit_name,
+            "pilot": report.pilot_name,
+            "activated_pp_indices": list(report.activated_indices),
+            "random_nibbles": list(report.random_nibbles_consumed),
+            "will_before": report.initial_will_power,
+            "will_after": report.final_will_power,
+            "hp_before": report.initial_hp,
+            "hp_after": report.final_hp,
+            "pp7_healing_loop_count": report.pp7_healing_loop_count,
+            "offensive_pp_gate_open": report.offensive_pp_gate_open,
+            "complete_ai_callback": False,
+        })
         return report
 
     def prepare_active_unit_turn(
