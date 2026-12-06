@@ -81,6 +81,93 @@ class NativePPExpectationAttempt:
 ExpectationEvaluator = Callable[[RuntimeState, str], NativeBattleExpectation]
 
 
+@dataclass(frozen=True)
+class NativeDefensivePPActionsReport:
+    """Ordered PP9 / PP10 / PP12 defensive expectation probes in runNonPlayerTurn."""
+
+    unit_name: str
+    initial_expectation: NativeBattleExpectation
+    final_expectation: NativeBattleExpectation
+    attempts: tuple[NativePPExpectationAttempt, ...]
+
+    @property
+    def activated_indices(self) -> tuple[int, ...]:
+        return tuple(
+            attempt.ability_index for attempt in self.attempts if attempt.activated
+        )
+
+
+def evaluate_native_defensive_pp_sequence(
+    state: RuntimeState,
+    unit_name: str,
+    initial_expectation: NativeBattleExpectation,
+    evaluate_candidate: ExpectationEvaluator,
+) -> NativeDefensivePPActionsReport:
+    """Mirror the defensive PP9 / PP10 / PP12 sequence in runNonPlayerTurn.
+
+    Disassembly at GameStage.runNonPlayerTurn (0x1dc20):
+    - PP9 is always tried first with minimum Will 110.
+    - If PP9 improves the expectation, branch directly to the next callback
+      block and skip PP10 / PP12.
+    - Otherwise, try PP10 with minimum Will 110, then PP12 with minimum Will
+      125. PP12 is evaluated against the expectation value left by PP10,
+      including an activated PP10, when PP10 improved it.
+
+    This composes the order and thresholds around the exact mayUsePP helper.
+    The initial Map.battleExpectation: and candidate expectation calculations
+    are still injected rather than approximated here.
+    """
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    if not isinstance(unit_name, str) or not unit_name:
+        raise ValueError("unit_name must be non-empty")
+    if not isinstance(initial_expectation, NativeBattleExpectation):
+        raise ValueError("initial_expectation must be a NativeBattleExpectation")
+    if not callable(evaluate_candidate):
+        raise ValueError("evaluate_candidate must be callable")
+
+    unit = state.units.get(unit_name)
+    if unit is None:
+        raise ValueError(f"Unit {unit_name!r} is not loaded")
+
+    attempts: list[NativePPExpectationAttempt] = []
+    current = initial_expectation
+    for ability_index, minimum_will in ((9, 110), (10, 110), (12, 125)):
+        attempt = try_activate_pp_for_better_expectation(
+            state,
+            unit_name,
+            ability_index,
+            minimum_will,
+            current,
+            evaluate_candidate,
+        )
+        attempts.append(attempt)
+        if attempt.expectation_improved:
+            assert attempt.candidate_expectation is not None
+            current = attempt.candidate_expectation
+            if ability_index == 9:
+                break
+
+    state.scene_events.append({
+        "type": "non_player_defensive_pp_sequence_completed",
+        "method": "GameStage.runNonPlayerTurn",
+        "unit": unit_name,
+        "attempted_indices": [attempt.ability_index for attempt in attempts],
+        "activated_indices": [
+            attempt.ability_index for attempt in attempts if attempt.activated
+        ],
+        "initial_score": initial_expectation.score,
+        "final_score": current.score,
+        "map_expectation_evaluator_injected": True,
+    })
+    return NativeDefensivePPActionsReport(
+        unit_name=unit_name,
+        initial_expectation=initial_expectation,
+        final_expectation=current,
+        attempts=tuple(attempts),
+    )
+
+
 def try_activate_pp_for_better_expectation(
     state: RuntimeState,
     unit_name: str,
