@@ -2452,6 +2452,7 @@ class BattleResourceAndFinishTurnIntegrationTests(unittest.TestCase):
         runtime, document, _attacker, opponent, _pilot, _opponent_pilot = self.make_runtime(
             weapon_index=5, did_attack=True
         )
+        runtime.state.stage.battle = None
         runtime.queue_area_attack_result(
             opponent.name,
             AttackResult(
