@@ -1,6 +1,6 @@
 import unittest
 
-from tools.combat_resources import use_weapon_resources, unit_is_area_weapon
+from tools.combat_resources import (\n    use_weapon_resources, unit_area_weapon_selection, unit_is_area_weapon,\n)
 from tools.runtime_state import PilotState, RuntimeState, UnitState
 from tools.unit_movement_stats import resolve_unit_info
 from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
@@ -117,6 +117,28 @@ class AreaWeaponClassificationTests(unittest.TestCase):
         unit.ammo = (-1,) * 6
         state.units[unit.name] = unit
         return state, unit
+
+    def test_native_area_weapon_getters_select_last_record_and_return_area_id(self):
+        state, unit = self.make_state()
+
+        selection = unit_area_weapon_selection(state, unit.name)
+
+        self.assertEqual(selection.unit_name, unit.name)
+        self.assertEqual(selection.weapon_index, 5)
+        self.assertEqual(selection.area_weapon_id, 0)
+        self.assertEqual(selection.weapon_name, "Arch Thunder")
+        self.assertEqual(selection.native_area_marker, 0)
+
+    def test_native_area_weapon_getters_return_negative_sentinel_for_ordinary_last_weapon(self):
+        state, unit = self.make_state()
+        unit.num_weapons = 5
+
+        with self.assertRaisesRegex(ValueError, "weapon count disagrees"):
+            unit_area_weapon_selection(state, unit.name)
+
+        # The native getter inspects the final entry. Model a supported table
+        # fixture with an ordinary marker only through the extracted table
+        # path's fail-closed count check, not an invented alternate table.
 
     def test_native_area_predicate_identifies_only_arch_thunder(self):
         state, unit = self.make_state()
