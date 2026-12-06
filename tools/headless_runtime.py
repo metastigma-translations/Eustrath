@@ -10,12 +10,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from copy import deepcopy
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 try:
     from tools.runtime_state import RuntimeState, UnitState, PilotState, Position, AttackResult, BattleState, AreaAttackResultRecord
     from tools.attack_result import (apply_battle_scene_results, BattleSceneResultsApplication, adjusted_hp, PilotExperienceApplication, prepare_pilot_experience_gain, commit_pilot_experience_gain)
     from tools.attack_result import attack_result_with_weapon, area_attack_result_with_weapon
+    from tools.attack_result import EventAttackDamageReport, apply_event_attack_damage_argument
     from tools.combat_calculation import ArchThunderTargetSelection, select_arch_thunder_targets
     from tools.event_attack_movement import EventAttackCellSelection, EventAttackMovementExecution, select_event_attack_cell
     from tools.scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
@@ -46,6 +47,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from runtime_state import RuntimeState, UnitState, PilotState, Position, AttackResult, BattleState, AreaAttackResultRecord
     from attack_result import (apply_battle_scene_results, BattleSceneResultsApplication, adjusted_hp, PilotExperienceApplication, prepare_pilot_experience_gain, commit_pilot_experience_gain)
     from attack_result import attack_result_with_weapon, area_attack_result_with_weapon
+    from attack_result import EventAttackDamageReport, apply_event_attack_damage_argument
     from combat_calculation import ArchThunderTargetSelection, select_arch_thunder_targets
     from event_attack_movement import EventAttackCellSelection, EventAttackMovementExecution, select_event_attack_cell
     from scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
@@ -426,6 +428,31 @@ class EventAttackFinishReport:
     battle_cleared: bool
     completed: bool
 
+@dataclass(frozen=True)
+class EventAttackRolls:
+    """Injected deterministic DLRollDice(100) values for one scripted #attack."""
+
+    hit_die_roll: int
+    critical_die_roll: int | None = None
+    force_destroy_die_roll: int | None = None
+
+
+@dataclass(frozen=True)
+class EventAttackCommandReport:
+    """Composed ordinary Tianerx Optimus scripted event-attack setup."""
+
+    attacker_unit: str
+    opponent_unit: str
+    weapon_index: int
+    damage_argument: int
+    movement: EventAttackMovementExecution
+    attack_result: AttackResult
+    damage_override: EventAttackDamageReport
+    resources: WeaponResourceUse
+    battle_created: bool
+    waiting_for_user_touch: bool
+
+
 class HeadlessScenarioRuntime:
     """Executes the confirmed stage-setup subset without rendering/audio.
 
@@ -435,7 +462,7 @@ class HeadlessScenarioRuntime:
     """
 
     SUPPORTED = {
-        "join", "mount", "set", "earn", "upgrade", "enhance", "optimus", "appear", "ignite", "when", "save", "delete", "endchat",
+        "join", "mount", "set", "earn", "upgrade", "enhance", "optimus", "appear", "ignite", "when", "save", "delete", "endchat", "attack",
         "if", "elseif", "else", "endif", "move", "place", "outburst", "dismount", "resurrect", "board", "retreat", "depart", "bluewing", "movebluewing",
     }
 
@@ -1865,6 +1892,246 @@ class HeadlessScenarioRuntime:
             "native_alert_requested": not selection.found_candidate,
         })
         return execution
+
+    def _execute_event_attack_command_inplace(
+        self,
+        document: ScenarioDocument,
+        attacker_unit_name: str,
+        opponent_unit_name: str,
+        weapon_index: int,
+        damage_argument: int,
+        rolls: EventAttackRolls,
+    ) -> EventAttackCommandReport:
+        """Execute the ordinary eventAttackBy: path on this runtime's state."""
+        stage = self.state.stage
+        if stage.battle is not None:
+            raise ValueError("GameStage already has a Battle; scripted event attack cannot replace it")
+        if attacker_unit_name not in stage.live_units:
+            raise ValueError(
+                f"native GameStage.unitAttack liveUnits gate rejected attacker {attacker_unit_name!r}"
+            )
+        if opponent_unit_name not in stage.live_units:
+            raise ValueError(
+                f"native GameStage.unitAttack liveUnits gate rejected opponent {opponent_unit_name!r}"
+            )
+        if isinstance(weapon_index, bool) or not isinstance(weapon_index, int):
+            raise ValueError("scripted event-attack weapon index must be an integer")
+        if not 0 <= weapon_index < 5:
+            if weapon_index == 5:
+                raise ValueError(
+                    "Arch Thunder is an area weapon; generic event-area execution is a separate unsupported path"
+                )
+            raise ValueError(
+                "ordinary scripted event attacks currently support extracted Tianerx Optimus weapons 0..4"
+            )
+        if isinstance(damage_argument, bool) or not isinstance(damage_argument, int):
+            raise ValueError("$hit argument must resolve to a signed integer")
+        if not -(1 << 31) <= damage_argument <= (1 << 31) - 1:
+            raise ValueError("$hit argument must fit a signed 32-bit native integer")
+        for label, value in (
+            ("hit_die_roll", rolls.hit_die_roll),
+            ("critical_die_roll", rolls.critical_die_roll),
+            ("force_destroy_die_roll", rolls.force_destroy_die_roll),
+        ):
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, int) or not 0 <= value < 100
+            ):
+                raise ValueError(f"{label} must be an integer in 0..99")
+
+        movement = self.move_unit_for_event_attack(
+            attacker_unit_name, opponent_unit_name, weapon_index
+        )
+        field_grid = self._load_current_map_grid()
+        result = attack_result_with_weapon(
+            self.state,
+            attacker_unit_name,
+            opponent_unit_name,
+            weapon_index,
+            field_grid,
+            hit_die_roll=rolls.hit_die_roll,
+            critical_die_roll=rolls.critical_die_roll,
+            counter_weapon=-1,
+        )
+        damage_report = apply_event_attack_damage_argument(
+            self.state,
+            opponent_unit_name,
+            result,
+            damage_argument,
+            force_destroy_die_roll=rolls.force_destroy_die_roll,
+        )
+        self.state.scene_events.append({
+            "type": "event_attack_result_built",
+            "method": "Unit.attackResultWithWeapon:againstUnit:damage:",
+            "attacker": attacker_unit_name,
+            "opponent": opponent_unit_name,
+            "weapon_index": weapon_index,
+            "hit": result.hit,
+            "critical": result.critical,
+            "damage": result.damage,
+            "destroyed": result.destroyed,
+            "damage_argument": damage_argument,
+            "damage_override_branch": damage_report.branch,
+        })
+
+        # Native eventAttackBy: calls Unit.usedWeapon: only after the final
+        # AttackResult (including the $hit override) has been constructed.
+        resources = use_weapon_resources(
+            self.state, attacker_unit_name, weapon_index
+        )
+        self.state.scene_events.append({
+            "type": "event_attack_weapon_resources_consumed",
+            "method": "Unit.usedWeapon:",
+            "unit": attacker_unit_name,
+            "weapon_index": weapon_index,
+            "ammo_after": resources.ammo_after,
+            "energy_after": resources.energy_after,
+            "will_power_change_delta": resources.will_power_change_delta,
+        })
+
+        # Native Battle.initWithUnit:weapon:againstUnit:counterWeapon: uses
+        # counterWeapon=-1 for this one-way event Battle. showEventBattleScene:
+        # stores the result, marks isEvent, saves player status and requests
+        # the event battle animation. There is no ordinary turn Battle finish.
+        battle = BattleState(
+            attack_unit=attacker_unit_name,
+            attack_weapon=weapon_index,
+            opponent_unit=opponent_unit_name,
+            counter_weapon=-1,
+            attack_result=result,
+            counter_result=AttackResult(damage=-1),
+            is_event=True,
+        )
+        stage.battle = battle
+        stage.user_touch_condition_signaled = False
+        stage.user_touch_wait_prepared = True
+        stage.turn_results_shown = False
+        stage.turn_presentation_completed = False
+        self.state.scene_events.append({
+            "type": "event_battle_created",
+            "method": "Battle.initWithUnit:weapon:againstUnit:counterWeapon:",
+            "attacker": attacker_unit_name,
+            "opponent": opponent_unit_name,
+            "weapon_index": weapon_index,
+            "counter_weapon": -1,
+            "is_event": True,
+        })
+        self.state.scene_events.append({
+            "type": "event_battle_scene_requested",
+            "method": "Battle.showEventBattleSceneWithResult:",
+            "attacker": attacker_unit_name,
+            "opponent": opponent_unit_name,
+            "result_destroyed": result.destroyed,
+            "player_status_save_requested": True,
+            "battle_animation_requested": True,
+            "rendered": False,
+        })
+        self.state.scene_events.append({
+            "type": "event_attack_waiting_for_user_touch",
+            "method": "GameStage.waitForUserTouch",
+            "condition": "userTouchCondition",
+            "nonblocking": True,
+        })
+        return EventAttackCommandReport(
+            attacker_unit=attacker_unit_name,
+            opponent_unit=opponent_unit_name,
+            weapon_index=weapon_index,
+            damage_argument=damage_argument,
+            movement=movement,
+            attack_result=result,
+            damage_override=damage_report,
+            resources=resources,
+            battle_created=True,
+            waiting_for_user_touch=True,
+        )
+
+    def execute_event_attack_command(
+        self,
+        document: ScenarioDocument,
+        attacker_unit_name: str,
+        opponent_unit_name: str,
+        weapon_index: int,
+        damage_argument: int,
+        *,
+        rolls: EventAttackRolls,
+    ) -> EventAttackCommandReport:
+        """Compose the ordinary Tianerx Optimus scripted event-Battle route.
+
+        Mirrors GameStage.unitAttack -> eventAttackBy:opponent:weapon:damage:
+        for the extracted ordinary Optimus weapons 0..4: apply the liveUnits
+        gate, run Map.moveUnitForEventAttackBy:, build the AttackResult with
+        the script's $hit damage argument, consume Unit.usedWeapon:, create
+        an event Battle with counterWeapon=-1, and request its presentation.
+
+        A cloned state is used for preflight so an unknown formula input,
+        missing map cell, invalid deterministic roll or resource error cannot
+        leave a half-moved Unit or partially consumed weapon resources. Only
+        the confirmed logical movement, resource, Battle and event-log delta
+        are committed after the whole sequence validates.
+        """
+        if not isinstance(rolls, EventAttackRolls):
+            raise ValueError("scripted event attacks require an EventAttackRolls value")
+        original_attacker = self.state.units.get(attacker_unit_name)
+        if original_attacker is None:
+            raise ValueError(f"event-attack attacker Unit {attacker_unit_name!r} is not loaded")
+        pilot_name = original_attacker.pilot_name
+        starting_event_count = len(self.state.scene_events)
+        shadow = HeadlessScenarioRuntime(
+            state=deepcopy(self.state),
+            allow_placeholders=self.allow_placeholders,
+            map_directory=self.map_directory,
+        )
+        report = shadow._execute_event_attack_command_inplace(
+            document,
+            attacker_unit_name,
+            opponent_unit_name,
+            weapon_index,
+            damage_argument,
+            rolls,
+        )
+
+        # Commit only the mutations performed by the native path. Keeping the
+        # existing Unit/Pilot objects stable avoids invalidating caller refs.
+        shadow_attacker = shadow.state.units[attacker_unit_name]
+        original_attacker.cell_position = shadow_attacker.cell_position
+        original_attacker.ammo = shadow_attacker.ammo
+        original_attacker.current_energy = shadow_attacker.current_energy
+        if pilot_name is not None:
+            original_pilot = self.state.pilots.get(pilot_name)
+            shadow_pilot = shadow.state.pilots.get(pilot_name)
+            if original_pilot is None or shadow_pilot is None:
+                raise ValueError(
+                    f"event-attack Pilot {pilot_name!r} disappeared during validated execution"
+                )
+            original_pilot.will_power_change = shadow_pilot.will_power_change
+
+        self.state.stage.battle = deepcopy(shadow.state.stage.battle)
+        self.state.stage.user_touch_condition_signaled = shadow.state.stage.user_touch_condition_signaled
+        self.state.stage.user_touch_wait_prepared = shadow.state.stage.user_touch_wait_prepared
+        self.state.stage.turn_results_shown = shadow.state.stage.turn_results_shown
+        self.state.stage.turn_presentation_completed = shadow.state.stage.turn_presentation_completed
+        self.state.scene_events.extend(
+            deepcopy(shadow.state.scene_events[starting_event_count:])
+        )
+        return report
+
+    def signal_event_user_touch(self) -> None:
+        """Mirror the event-Battle UI callback that signals userTouchCondition."""
+        battle = self.state.stage.battle
+        if not isinstance(battle, BattleState) or battle.is_event is not True:
+            raise ValueError("event user-touch signal requires an active event Battle")
+        stage = self.state.stage
+        if stage.user_touch_wait_prepared is not True:
+            raise ValueError("event Battle has no pending user-touch wait")
+        if stage.user_touch_condition_signaled is True:
+            raise ValueError("event Battle user-touch condition is already signaled")
+        stage.user_touch_condition_signaled = True
+        self.state.scene_events.append({
+            "type": "native_condition_signaled",
+            "method": "signalUserTouch",
+            "condition": "userTouchCondition",
+            "event_battle": True,
+            "predicate": True,
+        })
 
     def calculate_unit_movement_stats(self, unit_name: str) -> tuple[int, int]:
         """Return native (Unit.mobility, Unit.movementType) values."""
@@ -3794,7 +4061,13 @@ class HeadlessScenarioRuntime:
         return report
 
 
-    def execute_section(self, document: ScenarioDocument, section_label: str) -> ExecutionReport:
+    def execute_section(
+        self,
+        document: ScenarioDocument,
+        section_label: str,
+        *,
+        event_attack_rolls: Mapping[int, EventAttackRolls] | None = None,
+    ) -> ExecutionReport:
         report = ExecutionReport(document.source, section_label)
         plan = build_scenario_plan(document)
         if document.diagnostics:
@@ -3884,7 +4157,40 @@ class HeadlessScenarioRuntime:
                     continue
 
                 refs = [t for t in node.tokens if t.kind == "REFERENCE"]
-                if name == "join" and len(refs) == 1 and refs[0].name == "pilot":
+                if name == "attack":
+                    expected = ("unit", "unit", "weapon", "hit")
+                    actual = tuple(token.name for token in refs)
+                    if actual != expected or len(refs) != 4 or any(
+                        not token.argument for token in refs
+                    ):
+                        raise ValueError(
+                            "#attack requires $unit(attacker) $unit(opponent) "
+                            "$weapon(index) $hit(damage)"
+                        )
+                    try:
+                        weapon_index = int(refs[2].argument or "", 10)
+                        damage_argument = int(refs[3].argument or "", 10)
+                    except ValueError as exc:
+                        raise ValueError("#attack $weapon and $hit arguments must be decimal integers") from exc
+                    rolls = None if event_attack_rolls is None else event_attack_rolls.get(node.line)
+                    if rolls is None:
+                        raise ValueError(
+                            f"deterministic EventAttackRolls were not supplied for #attack at line {node.line}"
+                        )
+                    attack_report = self.execute_event_attack_command(
+                        document,
+                        refs[0].argument or "",
+                        refs[1].argument or "",
+                        weapon_index,
+                        damage_argument,
+                        rolls=rolls,
+                    )
+                    detail = (
+                        f"ordinary event Battle created for weapon {weapon_index}; "
+                        f"damage branch={attack_report.damage_override.branch}; "
+                        "waiting for external user touch (UI/animation not rendered)"
+                    )
+                elif name == "join" and len(refs) == 1 and refs[0].name == "pilot":
                     detail = self._apply_join(refs[0].argument or "")
                 elif name == "mount" and len(refs) == 2 and refs[0].name == "unit" and refs[1].name == "pilot":
                     detail = self._apply_mount(refs[0].argument or "", refs[1].argument or "")
@@ -3960,8 +4266,8 @@ class HeadlessScenarioRuntime:
                     status = "partial"  # Native state mutation is modeled; sprite/weapon presentation is not rendered.
                 if name in {"appear", "disappear"}:
                     status = "partial"  # Map membership changes are mirrored; animations are not rendered.
-                if name in {"ignite", "when", "move", "place", "outburst", "bluewing", "movebluewing"}:
-                    status = "partial"  # Effects/events and presentation animations are not rendered.
+                if name in {"ignite", "when", "move", "place", "outburst", "bluewing", "movebluewing", "attack"}:
+                    status = "partial"  # Effects, battle UI/animations, and the event user-touch wait are not rendered.
                 report.executed.append(ExecutionRecord(section_label, node.line, name, status, detail))
             except (ValueError, KeyError) as exc:
                 report.diagnostics.append(f"{document.source}:{node.line}: #{name}: {exc}")
