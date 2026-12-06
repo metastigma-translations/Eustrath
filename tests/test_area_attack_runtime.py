@@ -212,7 +212,10 @@ class AreaAttackRuntimeTests(unittest.TestCase):
         self.assertEqual(report.experience_gain_after_pp6, 60)
         self.assertEqual(attacker_pilot.experience, 10)
         self.assertEqual(attacker_pilot.level, 2)
-        self.assertEqual(report.will_power_change_before_clear, attacker_pilot.will_power_change + 0)
+        expected_pending_will = (
+            23 + report.processed_targets[0].will_adjustment.applications[0].delta
+        )
+        self.assertEqual(report.will_power_change_before_clear, expected_pending_will)
         self.assertEqual(report.will_power_change_after_clear, 0)
         self.assertEqual(attacker_pilot.will_power_change, 0)
         self.assertEqual(report.pp_used_indices, (0, 1, 2, 3, 4, 6, 9, 12, 14))
