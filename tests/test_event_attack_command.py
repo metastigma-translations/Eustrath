@@ -66,7 +66,7 @@ class ScriptedEventAttackCommandTests(unittest.TestCase):
             "#mapfield: EventMove\n"
             "<end header>\n"
             "<begin 1>\n"
-            "#attack $unit(Tianerx) $unit(Target) $weapon(0) $hit(0)\n"
+            "#attack $unit(Tianerx) $unit(Target) $weapon(0) $hit(1)\n"
             "<end 1>\n"
         )
         document = parse_scenario(source, "event-attack-command.isn")
@@ -76,11 +76,11 @@ class ScriptedEventAttackCommandTests(unittest.TestCase):
             for node in section.nodes
             if getattr(node, "name", None) == "attack"
         )
-        return runtime, document, attack_line, attacker, opponent, pilot
+        return runtime, document, attack_line, attacker, opponent, pilot, source
 
     def test_execute_section_builds_event_battle_and_waits_for_touch(self):
         with tempfile.TemporaryDirectory() as temp:
-            runtime, document, line, attacker, opponent, pilot = self.make_runtime(Path(temp))
+            runtime, document, line, attacker, opponent, pilot, _source = self.make_runtime(Path(temp))
             energy_before = attacker.current_energy
             ammo_before = attacker.ammo
             result = runtime.execute_section(
@@ -130,8 +130,8 @@ class ScriptedEventAttackCommandTests(unittest.TestCase):
 
     def test_positive_hit_override_is_applied_before_weapon_resource_use(self):
         with tempfile.TemporaryDirectory() as temp:
-            runtime, document, line, _attacker, _opponent, _pilot = self.make_runtime(Path(temp))
-            source = document.source.replace("$hit(0)", "$hit(150)")
+            runtime, document, line, _attacker, _opponent, _pilot, source = self.make_runtime(Path(temp))
+            source = source.replace("$hit(1)", "$hit(150)")
             document = parse_scenario(source, document.source)
             section = next(item for item in document.sections if item.label == "1")
             line = next(
@@ -158,8 +158,8 @@ class ScriptedEventAttackCommandTests(unittest.TestCase):
 
     def test_minus_one_hit_argument_forces_destroy_using_injected_die(self):
         with tempfile.TemporaryDirectory() as temp:
-            runtime, document, _line, _attacker, opponent, _pilot = self.make_runtime(Path(temp))
-            source = document.source.replace("$hit(0)", "$hit(-1)")
+            runtime, document, _line, _attacker, opponent, _pilot, source = self.make_runtime(Path(temp))
+            source = source.replace("$hit(1)", "$hit(-1)")
             document = parse_scenario(source, document.source)
             section = next(item for item in document.sections if item.label == "1")
             line = next(
@@ -192,7 +192,7 @@ class ScriptedEventAttackCommandTests(unittest.TestCase):
 
     def test_missing_deterministic_rolls_fail_before_any_movement_or_resource_use(self):
         with tempfile.TemporaryDirectory() as temp:
-            runtime, document, _line, attacker, _opponent, pilot = self.make_runtime(Path(temp))
+            runtime, document, _line, attacker, _opponent, pilot, _source = self.make_runtime(Path(temp))
             before = (
                 attacker.cell_position,
                 attacker.ammo,
@@ -217,8 +217,8 @@ class ScriptedEventAttackCommandTests(unittest.TestCase):
 
     def test_area_weapon_is_rejected_without_using_ordinary_event_battle(self):
         with tempfile.TemporaryDirectory() as temp:
-            runtime, document, _line, attacker, _opponent, _pilot = self.make_runtime(Path(temp))
-            source = document.source.replace("$weapon(0)", "$weapon(5)")
+            runtime, document, _line, attacker, _opponent, _pilot, source = self.make_runtime(Path(temp))
+            source = source.replace("$weapon(0)", "$weapon(5)")
             document = parse_scenario(source, document.source)
             section = next(item for item in document.sections if item.label == "1")
             line = next(
