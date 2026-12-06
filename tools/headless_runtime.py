@@ -15,7 +15,9 @@ from typing import Any, Mapping
 try:
     from tools.ai_expectation import (
         NativeBattleExpectation, NativePPExpectationAttempt,
+        NativeDefensivePPActionsReport,
         try_activate_pp_for_better_expectation,
+        evaluate_native_defensive_pp_sequence,
     )
     from tools.ai_repair import (
         AIRepairExecution, AIRepairSelection, GameStageRepairApplication,
@@ -67,7 +69,9 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from ai_expectation import (
         NativeBattleExpectation, NativePPExpectationAttempt,
+        NativeDefensivePPActionsReport,
         try_activate_pp_for_better_expectation,
+        evaluate_native_defensive_pp_sequence,
     )
     from ai_repair import (
         AIRepairExecution, AIRepairSelection, GameStageRepairApplication,
@@ -4576,6 +4580,40 @@ class HeadlessScenarioRuntime:
             movement_path=movement_path,
             repair=repair,
         )
+
+    def try_non_player_turn_defensive_pp_sequence(
+        self,
+        initial_expectation: NativeBattleExpectation,
+        evaluate_candidate,
+    ) -> NativeDefensivePPActionsReport:
+        """Expose the verified PP9 -> PP10 -> PP12 defensive PP probe order.
+
+        The branch order and Will thresholds are recovered from
+        GameStage.runNonPlayerTurn. The initial / candidate Map.battleExpectation
+        calculations remain injected until the native scorer is implemented.
+        """
+        active_name = self.state.stage.active_unit
+        if not isinstance(active_name, str) or not active_name:
+            raise ValueError("GameStage.activeUnit is unknown during defensive PP sequence")
+        report = evaluate_native_defensive_pp_sequence(
+            self.state,
+            active_name,
+            initial_expectation,
+            evaluate_candidate,
+        )
+        self.state.scene_events.append({
+            "type": "non_player_turn_defensive_pp_sequence_reported",
+            "method": "GameStage.runNonPlayerTurn",
+            "active_unit": active_name,
+            "attempted_indices": [
+                attempt.ability_index for attempt in report.attempts
+            ],
+            "activated_indices": list(report.activated_indices),
+            "initial_score": report.initial_expectation.score,
+            "final_score": report.final_expectation.score,
+            "map_expectation_evaluator_injected": True,
+        })
+        return report
 
     def try_non_player_turn_pp_for_better_expectation(
         self,
