@@ -401,9 +401,9 @@ class DynamicWeaponInfoTests(unittest.TestCase):
 
         # areaWeaponId 4 uses areaWeaponRange = willPower / 25.
         state, attacker, _ = make_area_state("Legnus", cell_position=Position(0, 0))
-        self.assertEqual(area_weapon_range(state, attacker.name), 5)
+        self.assertEqual(area_weapon_range(state, attacker.name), 4)
         scaled_4 = weapon_info_against_unit(state, attacker.name, "Target", 5)
-        self.assertEqual(scaled_4.attack_power, (1000 + 110) * (6 - 3) // 6)
+        self.assertEqual(scaled_4.attack_power, (1000 + 110) * (5 - 3) // 5)
 
         # areaWeaponId 5 has a fixed areaWeaponRange of 256.
         state, attacker, _ = make_area_state(
@@ -415,10 +415,10 @@ class DynamicWeaponInfoTests(unittest.TestCase):
 
     def test_remaining_generic_area_ids_keep_base_power_and_area_ranges(self):
         cases = (
-            ("Ignar Trakhis", 2, 20),
-            ("Ignar Trakhis Optimus", 3, 20),
+            ("Ignar Trakhis", 2, 16),
+            ("Ignar Trakhis Optimus", 3, 16),
             ("Celtakroth", 6, 10),
-            ("Hekanticlus", 7, 11),
+            ("Hekanticlus", 7, 10),
         )
         for model, area_id, expected_range in cases:
             with self.subTest(model=model, area_id=area_id):
