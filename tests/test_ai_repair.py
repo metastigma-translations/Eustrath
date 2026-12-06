@@ -488,6 +488,23 @@ class AIRepairExecutionTests(unittest.TestCase):
             for event in state.scene_events
         ))
         self.assertEqual(state.scene_events[-1]["type"], "unit_status_changed")
+        event_types = [event["type"] for event in state.scene_events]
+        self.assertLess(
+            event_types.index("repair_player_pilot_save_requested"),
+            event_types.index("repair_experience_display_requested"),
+        )
+        self.assertLess(
+            event_types.index("repair_experience_display_requested"),
+            event_types.index("repair_will_triggered"),
+        )
+        self.assertLess(
+            event_types.index("repair_will_triggered"),
+            event_types.index("repair_pp_used"),
+        )
+        self.assertLess(
+            event_types.index("repair_pp_used"),
+            event_types.index("unit_status_changed"),
+        )
 
     def test_advanced_repair_unit_receives_full_native_amount(self):
         state = self.make_repair_state(repairer_model="Huben Draknir")
