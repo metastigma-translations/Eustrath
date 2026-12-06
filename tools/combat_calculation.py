@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from tools.runtime_state import Position, RuntimeState
-from tools.unit_movement_stats import active_pp_level
+from tools.unit_movement_stats import active_pp_level, calculate_max_hp
 from tools.unit_info import find_unit_info_for_instance_name
 from tools.pilot_info import find_pilot_info, resolve_pilot_info
 from tools.weapon_info import (
@@ -828,6 +828,152 @@ def calculate_attack_with_weapon(
         native_word_0x10=critical_pre,
         effective_barrier=effective_barrier,
         weapon_flag_0x3c=weapon.flags[0],
+    )
+
+
+# Native Unit.excellentAccuracy / goodAccuracy / poorAccuracy table at
+# VA 0x6b908. Each 12-byte row is three signed-int thresholds; the selector
+# accessors index it by Unit.attackType (0..3).
+UNIT_ATTACK_ACCURACY_THRESHOLDS: tuple[tuple[int, int, int], ...] = (
+    (95, 90, 50),
+    (90, 80, 40),
+    (85, 70, 30),
+    (70, 50, 15),
+)
+
+
+@dataclass(frozen=True)
+class AttackExpectation:
+    """Native Unit.attackExpectationWithWeapon:againstUnit:isCounter: score."""
+
+    attacker_unit_name: str
+    defender_unit_name: str
+    weapon_index: int
+    is_counter: bool
+    calculation: AttackCalculation
+    defender_hp: int
+    attacker_max_hp: int
+    lethal: bool
+    expectation_damage_value: int
+    expectation_hit_chance: int
+    accuracy_multiplier: float
+    score: float
+
+
+def unit_attack_accuracy_thresholds(
+    state: RuntimeState,
+    attacker_unit_name: str,
+) -> tuple[int, int, int]:
+    """Mirror Unit.excellentAccuracy / goodAccuracy / poorAccuracy.
+
+    All three getters index the same native 4 × 3 signed-int table by the
+    attacker's Unit.attackType ivar. The tuple order is excellent, good, poor.
+    """
+    attacker = state.units.get(attacker_unit_name)
+    if attacker is None:
+        raise ValueError(f"attacker unit {attacker_unit_name!r} is not loaded")
+    attack_type = attacker.attack_type
+    if (
+        isinstance(attack_type, bool)
+        or not isinstance(attack_type, int)
+        or not 0 <= attack_type < len(UNIT_ATTACK_ACCURACY_THRESHOLDS)
+    ):
+        raise ValueError(
+            f"unit {attacker_unit_name!r} attackType must be in native table range 0..3"
+        )
+    return UNIT_ATTACK_ACCURACY_THRESHOLDS[attack_type]
+
+
+def attack_expectation_with_weapon(
+    state: RuntimeState,
+    attacker_unit_name: str,
+    defender_unit_name: str,
+    weapon_index: int,
+    field_grid: FieldTypeGrid,
+    *,
+    is_counter: bool = False,
+) -> AttackExpectation:
+    """Mirror Unit.attackExpectationWithWeapon:againstUnit:isCounter: (0x28885).
+
+    It first calls the ordinary AttackCalculation getter
+    calculationWithWeapon:againstUnit: (native counterWeapon = -1). Its
+    expectation multiplier then uses:
+      - normal damage unless it is lethal against defender.hp;
+      - on a lethal hit, normal damage + attacker's maxHP, ×10 for a
+        non-counter attack and ×1 for a counter, with hit chance doubled;
+      - a hit-chance multiplier selected from the attacker's
+        excellent/good/poor accuracy thresholds: 1.5 / 1.2 / 1.0 / 0.5.
+
+    Finally it multiplies (weighted hit chance × accuracy multiplier) by the
+    damage value in binary64, matching the native VFP instruction order.
+    This is a pure score leaf: it does not consume resources or mutate HP.
+    """
+    if type(is_counter) is not bool:
+        raise ValueError("is_counter must be a boolean")
+    attacker = state.units.get(attacker_unit_name)
+    defender = state.units.get(defender_unit_name)
+    if attacker is None:
+        raise ValueError(f"attacker unit {attacker_unit_name!r} is not loaded")
+    if defender is None:
+        raise ValueError(f"defender unit {defender_unit_name!r} is not loaded")
+
+    calculation = calculate_attack_with_weapon(
+        state,
+        attacker_unit_name,
+        defender_unit_name,
+        weapon_index,
+        field_grid,
+        counter_weapon=-1,
+    )
+    defender_hp = defender.current_hp
+    if (
+        isinstance(defender_hp, bool)
+        or not isinstance(defender_hp, int)
+        or not -(1 << 31) <= defender_hp <= (1 << 31) - 1
+    ):
+        raise ValueError(f"defender Unit {defender_unit_name!r} HP is unresolved")
+    attacker_max_hp = _require_int32(
+        calculate_max_hp(state, attacker_unit_name),
+        f"{attacker_unit_name}.maxHP",
+    )
+    thresholds = unit_attack_accuracy_thresholds(state, attacker_unit_name)
+    excellent, good, poor = thresholds
+
+    lethal = defender_hp <= calculation.normal_damage
+    if lethal:
+        damage_value = _signed_int32(
+            calculation.normal_damage + attacker_max_hp
+        )
+        if not is_counter:
+            damage_value = _signed_int32(damage_value * 10)
+        hit_chance = _signed_int32(calculation.hit_chance * 2)
+    else:
+        damage_value = calculation.normal_damage
+        hit_chance = calculation.hit_chance
+
+    if hit_chance >= excellent:
+        accuracy_multiplier = 1.5
+    elif hit_chance >= good:
+        accuracy_multiplier = 1.2
+    elif hit_chance >= poor:
+        accuracy_multiplier = 1.0
+    else:
+        accuracy_multiplier = 0.5
+
+    score = (float(hit_chance) * accuracy_multiplier) * float(damage_value)
+    return AttackExpectation(
+        attacker_unit_name=attacker_unit_name,
+        defender_unit_name=defender_unit_name,
+        weapon_index=weapon_index,
+        is_counter=is_counter,
+        calculation=calculation,
+        defender_hp=defender_hp,
+        attacker_max_hp=attacker_max_hp,
+        lethal=lethal,
+        expectation_damage_value=damage_value,
+        expectation_hit_chance=hit_chance,
+        accuracy_multiplier=accuracy_multiplier,
+        score=score,
     )
 
 
