@@ -351,6 +351,7 @@ class FinishTurnCombatExecutionReport:
 
     branch: FinishTurnCombatBranchReport
     battle_finish: BattleFinishReport | None = None
+    area_attack_finish: AreaAttackFinishReport | None = None
     resource_costs_verified: bool = False
     unsupported_reason: str | None = None
 
@@ -2492,17 +2493,73 @@ class HeadlessScenarioRuntime:
             )
 
         if branch_report.dispatch_selector == "finishAreaAttack":
-            reason = branch_report.unsupported_reason
+            battle = self.state.stage.battle
+            if not isinstance(battle, BattleState):
+                reason = "Arch Thunder finishAreaAttack has no verified Battle resource state"
+                self.state.scene_events.append({
+                    "type": "finish_area_attack_not_dispatched",
+                    "unit": branch_report.active_unit,
+                    "weapon_index": branch_report.weapon_index,
+                    "reason": reason,
+                })
+                return FinishTurnCombatExecutionReport(
+                    branch=branch_report,
+                    resource_costs_verified=False,
+                    unsupported_reason=reason,
+                )
+            if battle.attack_unit != branch_report.active_unit:
+                raise ValueError(
+                    "Battle.attackUnit must be the active Unit selected for finishAreaAttack"
+                )
+            if not battle.primary_weapon_resources_consumed:
+                reason = (
+                    "Arch Thunder primary Unit.usedWeapon: resource step is missing; "
+                    "finishAreaAttack was not dispatched"
+                )
+                self.state.scene_events.append({
+                    "type": "finish_area_attack_not_dispatched",
+                    "unit": branch_report.active_unit,
+                    "weapon_index": branch_report.weapon_index,
+                    "reason": reason,
+                })
+                return FinishTurnCombatExecutionReport(
+                    branch=branch_report,
+                    resource_costs_verified=False,
+                    unsupported_reason=reason,
+                )
+
+            area_report = self.finish_area_attack(document)
+            completed_branch = replace(
+                branch_report,
+                supported_here=area_report.completed,
+                unsupported_reason=area_report.unsupported_reason,
+            )
+            if not area_report.completed:
+                self.state.scene_events.append({
+                    "type": "finish_area_attack_not_completed",
+                    "unit": branch_report.active_unit,
+                    "weapon_index": branch_report.weapon_index,
+                    "reason": area_report.unsupported_reason,
+                })
+                return FinishTurnCombatExecutionReport(
+                    branch=completed_branch,
+                    area_attack_finish=area_report,
+                    resource_costs_verified=True,
+                    unsupported_reason=area_report.unsupported_reason,
+                )
+
             self.state.scene_events.append({
-                "type": "finish_area_attack_not_reconstructed",
+                "type": "finish_area_attack_completed_from_finish_turn",
                 "unit": branch_report.active_unit,
                 "weapon_index": branch_report.weapon_index,
-                "reason": reason,
+                "processed_target_count": len(area_report.processed_targets),
+                "experience": area_report.total_experience_before_pilot,
+                "stopped_for_game_over": area_report.stopped_for_game_over,
             })
             return FinishTurnCombatExecutionReport(
-                branch=branch_report,
-                resource_costs_verified=False,
-                unsupported_reason=reason,
+                branch=completed_branch,
+                area_attack_finish=area_report,
+                resource_costs_verified=True,
             )
 
         battle = self.state.stage.battle
