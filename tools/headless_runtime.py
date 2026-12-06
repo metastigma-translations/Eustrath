@@ -4688,10 +4688,11 @@ class HeadlessScenarioRuntime:
         4. Read Unit.areaWeaponIndex; require a nonnegative slot and
            Unit.isWeaponAvailable:index distance:0 moved:NO isCounter:NO.
         5. Call aimAreaAttackByAI:target:nil. Only a selected aim point
-           reaches areaAttackByAI:isEvent:NO damage:0.
-        6. The existing area_attack(...) composition queues native target
-           results, consumes resources once, sets didAttack and signals the
-           turn condition. runNonPlayerTurn then returns early.
+           reaches the distinct areaAttackByAI:isEvent:NO damage:0 wrapper.
+        6. That wrapper requests the area scene, re-reads areaWeaponIndex,
+           runs genericAreaAttackByUnit and consumes Unit.usedWeapon: once.
+        7. The outer runNonPlayerTurn caller then sets didAttack, signals
+           turnFinishedCondition and returns early.
 
         Any false gate leaves the callback at the explicit continuation
         boundary. Ordinary single-target selection, movement, defend fallback
@@ -4878,19 +4879,48 @@ class HeadlessScenarioRuntime:
                 "deterministic per-target attack rolls are required after a successful AI area aim"
             )
 
-        # This is the native areaAttackByAI:isEvent:NO damage:0 call. The
-        # existing method performs the entire caller/resource/signal sequence.
-        attack_report = self.area_attack(field_grid, rolls_by_target)
+        # runNonPlayerTurn writes GameStage.activeWeapon before entering
+        # the distinct areaAttackByAI wrapper.
+        stage.active_weapon = area_selection.weapon_index
+        self.state.scene_events.append({
+            "type": "non_player_turn_active_weapon_set",
+            "method": "GameStage.activeWeapon",
+            "unit": active_name,
+            "weapon_index": area_selection.weapon_index,
+        })
+        attack_report = self.execute_area_attack_by_ai(
+            field_grid,
+            rolls_by_target,
+            aim_selection=aim_selection,
+        )
+
+        # didAttack and the turn-finished signal belong to the outer
+        # runNonPlayerTurn callback, after areaAttackByAI returns.
+        did_attack_before = stage.did_attack
+        stage.did_attack = True
+        self.state.scene_events.append({
+            "type": "ai_area_attack_did_attack_set",
+            "method": "GameStage.didAttack",
+            "before": did_attack_before,
+            "after": True,
+            "source": "GameStage.runNonPlayerTurn",
+        })
+        stage.turn_finished_condition_signaled = True
+        self.state.scene_events.append({
+            "type": "native_condition_signaled",
+            "method": "signalTurnFinished",
+            "condition": "turnFinishedCondition",
+            "predicate": True,
+            "source": "GameStage.runNonPlayerTurn",
+        })
         self.state.scene_events.append({
             "type": "non_player_turn_area_attack_completed",
             "method": "areaAttackByAI:isEvent:damage:",
             "unit": active_name,
             "weapon_index": attack_report.weapon_index,
             "area_weapon_id": attack_report.area_weapon_id,
-            "did_attack": self.state.stage.did_attack is True,
-            "turn_finished_condition_signaled": (
-                self.state.stage.turn_finished_condition_signaled
-            ),
+            "did_attack": stage.did_attack is True,
+            "turn_finished_condition_signaled": stage.turn_finished_condition_signaled,
             "callback_returned_early": True,
         })
         return NonPlayerTurnAreaAttackBranchReport(
