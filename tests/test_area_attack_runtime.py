@@ -65,6 +65,117 @@ class AreaAttackRuntimeTests(unittest.TestCase):
             native_word_0x2c=17,
         )
 
+    def test_native_check_game_over_requires_live_ally_luke_and_is_monotonic(self):
+        runtime = HeadlessScenarioRuntime()
+        runtime.state.stage.is_game_over = False
+
+        enemy_luke = runtime.state.unit("Enemy Luke")
+        enemy_luke.pilot_name = "Enemy Pilot"
+        runtime.state.pilot("Enemy Pilot").pilot_id = 1
+        runtime.state.pilot("Enemy Pilot").faction = 1
+
+        ally_non_luke = runtime.state.unit("Ally Non-Luke")
+        ally_non_luke.pilot_name = "Ally Pilot"
+        runtime.state.pilot("Ally Pilot").pilot_id = 2
+        runtime.state.pilot("Ally Pilot").faction = 0
+
+        unpiloted = runtime.state.unit("Unpiloted")
+        unpiloted.pilot_name = None
+
+        runtime.state.stage.live_units[:] = [
+            enemy_luke.name, ally_non_luke.name, unpiloted.name
+        ]
+        self.assertFalse(runtime.check_game_over())
+        self.assertFalse(runtime.state.stage.is_game_over)
+
+        ally_luke = runtime.state.unit("Ally Luke")
+        ally_luke.pilot_name = "Luke Pilot"
+        runtime.state.pilot("Luke Pilot").pilot_id = 1
+        runtime.state.pilot("Luke Pilot").faction = 0
+        runtime.state.stage.live_units.append(ally_luke.name)
+
+        self.assertTrue(runtime.check_game_over())
+        self.assertTrue(runtime.state.stage.is_game_over)
+
+        runtime.state.stage.live_units[:] = [enemy_luke.name]
+        self.assertTrue(runtime.check_game_over())
+        self.assertTrue(runtime.state.stage.is_game_over)
+
+    def test_check_game_over_runs_at_collect_destroyed_even_without_event_matches(self):
+        runtime = HeadlessScenarioRuntime()
+        unit = runtime.state.unit("Luke")
+        pilot = runtime.state.pilot("Luke Pilot")
+        unit.pilot_name = pilot.name
+        pilot.pilot_id = 1
+        pilot.faction = 0
+        runtime.state.stage.live_units[:] = [unit.name]
+
+        self.assertEqual(runtime.collect_destroyed_events(), [])
+        self.assertTrue(runtime.state.stage.is_game_over)
+        self.assertEqual(
+            runtime.state.scene_events[-1]["method"],
+            "checkGameOver",
+        )
+
+    def test_process_kill_flush_checks_game_over_before_crash_and_killed_removal(self):
+        runtime, attacker, target, _attacker_pilot, target_pilot = self.make_runtime()
+        target_pilot.faction = 0
+        target_pilot.pilot_id = 1
+        document = parse_scenario("<begin 1>\\n<end 1>\\n", "game-over-kill.txt")
+        self.assertFalse(runtime.state.stage.is_game_over)
+
+        report = runtime.process_kill_with_subject_object(
+            document, attacker.name, target.name
+        )
+
+        self.assertTrue(report.pre_kill_flush.completed)
+        self.assertTrue(runtime.state.stage.is_game_over)
+        self.assertNotIn(target.name, runtime.state.stage.live_units)
+        check_index = next(
+            i for i, event in enumerate(runtime.state.scene_events)
+            if event.get("type") == "game_over_checked"
+            and event.get("matched_unit") == target.name
+        )
+        crash_index = next(
+            i for i, event in enumerate(runtime.state.scene_events)
+            if event.get("type") == "unit_crash_animation_requested"
+            and event.get("unit") == target.name
+        )
+        self.assertLess(check_index, crash_index)
+
+    def test_finish_area_attack_uses_native_game_over_check_from_pre_kill_flush(self):
+        runtime, attacker, target, attacker_pilot, target_pilot = self.make_runtime()
+        runtime.state.stage.is_game_over = False
+        target.current_hp = 50
+        target_pilot.faction = 1
+
+        # A separate surviving live Ally Pilot with native pilotId 1 is the
+        # checkGameOver trigger; the target being killed is not that Pilot.
+        luke = runtime.state.unit("Mission Luke")
+        luke.pilot_name = "Mission Luke Pilot"
+        runtime.state.pilot(luke.pilot_name).pilot_id = 1
+        runtime.state.pilot(luke.pilot_name).faction = 0
+        runtime.state.stage.live_units.append(luke.name)
+
+        first = make_area_attack_result_record(
+            target.name,
+            self.result(damage=100, hit=True, critical=True, destroyed=True, experience=70),
+        )
+        second = make_area_attack_result_record(
+            target.name,
+            self.result(damage=1, hit=True, critical=False, destroyed=False, experience=90),
+        )
+        runtime.state.stage.area_attack_results.extend((first, second))
+        document = parse_scenario("<begin 1>\\n<end 1>\\n", "area-native-game-over.txt")
+
+        report = runtime.finish_area_attack(document)
+
+        self.assertTrue(runtime.state.stage.is_game_over)
+        self.assertTrue(report.stopped_for_game_over)
+        self.assertEqual(len(report.processed_targets), 1)
+        self.assertEqual(report.total_experience_before_pilot, 70)
+        self.assertEqual(runtime.state.stage.area_attack_results, [])
+
     def test_queue_area_result_keeps_exact_immutable_snapshot(self):
         runtime, _attacker, target, _pilot, _target_pilot = self.make_runtime()
         result = self.result(damage=25, experience=44)
