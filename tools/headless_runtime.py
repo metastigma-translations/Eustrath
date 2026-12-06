@@ -17,6 +17,7 @@ try:
     from tools.attack_result import (apply_battle_scene_results, BattleSceneResultsApplication, adjusted_hp, PilotExperienceApplication, prepare_pilot_experience_gain, commit_pilot_experience_gain)
     from tools.attack_result import attack_result_with_weapon, area_attack_result_with_weapon
     from tools.combat_calculation import ArchThunderTargetSelection, select_arch_thunder_targets
+    from tools.event_attack_movement import EventAttackCellSelection, EventAttackMovementExecution, select_event_attack_cell
     from tools.scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
     from tools.scenario_semantics import build_scenario_plan, semantic_command
     from tools.if_conditions import evaluate_condition
@@ -46,6 +47,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from attack_result import (apply_battle_scene_results, BattleSceneResultsApplication, adjusted_hp, PilotExperienceApplication, prepare_pilot_experience_gain, commit_pilot_experience_gain)
     from attack_result import attack_result_with_weapon, area_attack_result_with_weapon
     from combat_calculation import ArchThunderTargetSelection, select_arch_thunder_targets
+    from event_attack_movement import EventAttackCellSelection, EventAttackMovementExecution, select_event_attack_cell
     from scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
     from scenario_semantics import build_scenario_plan, semantic_command
     from if_conditions import evaluate_condition
@@ -1550,6 +1552,8 @@ class HeadlessScenarioRuntime:
         self,
         unit_name: str,
         waypoints: list[Position | tuple[int, int] | list[int]],
+        *,
+        require_map_membership: bool = True,
     ) -> list[Position]:
         """Apply logical positions for an already-resolved map movement path.
 
@@ -1565,7 +1569,7 @@ class HeadlessScenarioRuntime:
             raise ValueError(f"movement unit {unit_name!r} is not loaded")
         # GameStage.unit:moveToCell: gates on Map.includesUnit:, which checks
         # Map.unitList, not GameStage.liveUnits.
-        if unit_name not in self.state.stage.map_units:
+        if require_map_membership and unit_name not in self.state.stage.map_units:
             return []
 
         resolved: list[Position] = []
@@ -1613,14 +1617,16 @@ class HeadlessScenarioRuntime:
         unit = self.state.units.get(unit_name)
         if unit is None:
             raise ValueError(f"movement unit {unit_name!r} is not loaded")
-        if unit_name not in self.state.stage.map_units:
+        if require_map_membership and unit_name not in self.state.stage.map_units:
             return []
         if unit.cell_position is None:
             raise ValueError(f"movement unit {unit_name!r} has no starting cellPosition")
         waypoints = reconstruct_backpointer_path(
             backpointers, width, height, unit.cell_position, destination
         )
-        return self.apply_resolved_movement_path(unit_name, waypoints)
+        return self.apply_resolved_movement_path(
+            unit_name, waypoints, require_map_membership=require_map_membership
+        )
 
     def calculate_unit_mobility_map(
         self,
@@ -1671,6 +1677,197 @@ class HeadlessScenarioRuntime:
             unit_placed=unit_placed,
         )
 
+    def move_unit_for_event_attack(
+        self,
+        attacker_unit_name: str,
+        opponent_unit_name: str,
+        weapon_index: int,
+    ) -> EventAttackMovementExecution:
+        """Run the recovered Map.moveUnitForEventAttackBy:opponent:weapon: path.
+
+        The original Map method copies the selected Unit.weaponInfo: record,
+        reads its own inclusive minimum/maximum distance (WeaponInfo +0x08 /
+        +0x0c), and returns immediately when the current Manhattan distance
+        is already inside that interval. Otherwise it calls
+        preparePathFindingForUnit:, builds a mobility map with mobility 10000
+        and Unit.movementType, scans unoccupied target-centred Manhattan
+        rings, then calls Map.moveUnit:toCell: for the best point.
+
+        Only the extracted Tianerx Optimus weapon table is currently known.
+        This is a callable event-movement leaf; it does not create an event
+        Battle, calculate damage, or dispatch the scenario #attack command.
+        """
+        attacker = self.state.units.get(attacker_unit_name)
+        opponent = self.state.units.get(opponent_unit_name)
+        if attacker is None:
+            raise ValueError(f"event-attack attacker Unit {attacker_unit_name!r} is not loaded")
+        if opponent is None:
+            raise ValueError(f"event-attack opponent Unit {opponent_unit_name!r} is not loaded")
+        if attacker.cell_position is None:
+            raise ValueError(f"event-attack attacker Unit {attacker_unit_name!r} has no cellPosition")
+        if opponent.cell_position is None:
+            raise ValueError(f"event-attack opponent Unit {opponent_unit_name!r} has no cellPosition")
+        if isinstance(weapon_index, bool) or not isinstance(weapon_index, int):
+            raise ValueError("event-attack weapon index must be an integer")
+        if attacker.weapon_info_set != "tianerx_optimus":
+            raise ValueError(
+                f"event-attack weapon table for {attacker_unit_name!r} is not reconstructed; "
+                "only tianerx_optimus is supported"
+            )
+        if attacker.num_weapons != len(OPTIMUS_TIANERX_WEAPONS):
+            raise ValueError(
+                f"event-attack Unit {attacker_unit_name!r} weapon count disagrees with Optimus table"
+            )
+        if not 0 <= weapon_index < attacker.num_weapons:
+            raise ValueError(
+                f"event-attack weapon index {weapon_index} is outside native range "
+                f"0..{attacker.num_weapons - 1}"
+            )
+
+        # Map.moveUnitForEventAttackBy:opponent:weapon: sends Unit.weaponInfo:
+        # and reads the returned struct directly; it does not ask for the
+        # target-adjusted weaponInfo:againstUnit: copy.
+        weapon = OPTIMUS_TIANERX_WEAPONS[weapon_index]
+        if len(weapon.values) < 3:
+            raise ValueError(f"native WeaponInfo for {weapon.name!r} is incomplete")
+        minimum_range = weapon.values[1]
+        maximum_range = weapon.values[2]
+        if (
+            isinstance(minimum_range, bool) or not isinstance(minimum_range, int)
+            or isinstance(maximum_range, bool) or not isinstance(maximum_range, int)
+            or minimum_range < 0 or maximum_range < minimum_range
+        ):
+            raise ValueError(f"native WeaponInfo range for {weapon.name!r} is invalid")
+        if minimum_range == 0:
+            raise ValueError(
+                f"event-area weapon {weapon.name!r} requires the separate generic event-area path"
+            )
+
+        attacker_position = attacker.cell_position
+        opponent_position = opponent.cell_position
+        current_distance = (
+            abs(attacker_position.x - opponent_position.x)
+            + abs(attacker_position.y - opponent_position.y)
+        )
+        if minimum_range <= current_distance <= maximum_range:
+            selection = EventAttackCellSelection(
+                destination=attacker_position,
+                already_in_range=True,
+                found_candidate=False,
+                remaining_mobility=0,
+                scanned_candidates=0,
+            )
+            execution = EventAttackMovementExecution(
+                selection=selection,
+                waypoints=(),
+                movement_applied=False,
+            )
+            self.state.scene_events.append({
+                "type": "event_attack_movement_skipped",
+                "method": "Map.moveUnitForEventAttackBy:opponent:weapon:",
+                "attacker": attacker_unit_name,
+                "opponent": opponent_unit_name,
+                "weapon_index": weapon_index,
+                "weapon_name": weapon.name,
+                "current_distance": current_distance,
+                "minimum_range": minimum_range,
+                "maximum_range": maximum_range,
+                "reason": "attacker is already within selected weapon range",
+            })
+            return execution
+
+        grid = self._load_current_map_grid()
+        positions: list[Position] = []
+        for map_unit_name in self.state.stage.map_units:
+            map_unit = self.state.units.get(map_unit_name)
+            if map_unit is None:
+                raise ValueError(f"Map.unitList entry {map_unit_name!r} has no UnitState")
+            if map_unit.cell_position is None:
+                raise ValueError(f"Map.unitList unit {map_unit_name!r} has no cellPosition")
+            positions.append(map_unit.cell_position)
+
+        # preparePathFindingForUnit: rebuilds unitPlaced from Map.unitList.
+        # The event-move selector itself does not gate on Map.includesUnit:;
+        # it initializes pathfinding from the supplied attacker regardless.
+        unit_placed = build_unit_placement_grid(
+            grid.width, grid.height, positions
+        )
+        movement_type = calculate_movement_type(self.state, attacker_unit_name)
+        mobility_map = build_mobility_map(
+            grid.field_types,
+            grid.width,
+            grid.height,
+            attacker_position,
+            mobility=10000,
+            movement_type=movement_type,
+            unit_placed=unit_placed,
+        )
+        selection = select_event_attack_cell(
+            attacker_position,
+            opponent_position,
+            minimum_range,
+            maximum_range,
+            mobility_map,
+            unit_placed,
+        )
+
+        waypoints: tuple[Position, ...] = ()
+        movement_applied = False
+        failure_reason = None
+        if selection.found_candidate:
+            moved = self.apply_mobility_map_path(
+                attacker_unit_name,
+                mobility_map,
+                selection.destination,
+                require_map_membership=False,
+            )
+            waypoints = tuple(moved)
+            movement_applied = attacker.cell_position == selection.destination
+            if not movement_applied:
+                failure_reason = "selected cell had no reconstructable path"
+        else:
+            # The native method presents an alert when no candidate has a
+            # positive cellMobility score, then falls through with its output
+            # point still initialized to the attacker's starting position.
+            failure_reason = "no reachable unoccupied cell within selected weapon range"
+
+        execution = EventAttackMovementExecution(
+            selection=selection,
+            waypoints=waypoints,
+            movement_applied=movement_applied,
+            failure_reason=failure_reason,
+        )
+        self.state.scene_events.append({
+            "type": "event_attack_movement_processed",
+            "method": "Map.moveUnitForEventAttackBy:opponent:weapon:",
+            "attacker": attacker_unit_name,
+            "opponent": opponent_unit_name,
+            "weapon_index": weapon_index,
+            "weapon_name": weapon.name,
+            "minimum_range": minimum_range,
+            "maximum_range": maximum_range,
+            "mobility_argument": 10000,
+            "movement_type": movement_type,
+            "start": {"x": attacker_position.x, "y": attacker_position.y},
+            "destination": {
+                "x": selection.destination.x,
+                "y": selection.destination.y,
+            },
+            "already_in_range": selection.already_in_range,
+            "found_candidate": selection.found_candidate,
+            "remaining_mobility": selection.remaining_mobility,
+            "scanned_candidates": selection.scanned_candidates,
+            "waypoints": [
+                {"x": point.x, "y": point.y} for point in waypoints
+            ],
+            "movement_applied": movement_applied,
+            "failure_reason": failure_reason,
+            "visual_animation_simulated": False,
+            "move_sound_simulated": False,
+            "native_alert_requested": not selection.found_candidate,
+        })
+        return execution
+
     def calculate_unit_movement_stats(self, unit_name: str) -> tuple[int, int]:
         """Return native (Unit.mobility, Unit.movementType) values."""
         return calculate_unit_movement_stats(self.state, unit_name)
@@ -1686,6 +1883,8 @@ class HeadlessScenarioRuntime:
         unit_name: str,
         mobility_map: MobilityMap,
         destination: Position | tuple[int, int] | list[int],
+        *,
+        require_map_membership: bool = True,
     ) -> list[Position]:
         """Apply a destination route only when the native mobility map reached it."""
         unit = self.state.units.get(unit_name)
