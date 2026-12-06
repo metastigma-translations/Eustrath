@@ -3,9 +3,13 @@ from __future__ import annotations
 import unittest
 
 from tools.ai_repair import (
+    apply_game_stage_repair,
     prepare_ai_repair_selection,
     select_ai_repair_action,
 )
+from tools.headless_runtime import HeadlessScenarioRuntime
+from tools.pilot_info import resolve_pilot_info
+from tools.unit_movement_stats import calculate_max_hp
 from tools.mobility_map import MobilityMap
 from tools.runtime_state import PilotState, Position, RuntimeState, UnitState
 
@@ -390,6 +394,164 @@ class AIRepairSelectionTests(unittest.TestCase):
                 mobility,
                 self.occupancy(origin, target),
             )
+
+
+
+
+class AIRepairExecutionTests(unittest.TestCase):
+    def make_repair_state(
+        self,
+        *,
+        repairer_model: str = "Scout",
+        active_level: int = 2,
+        active_faction: int = 0,
+        target_level: int = 1,
+        target_hp: int = 500,
+    ) -> RuntimeState:
+        state = RuntimeState()
+        active = UnitState(
+            name="Repairer",
+            unit_info_name=repairer_model,
+            current_hp=1000,
+            min_hp=0,
+            current_energy=100,
+            pilot_name="Evelin",
+            cell_position=Position(1, 1),
+            move_pattern=1,
+            repair_module=1,
+        )
+        target = UnitState(
+            name="Wounded",
+            unit_info_name="Legnus",
+            current_hp=target_hp,
+            min_hp=0,
+            current_energy=100,
+            pilot_name="Luke",
+            cell_position=Position(2, 1),
+        )
+        active_pilot = PilotState(
+            name="Evelin",
+            level=active_level,
+            experience=0,
+            faction=active_faction,
+            will_power_change=7,
+        )
+        resolve_pilot_info(active_pilot)
+        active_pilot.faction = active_faction
+        flags = list(active_pilot.pp_flags)
+        flags[6] = 1
+        flags[5] = 1
+        active_pilot.pp_flags = tuple(flags)
+        target_pilot = PilotState(
+            name="Luke",
+            level=target_level,
+            experience=0,
+            faction=active_faction,
+        )
+        resolve_pilot_info(target_pilot)
+        target_pilot.faction = active_faction
+        state.units[active.name] = active
+        state.units[target.name] = target
+        state.pilots[active_pilot.name] = active_pilot
+        state.pilots[target_pilot.name] = target_pilot
+        state.stage.active_unit = active.name
+        state.stage.map_units[:] = [active.name, target.name]
+        return state
+
+    def test_game_stage_repair_uses_half_amount_and_awards_native_repairs(self):
+        state = self.make_repair_state()
+        target_max_hp = calculate_max_hp(state, "Wounded")
+        base_amount = 2 * 40 + target_max_hp // 10
+        expected_amount = (base_amount + 1) // 2
+
+        report = apply_game_stage_repair(state, "Wounded")
+
+        self.assertEqual(report.repair_amount, expected_amount)
+        self.assertFalse(report.advanced_repair_unit)
+        self.assertEqual(report.hp_restored, expected_amount)
+        self.assertEqual(state.units["Wounded"].current_hp, 500 + expected_amount)
+        self.assertTrue(state.stage.did_repair)
+        self.assertEqual(report.experience_base, expected_amount // 5)
+        self.assertEqual(
+            report.experience_gain,
+            max(10, (expected_amount // 5) // 2),
+        )
+        self.assertEqual(report.will_power_change_before, 7)
+        self.assertEqual(report.will_power_change_after, 9)
+        self.assertEqual(report.pp_used_indices, (6,))
+        self.assertEqual(state.pilots["Evelin"].pp_flags[6], 0)
+        self.assertEqual(state.pilots["Evelin"].pp_flags[5], 1)
+        self.assertTrue(any(
+            event["type"] == "repair_aiming_requested"
+            for event in state.scene_events
+        ))
+        self.assertEqual(state.scene_events[-1]["type"], "unit_status_changed")
+
+    def test_advanced_repair_unit_receives_full_native_amount(self):
+        state = self.make_repair_state(repairer_model="Huben Draknir")
+        target_max_hp = calculate_max_hp(state, "Wounded")
+        expected_amount = 2 * 40 + target_max_hp // 10
+
+        report = apply_game_stage_repair(state, "Wounded")
+
+        self.assertTrue(report.advanced_repair_unit)
+        self.assertEqual(report.repair_amount, expected_amount)
+        self.assertEqual(report.hp_restored, expected_amount)
+
+    def test_repair_without_ally_pilot_does_not_award_exp_will_or_repair_pp(self):
+        state = self.make_repair_state(active_faction=1)
+        flags_before = state.pilots["Evelin"].pp_flags
+
+        report = apply_game_stage_repair(state, "Wounded")
+
+        self.assertGreater(report.hp_restored, 0)
+        self.assertIsNone(report.experience_gain)
+        self.assertIsNone(report.will_power_change_before)
+        self.assertEqual(report.pp_used_indices, ())
+        self.assertEqual(state.pilots["Evelin"].will_power_change, 7)
+        self.assertEqual(state.pilots["Evelin"].pp_flags, flags_before)
+        self.assertTrue(state.stage.did_repair)
+
+    def test_full_hp_target_still_sets_did_repair_but_does_not_consume_repair_pp(self):
+        state = self.make_repair_state(target_hp=calculate_max_hp(
+            self.make_repair_state(), "Wounded"
+        ))
+        flags_before = state.pilots["Evelin"].pp_flags
+
+        report = apply_game_stage_repair(state, "Wounded")
+
+        self.assertEqual(report.hp_restored, 0)
+        self.assertTrue(state.stage.did_repair)
+        self.assertIsNone(report.experience_gain)
+        self.assertEqual(report.pp_used_indices, ())
+        self.assertEqual(state.pilots["Evelin"].pp_flags, flags_before)
+
+    def test_map_repair_by_ai_composes_selection_movement_and_repair(self):
+        state = self.make_repair_state(
+            active_level=0,
+            active_faction=1,
+            target_hp=100,
+        )
+        # The target is adjacent, so native Map.repairByAI: keeps the actor at
+        # its current cell and proceeds directly to GameStage.repairUnit:.
+        runtime = HeadlessScenarioRuntime(state)
+        result = runtime.execute_map_repair_by_ai(
+            [0] * 49,
+            7,
+            7,
+            terrain_costs={0: (1, 1, 1)},
+        )
+
+        self.assertTrue(result.repaired)
+        self.assertEqual(result.selection.repair_unit_name, "Wounded")
+        self.assertFalse(result.selection.move_required)
+        self.assertEqual(result.movement_path, ())
+        self.assertEqual(result.repair.repair_unit_name, "Wounded")
+        self.assertTrue(state.stage.did_repair)
+        self.assertEqual(
+            state.scene_events[-1]["type"],
+            "map_repair_by_ai_completed",
+        )
 
 
 if __name__ == "__main__":
