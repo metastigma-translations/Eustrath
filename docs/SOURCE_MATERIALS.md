@@ -33,6 +33,15 @@ A string-table inspection of this exact binary confirms Objective-C names releva
 - `-[Unit weaponInfo:againstUnit:]`
 - `-[Unit(Battle) attackResultWithWeapon:againstUnit:damage:]`
 
+
+The 2026-12-06 per-target generic event-area disassembly checkpoint further verifies these implementation addresses and call order (IMP values retain the Thumb bit; disassembly labels are even-aligned):
+
+- `GameStage.eventAttackBy:opponent:withAreaWeapon:damage:`: IMP `0x1d40d`, disassembly starts `0x1d40c`; calls the attacker's `attackResultWithWeapon:againstUnit:damage:`, then branches on hit.
+- Hit branch: `GameStage.dismissFormationOfUnit:` (IMP `0x1b47d`), target `Unit.showHitEffectWithDamage:isCritical:` (IMP `0x10d35`), target `Unit.adjustHP:` (IMP `0xf0c1`) with signed negated damage, and `GameStage.crashUnit:` when AttackResult.destroyed is set.
+- Miss branch: target `Unit.showEvadeEffect` (IMP `0x10da9`). Both hit and evade presentation methods contain native wait calls; the headless runtime records requests only.
+- `Unit.adjustHP:` calls `adjustedHP:` and stores its return value into currentHP. The generic event-area per-target consumer does not call `Battle.applyAttackResult:by:target:` and does not create a Battle.
+
+These are selector/caller facts from the verified Mach-O, not proof that generic WeaponInfo/AttackResult tables are complete.
 The string table confirms selector presence, not the semantics of each implementation. Those semantics must continue to be established from ARMv7 disassembly and call-site evidence.
 
 ## Mandatory continuation procedure
