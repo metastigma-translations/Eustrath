@@ -415,6 +415,7 @@ class DynamicWeaponInfoTests(unittest.TestCase):
 
     def test_remaining_generic_area_ids_keep_base_power_and_area_ranges(self):
         cases = (
+            ("Super Huben Draknir", 1, 5),
             ("Ignar Trakhis", 2, 16),
             ("Ignar Trakhis Optimus", 3, 16),
             ("Celtakroth", 6, 10),
