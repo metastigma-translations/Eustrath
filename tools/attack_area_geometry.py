@@ -1,0 +1,185 @@
+"""Binary-confirmed geometry for Unit.massAttackAreaWithAimPoint:.
+
+This module models only the native AttackArea cell-membership predicates and
+area-ID to class switch. It does not choose aim points, calculate area reach,
+enumerate live Units, or apply event damage.
+"""
+from __future__ import annotations
+
+import math
+import struct
+from dataclasses import dataclass
+
+from tools.runtime_state import Position
+
+
+@dataclass(frozen=True)
+class NativeAreaShape:
+    area_weapon_id: int
+    class_name: str
+
+
+# From the ARMv7 TBB at Unit.massAttackAreaWithAimPoint: (0xe8f1).
+# ID 0 is CircularAttackArea but GameStage.aimAreaAttackBy:target: rejects it;
+# it belongs to the dedicated Arch Thunder path.
+_AREA_SHAPES = {
+    0: "CircularAttackArea",
+    1: "BlazeSpoutAttackArea",
+    2: "LinearAttackArea",
+    3: "CircularAttackArea",
+    4: "BigBangAttackArea",
+    5: "CircularAttackArea",
+    6: "CircularAttackArea",
+}
+
+
+def _int32(value: object, label: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{label} must be a signed 32-bit integer")
+    if not -(1 << 31) <= value <= (1 << 31) - 1:
+        raise ValueError(f"{label} must fit a signed 32-bit integer")
+    return value
+
+
+def _position(value: object, label: str) -> Position:
+    if not isinstance(value, Position):
+        raise ValueError(f"{label} must be a Position")
+    _int32(value.x, f"{label}.x")
+    _int32(value.y, f"{label}.y")
+    return value
+
+
+def _f32(value: float) -> float:
+    return struct.unpack("<f", struct.pack("<f", value))[0]
+
+
+def _roundf(value: float) -> int:
+    """C roundf: nearest integer, halfway cases away from zero."""
+    return math.floor(value + 0.5) if value >= 0.0 else math.ceil(value - 0.5)
+
+
+def resolve_mass_attack_area_shape(area_weapon_id: int) -> NativeAreaShape:
+    """Resolve the native area class for IDs 0..6; ID 7 / larger returns nil.
+
+    The ID-to-class mapping is taken from Unit.massAttackAreaWithAimPoint:'s
+    ARMv7 TBB and its four Objective-C class references at 0x7b2f0..0x7b2fc.
+    """
+    area_weapon_id = _int32(area_weapon_id, "area_weapon_id")
+    class_name = _AREA_SHAPES.get(area_weapon_id)
+    if class_name is None:
+        raise ValueError(f"native mass attack area is nil for areaWeaponId {area_weapon_id}")
+    return NativeAreaShape(area_weapon_id, class_name)
+
+
+def _distance(first: Position, second: Position) -> int:
+    return abs(first.x - second.x) + abs(first.y - second.y)
+
+
+def _linear_contains(origin: Position, aim: Position, reach: int, cell: Position) -> bool:
+    dx = cell.x - origin.x
+    dy = cell.y - origin.y
+    aim_dx = aim.x - origin.x
+    aim_dy = aim.y - origin.y
+
+    distance = abs(dx) + abs(dy)
+    if distance == 0 or distance > reach:
+        return False
+
+    # Native axis-aligned special cases also enforce the forward half-line.
+    if aim_dx == 0:
+        return dx == 0 and dy * aim_dy > 0
+    if aim_dy == 0:
+        return dy == 0 and dx * aim_dx > 0
+
+    # Reject cells behind the aim vector before rasterizing the finite-width
+    # one-cell line. The ARM code uses signed products for these two gates.
+    if dx * aim_dx < 0 or dy * aim_dy < 0:
+        return False
+
+    abs_dx = abs(dx)
+    abs_dy = abs(dy)
+    if abs_dx >= abs_dy:
+        # Thumb VFP sequence: single-precision division, double-precision
+        # (major +/- 0.5) multiplication, conversion to float, then roundf.
+        ratio = _f32(aim_dy / aim_dx)
+        sign = 1 if aim_dx > 0 else -1
+        lower = _roundf(_f32((abs_dx - 0.5) * ratio * sign))
+        upper = _roundf(_f32((abs_dx + 0.5) * ratio * sign))
+        return min(lower, upper) <= dy <= max(lower, upper)
+
+    ratio = _f32(aim_dx / aim_dy)
+    sign = 1 if aim_dy > 0 else -1
+    lower = _roundf(_f32((abs_dy - 0.5) * ratio * sign))
+    upper = _roundf(_f32((abs_dy + 0.5) * ratio * sign))
+    return min(lower, upper) <= dx <= max(lower, upper)
+
+
+def _blaze_spout_contains(origin: Position, aim: Position, reach: int, cell: Position) -> bool:
+    dx = cell.x - origin.x
+    dy = cell.y - origin.y
+    distance = abs(dx) + abs(dy)
+    if distance == 0 or distance > reach:
+        return False
+
+    # calcBounds stores atan2(aimY-originY, aimX-originX) and derives
+    # spread = 25 degrees - abs(fmod(angle + 2pi, pi/2) - pi/4) / 8.
+    # Constants below are the exact ARMv7 single-precision literals.
+    angle = _f32(math.atan2(aim.y - origin.y, aim.x - origin.x))
+    two_pi = _f32(6.2831854820251465)
+    half_pi = _f32(1.5707963267948966)
+    quarter_pi = _f32(0.7853981852531433)
+    base_spread = _f32(0.4363323152065277)
+    shifted = _f32(angle + two_pi)
+    quadrant = _f32(math.fmod(shifted, half_pi))
+    spread = _f32(base_spread - abs(_f32(quadrant - quarter_pi)) * 0.125)
+
+    cell_angle = _f32(math.atan2(dy, dx))
+    delta = cell_angle - angle
+    while delta > math.pi:
+        delta -= 2.0 * math.pi
+    while delta < -math.pi:
+        delta += 2.0 * math.pi
+    return abs(delta) <= spread
+
+
+def can_attack_cell(
+    area_weapon_id: int,
+    attack_position: Position,
+    aim_point: Position,
+    reach: int,
+    cell: Position,
+) -> bool:
+    """Mirror the concrete AttackArea.canAttackCell: predicate for a cell.
+
+    Circular reach is Manhattan distance <= reach. Linear uses the native
+    signed-forward test and half-cell raster bounds. BigBang is the union of
+    two three-cell-wide cardinal arms, clipped by reach. BlazeSpout uses the
+    native direction angle, direction-dependent angular spread and Manhattan
+    reach. The bounding rectangles computed by the native classes are only a
+    broad-phase filter and are not needed to decide membership once these
+    exact predicates are applied.
+    """
+    shape = resolve_mass_attack_area_shape(area_weapon_id)
+    origin = _position(attack_position, "attack_position")
+    aim = _position(aim_point, "aim_point")
+    target = _position(cell, "cell")
+    reach = _int32(reach, "reach")
+    if reach < 0:
+        raise ValueError("reach must be non-negative")
+
+    if shape.class_name == "CircularAttackArea":
+        return _distance(origin, target) <= reach
+    if shape.class_name == "LinearAttackArea":
+        return _linear_contains(origin, aim, reach, target)
+    if shape.class_name == "BigBangAttackArea":
+        dx = target.x - origin.x
+        dy = target.y - origin.y
+        if dx == 0 and dy == 0:
+            return False
+        return (
+            (-1 <= dx <= 1 and -reach <= dy <= reach)
+            or (-1 <= dy <= 1 and -reach <= dx <= reach)
+        )
+    if shape.class_name == "BlazeSpoutAttackArea":
+        return _blaze_spout_contains(origin, aim, reach, target)
+    raise AssertionError(f"unhandled native area class {shape.class_name}")
