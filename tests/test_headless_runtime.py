@@ -2111,6 +2111,9 @@ class TurnResultPresentationRuntimeTests(unittest.TestCase):
         runtime = HeadlessScenarioRuntime()
         pilot = runtime.state.pilot(pilot_name)
         resolve_pilot_info(pilot)
+        # This presentation fixture is not testing GameStage.checkGameOver.
+        # Mark its Luke instance as enemy so it cannot satisfy ally + pilotId 1.
+        pilot.faction = 1
         pilot.will_power = will_power
         pilot.will_power_change = pending
         unit = runtime.state.unit(f"Unit-{pilot_name}")
