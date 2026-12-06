@@ -49,6 +49,17 @@ class AttackResultAdjustment:
     native_word_0x20: int
 
 
+@dataclass(frozen=True)
+class EventAttackDamageReport:
+    """Native damage: argument branch for Unit.attackResultWithWeapon:againstUnit:damage:."""
+
+    branch: str
+    damage_argument: int | None
+    forced_damage: int | None = None
+    force_destroy_die_roll: int | None = None
+    adjustment: AttackResultAdjustment | None = None
+
+
 def adjust_attack_result_to_damage(
     state: RuntimeState,
     defender_unit_name: str,
@@ -103,6 +114,72 @@ def adjust_attack_result_to_damage(
         destroyed=destroyed,
         native_word_0x20=native_word_0x20,
     )
+
+
+def apply_event_attack_damage_argument(
+    state: RuntimeState,
+    defender_unit_name: str,
+    result: AttackResult,
+    damage_argument: int | None,
+    *,
+    force_destroy_die_roll: int | None = None,
+) -> EventAttackDamageReport:
+    """Mirror the damage-object branches in Unit.attackResultWithWeapon:againstUnit:damage:.
+
+    The scenario's historical $hit token is passed as the selector's damage:
+    object. A positive integer replaces calculated damage; zero and negative
+    values other than -1 leave the calculated result untouched. The -1
+    sentinel requests forced destruction when the calculated result did not
+    already destroy the target:
+        forcedDamage = result.damage + result.hp + 200 + DLRollDice(100)
+
+    The random die is injected for deterministic replay. It is not consumed
+    when the result is already destroyed or when the argument selects no
+    override branch. Only the result record is changed; live Unit HP/resources,
+    event dispatch and the event-Battle lifecycle remain separate operations.
+    """
+    if damage_argument is None:
+        return EventAttackDamageReport("calculated", None)
+
+    damage_value = _require_int32(damage_argument, "event attack damage argument")
+    if damage_value > 0:
+        adjustment = adjust_attack_result_to_damage(
+            state, defender_unit_name, result, damage_value
+        )
+        return EventAttackDamageReport(
+            "positive_override", damage_value, adjustment=adjustment
+        )
+
+    if damage_value == -1:
+        if not isinstance(result.destroyed, bool):
+            raise ValueError("AttackResult.destroyed must be known for the -1 damage sentinel")
+        if result.destroyed:
+            return EventAttackDamageReport("already_destroyed", damage_value)
+        die_roll = _require_int32(
+            force_destroy_die_roll, "DLRollDice(100) force-destroy die roll"
+        )
+        if not 0 <= die_roll < 100:
+            raise ValueError("DLRollDice(100) force-destroy die roll must be in 0..99")
+        base_damage = _require_int32(result.damage, "AttackResult.damage")
+        base_hp = _require_int32(result.hp, "AttackResult.hp")
+        forced_damage = _signed_int32(
+            _signed_int32(base_damage + base_hp) + 200 + die_roll
+        )
+        if forced_damage <= 0:
+            raise ValueError("native -1 force-damage expression did not produce positive damage")
+        adjustment = adjust_attack_result_to_damage(
+            state, defender_unit_name, result, forced_damage
+        )
+        return EventAttackDamageReport(
+            "force_destroy",
+            damage_value,
+            forced_damage=forced_damage,
+            force_destroy_die_roll=die_roll,
+            adjustment=adjustment,
+        )
+
+    # Zero and all other negative values bypass both native adjustment paths.
+    return EventAttackDamageReport("calculated", damage_value)
 
 
 def _trunc_div(value: int, divisor: int) -> int:
