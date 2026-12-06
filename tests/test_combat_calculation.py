@@ -381,7 +381,7 @@ class DynamicWeaponInfoTests(unittest.TestCase):
             state.units[model] = attacker
             state.pilots["Pilot"] = PilotState(
                 name="Pilot", ability=PilotAbility(), level=11,
-                will_power=will_power, pp_levels=(0,) * 15, pp_flags=(0,) * 15,
+                will_power=100, pp_levels=(0,) * 15, pp_flags=(0,) * 15,
             )
             defender = UnitState(
                 name="Target", unit_info_name="Inishiard",
