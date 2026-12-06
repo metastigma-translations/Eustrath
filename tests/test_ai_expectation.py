@@ -5,6 +5,7 @@ import unittest
 from tools.ai_expectation import (
     NativeBattleExpectation,
     try_activate_pp_for_better_expectation,
+    evaluate_native_defensive_pp_sequence,
 )
 from tools.runtime_state import PilotState, Position, RuntimeState, UnitState
 from tools.pilot_info import resolve_pilot_info
@@ -207,6 +208,109 @@ class NativeBattleExpectationLayoutTests(unittest.TestCase):
             with self.subTest(length=len(raw)):
                 with self.assertRaisesRegex(ValueError, "28 bytes"):
                     NativeBattleExpectation.from_native_bytes(raw)
+
+
+class NativeDefensivePPSequenceTests(NativeAIPPExpectationTests):
+    def test_pp9_success_short_circuits_pp10_and_pp12(self):
+        state, unit, pilot = self.make_state()
+        baseline = NativeBattleExpectation(4.0)
+        seen = []
+
+        def evaluate(candidate_state, _unit):
+            flags = candidate_state.pilots[pilot.name].temp_pp_flags
+            active = tuple(i for i, flag in enumerate(flags) if flag)
+            seen.append(active)
+            return NativeBattleExpectation(5.0 if active == (9,) else 0.0)
+
+        report = evaluate_native_defensive_pp_sequence(
+            state, unit.name, baseline, evaluate
+        )
+
+        self.assertEqual(tuple(a.ability_index for a in report.attempts), (9,))
+        self.assertEqual(report.activated_indices, (9,))
+        self.assertEqual(report.final_expectation.score, 5.0)
+        self.assertEqual(seen, [(9,)])
+        self.assertEqual(pilot.pp_flags[9], 1)
+        self.assertEqual(pilot.pp_flags[10], 0)
+        self.assertEqual(pilot.pp_flags[12], 0)
+        self.assertEqual(pilot.temp_pp_flags, (0,) * 15)
+
+    def test_pp10_improvement_becomes_baseline_for_following_pp12_probe(self):
+        state, unit, pilot = self.make_state(will_power=150)
+        baseline = NativeBattleExpectation(4.0)
+        seen = []
+
+        def evaluate(candidate_state, _unit):
+            p = candidate_state.pilots[pilot.name]
+            active = tuple(i for i, flag in enumerate(p.temp_pp_flags) if flag)
+            seen.append((active, tuple(i for i, flag in enumerate(p.pp_flags) if flag)))
+            if active == (9,):
+                return NativeBattleExpectation(3.0)
+            if active == (10,):
+                return NativeBattleExpectation(6.0)
+            if active == (12,):
+                return NativeBattleExpectation(5.5)
+            self.fail(f"unexpected temporary PP state: {active}")
+
+        report = evaluate_native_defensive_pp_sequence(
+            state, unit.name, baseline, evaluate
+        )
+
+        self.assertEqual(tuple(a.ability_index for a in report.attempts), (9, 10, 12))
+        self.assertEqual(report.activated_indices, (10,))
+        self.assertEqual(report.final_expectation.score, 6.0)
+        self.assertEqual(
+            seen,
+            [
+                ((9,), (9,)),
+                ((10,), (10,)),
+                ((12,), (10, 12)),
+            ],
+        )
+        self.assertEqual(pilot.pp_flags[9], 0)
+        self.assertEqual(pilot.pp_flags[10], 1)
+        self.assertEqual(pilot.pp_flags[12], 0)
+        self.assertEqual(pilot.temp_pp_flags, (0,) * 15)
+
+    def test_pp12_can_improve_after_pp9_and_pp10_do_not(self):
+        state, unit, pilot = self.make_state(will_power=160)
+        baseline = NativeBattleExpectation(4.0)
+
+        def evaluate(candidate_state, _unit):
+            temp_flags = candidate_state.pilots[pilot.name].temp_pp_flags
+            active = next(i for i, flag in enumerate(temp_flags) if flag)
+            return NativeBattleExpectation({
+                9: 2.0,
+                10: 3.0,
+                12: 7.0,
+            }[active])
+
+        report = evaluate_native_defensive_pp_sequence(
+            state, unit.name, baseline, evaluate
+        )
+
+        self.assertEqual(tuple(a.ability_index for a in report.attempts), (9, 10, 12))
+        self.assertEqual(report.activated_indices, (12,))
+        self.assertEqual(report.final_expectation.score, 7.0)
+        self.assertEqual(pilot.pp_flags[12], 1)
+        self.assertEqual(pilot.pp_flags[9], 0)
+        self.assertEqual(pilot.pp_flags[10], 0)
+        self.assertEqual(pilot.temp_pp_flags, (0,) * 15)
+
+    def test_pp12_uses_strict_will_threshold_125(self):
+        state, unit, pilot = self.make_state(will_power=125)
+        baseline = NativeBattleExpectation(4.0)
+
+        report = evaluate_native_defensive_pp_sequence(
+            state, unit.name, baseline,
+            lambda *_: NativeBattleExpectation(3.0),
+        )
+
+        self.assertEqual(tuple(a.ability_index for a in report.attempts), (9, 10, 12))
+        self.assertFalse(report.attempts[2].will_gate_passed)
+        self.assertEqual(report.activated_indices, ())
+        self.assertEqual(pilot.pp_flags, (0,) * 15)
+        self.assertEqual(pilot.temp_pp_flags, (0,) * 15)
 
 
 if __name__ == "__main__":
