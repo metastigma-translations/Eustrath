@@ -121,7 +121,7 @@ class AreaAttackRuntimeTests(unittest.TestCase):
         runtime, attacker, target, _attacker_pilot, target_pilot = self.make_runtime()
         target_pilot.faction = 0
         target_pilot.pilot_id = 1
-        document = parse_scenario("<begin 1>\\n<end 1>\\n", "game-over-kill.txt")
+        document = parse_scenario("<begin 1>\n<end 1>\n", "game-over-kill.txt")
         self.assertFalse(runtime.state.stage.is_game_over)
 
         report = runtime.process_kill_with_subject_object(
@@ -166,7 +166,7 @@ class AreaAttackRuntimeTests(unittest.TestCase):
             self.result(damage=1, hit=True, critical=False, destroyed=False, experience=90),
         )
         runtime.state.stage.area_attack_results.extend((first, second))
-        document = parse_scenario("<begin 1>\\n<end 1>\\n", "area-native-game-over.txt")
+        document = parse_scenario("<begin 1>\n<end 1>\n", "area-native-game-over.txt")
 
         report = runtime.finish_area_attack(document)
 
