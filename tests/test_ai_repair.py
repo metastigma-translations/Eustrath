@@ -130,6 +130,33 @@ class AIRepairSelectionTests(unittest.TestCase):
             1,
         )
 
+    def test_left_neighbor_wins_four_way_tie(self):
+        origin = Position(5, 5)
+        target = Position(3, 3)
+        state = self.make_state(
+            active_position=origin,
+            candidates=(("Legnus-1", target, 1400, 1),),
+        )
+        mobility = self.make_map(
+            {
+                (2, 3): 7,
+                (4, 3): 7,
+                (3, 2): 7,
+                (3, 4): 7,
+            },
+            start=origin,
+        )
+
+        result = select_ai_repair_action(
+            state,
+            mobility,
+            self.occupancy(origin, target),
+        )
+
+        self.assertIsNotNone(result)
+        assert result is not None
+        self.assertEqual(result.destination, Position(2, 3))
+
     def test_exactly_half_health_is_not_repairable(self):
         target = Position(3, 3)
         origin = Position(5, 5)
