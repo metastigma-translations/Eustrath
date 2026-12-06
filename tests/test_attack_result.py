@@ -214,7 +214,7 @@ class EventAttackDamageArgumentTests(unittest.TestCase):
         self.assertEqual(self.result_snapshot(result), before)
 
         result = self.make_result()
-        with self.assertRaisesRegex(ValueError, "die roll must be known"):
+        with self.assertRaisesRegex(ValueError, "die roll must be a known integer"):
             apply_event_attack_damage_argument(state, defender.name, result, -1)
         self.assertEqual(self.result_snapshot(result), (
             100, 900, False, None, 5, True, False
