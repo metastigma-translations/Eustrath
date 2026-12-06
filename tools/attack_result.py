@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from tools.runtime_state import AttackResult, RuntimeState
+from tools.runtime_state import AttackResult, Position, RuntimeState
 from tools.combat_calculation import AttackCalculation, calculate_attack_with_weapon
 from tools.pilot_info import find_pilot_info, pilot_pp_level
 from tools.unit_info import find_unit_info_for_instance_name
