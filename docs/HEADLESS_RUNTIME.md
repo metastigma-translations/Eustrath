@@ -693,3 +693,16 @@ Deterministic randomness is explicit: pass an `EventAttackRolls` value keyed by 
 Five focused tests cover a surviving event Battle and its touch/finish tail, positive damage override, injected `$hit(-1)` destruction and kill processing, missing-roll atomic failure, and fail-closed area-weapon separation. The paired CI suite contains **493 tests** and passes `python -m compileall -q tools tests`.
 
 Scope remains limited: other Unit WeaponInfo tables are not extracted; Arch Thunder / generic event-area event attacks are still a separate unsupported path; player/AI turn callbacks, actual UI/animation/audio, blocking waits and a complete mission remain outstanding. Event Battle completion is not routed through ordinary `Battle.finishBattle` or the active-turn Arch Thunder `GameStage.areaAttack` path.
+
+
+### Native scripted generic event-area route — recovered, not yet implemented
+
+The ARMv7 control flow for an area-weapon scenario #attack is now distinguished from both the ordinary event-Battle route and the active-turn Arch Thunder route:
+
+1. GameStage.eventAttackBy:opponent:weapon:damage: (0x1d555) classifies the selected slot with Unit.isAreaWeapon:. For an area weapon it calls aimAreaAttackBy:target: (0x1e17d), then areaAttackByAI:isEvent:damage: (0x178bd) with isEvent = YES, sets didAttack, and signals the event user-touch condition. It does not create an ordinary event Battle.
+2. aimAreaAttackBy:target: rejects areaWeaponId == 0; generic event-area IDs 1–3 are distinct from Arch Thunder's ID 0. It builds the Unit-specific shape via massAttackAreaWithAimPoint: and uses gainOfAreaAttack: to select an aim point before setting GameStage.attackArea.
+3. areaAttackByAI:isEvent:damage: obtains Unit.areaWeaponIndex, requests the area-attack presentation, calls genericAreaAttackByUnit:weapon:isEvent:damage: (0x1d27d), then consumes Unit.usedWeapon: once.
+4. The generic enumerator snapshots liveUnits, skips the attacker, checks each candidate's cellPosition against the current attack area, and preserves live-unit order. With isEvent = YES, it dispatches each eligible target to eventAttackBy:opponent:withAreaWeapon:damage: (0x1d40d); the non-event path instead uses attackWithAreaWeaponBy:opponent:.
+5. The per-target event method builds the target-specific AttackResult with attackResultWithWeapon:againstUnit:damage:. On a hit it requests formation dismissal and hit effects, applies negative damage through adjustHP:, and calls crashUnit: for a destroyed target; on a miss it requests showEvadeEffect. This is direct per-target event processing, not a Battle scene.
+
+This call graph is binary-confirmed, but the branch remains fail-closed in the headless runtime. The missing pieces are the exact aim-point search/tie rules, all attack-area shape geometry (CircularAttackArea, LinearAttackArea, BlazeSpoutAttackArea, BigBangAttackArea and their canAttackCell: methods), event per-target result and destroy side effects, and non-Optimus WeaponInfo tables. Do not route generic event-area weapons through the active-turn Arch Thunder producer/consumer or the ordinary event-Battle implementation.
