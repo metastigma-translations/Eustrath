@@ -420,6 +420,7 @@ class AIRepairExecutionTests(unittest.TestCase):
             pilot_name="Evelin",
             cell_position=active_position,
             move_pattern=1,
+            attack_type=1,
             repair_module=1,
         )
         target = UnitState(
@@ -600,6 +601,87 @@ class AIRepairExecutionTests(unittest.TestCase):
             state.scene_events[-1]["type"],
             "map_repair_by_ai_completed",
         )
+
+    def test_run_non_player_turn_repair_branch_signals_and_returns_after_success(self):
+        state = self.make_repair_state(active_faction=1, target_hp=100)
+        runtime = HeadlessScenarioRuntime(state)
+
+        result = runtime.execute_non_player_turn_repair_branch(
+            [0] * 49,
+            7,
+            7,
+            terrain_costs={0: (1, 1, 1)},
+        )
+
+        self.assertTrue(result.can_repair)
+        self.assertIsNotNone(result.repair_execution)
+        self.assertTrue(result.repair_execution.repaired)
+        self.assertTrue(result.turn_finished_condition_signaled)
+        self.assertTrue(result.callback_returned_early)
+        self.assertFalse(result.ai_policy_continues)
+        self.assertTrue(state.stage.did_repair)
+        self.assertTrue(state.stage.turn_finished_condition_signaled)
+        event_types = [event["type"] for event in state.scene_events]
+        self.assertLess(
+            event_types.index("non_player_turn_repair_gate_evaluated"),
+            event_types.index("map_repair_by_ai_completed"),
+        )
+        self.assertLess(
+            event_types.index("map_repair_by_ai_completed"),
+            event_types.index("native_condition_signaled"),
+        )
+        signal = state.scene_events[-1]
+        self.assertEqual(signal["method"], "signalTurnFinished")
+        self.assertEqual(signal["source"], "GameStage.runNonPlayerTurn")
+
+    def test_run_non_player_turn_repair_branch_skips_map_when_module_is_absent(self):
+        state = self.make_repair_state(active_faction=1, target_hp=100)
+        state.units["Repairer"].repair_module = 0
+        hp_before = state.units["Wounded"].current_hp
+        runtime = HeadlessScenarioRuntime(state)
+
+        result = runtime.execute_non_player_turn_repair_branch(
+            [0] * 49,
+            7,
+            7,
+            terrain_costs={0: (1, 1, 1)},
+        )
+
+        self.assertFalse(result.can_repair)
+        self.assertIsNone(result.repair_execution)
+        self.assertFalse(result.turn_finished_condition_signaled)
+        self.assertFalse(result.callback_returned_early)
+        self.assertTrue(result.ai_policy_continues)
+        self.assertFalse(state.stage.turn_finished_condition_signaled)
+        self.assertEqual(state.units["Wounded"].current_hp, hp_before)
+        event_types = [event["type"] for event in state.scene_events]
+        self.assertIn("non_player_turn_repair_gate_evaluated", event_types)
+        self.assertNotIn("map_repair_by_ai_no_target", event_types)
+        self.assertNotIn("map_repair_by_ai_completed", event_types)
+        self.assertNotIn("native_condition_signaled", event_types)
+
+    def test_run_non_player_turn_repair_branch_continues_when_no_ally_needs_repair(self):
+        state = self.make_repair_state(active_faction=1)
+        state.units["Wounded"].current_hp = calculate_max_hp(state, "Wounded")
+        runtime = HeadlessScenarioRuntime(state)
+
+        result = runtime.execute_non_player_turn_repair_branch(
+            [0] * 49,
+            7,
+            7,
+            terrain_costs={0: (1, 1, 1)},
+        )
+
+        self.assertTrue(result.can_repair)
+        self.assertIsNotNone(result.repair_execution)
+        self.assertFalse(result.repair_execution.repaired)
+        self.assertFalse(result.turn_finished_condition_signaled)
+        self.assertFalse(result.callback_returned_early)
+        self.assertTrue(result.ai_policy_continues)
+        self.assertFalse(state.stage.turn_finished_condition_signaled)
+        event_types = [event["type"] for event in state.scene_events]
+        self.assertIn("map_repair_by_ai_no_target", event_types)
+        self.assertNotIn("native_condition_signaled", event_types)
 
 
 if __name__ == "__main__":
