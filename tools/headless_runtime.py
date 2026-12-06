@@ -1617,16 +1617,14 @@ class HeadlessScenarioRuntime:
         unit = self.state.units.get(unit_name)
         if unit is None:
             raise ValueError(f"movement unit {unit_name!r} is not loaded")
-        if require_map_membership and unit_name not in self.state.stage.map_units:
+        if unit_name not in self.state.stage.map_units:
             return []
         if unit.cell_position is None:
             raise ValueError(f"movement unit {unit_name!r} has no starting cellPosition")
         waypoints = reconstruct_backpointer_path(
             backpointers, width, height, unit.cell_position, destination
         )
-        return self.apply_resolved_movement_path(
-            unit_name, waypoints, require_map_membership=require_map_membership
-        )
+        return self.apply_resolved_movement_path(unit_name, waypoints)
 
     def calculate_unit_mobility_map(
         self,
@@ -1890,7 +1888,7 @@ class HeadlessScenarioRuntime:
         unit = self.state.units.get(unit_name)
         if unit is None:
             raise ValueError(f"movement unit {unit_name!r} is not loaded")
-        if unit_name not in self.state.stage.map_units:
+        if require_map_membership and unit_name not in self.state.stage.map_units:
             return []
         if unit.cell_position is None:
             raise ValueError(f"movement unit {unit_name!r} has no starting cellPosition")
@@ -1917,7 +1915,9 @@ class HeadlessScenarioRuntime:
             unit.cell_position,
             target,
         )
-        return self.apply_resolved_movement_path(unit_name, waypoints)
+        return self.apply_resolved_movement_path(
+            unit_name, waypoints, require_map_membership=require_map_membership
+        )
 
     def collect_moved_events_for_active_unit(self) -> list[dict[str, object]]:
         """Mirror the finishTurn moved-collector input for the active Unit.
