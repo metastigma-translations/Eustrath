@@ -23,7 +23,7 @@ Formula: sum(`stage weight × stage completion`). Round the final result to the 
 
 ### Why Stage 2 is 61.3%, not the raw checklist ratio
 
-The roadmap currently has 62 of 68 Stage 2 checkboxes complete (about 91.2%). That is useful task tracking, but it overstates completion of the game core because checklist entries are not equal in size and do not prove that the systems work together as a playable mission.
+The roadmap currently has 64 of 70 Stage 2 checkboxes complete (about 91.4%). That is useful task tracking, but it overstates completion of the game core because checklist entries are not equal in size and do not prove that the systems work together as a playable mission.
 
 The Stage 2 estimate uses these functional work areas:
 
