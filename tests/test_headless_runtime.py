@@ -2766,5 +2766,105 @@ class PrimaryBattleAttackCompositionTests(unittest.TestCase):
         )
 
 
+class EventAttackFinishTests(unittest.TestCase):
+    def make_runtime(self, *, destroyed: bool):
+        runtime = HeadlessScenarioRuntime()
+        attacker = UnitState(name="Attacker")
+        defender = UnitState(name="Defender", stored_item="Fire Jewel")
+        runtime.state.units[attacker.name] = attacker
+        runtime.state.units[defender.name] = defender
+        runtime.state.stage.live_units[:] = [attacker.name, defender.name]
+        runtime.state.stage.map_units[:] = [attacker.name, defender.name]
+        runtime.state.stage.did_attack = False
+        runtime.state.stage.battle = BattleState(
+            attack_unit=attacker.name,
+            attack_weapon=0,
+            opponent_unit=defender.name,
+            counter_weapon=-1,
+            attack_result=AttackResult(
+                damage=1200 if destroyed else 120,
+                hp=0 if destroyed else 880,
+                experience=0,
+                level=0,
+                hit=True,
+                critical=False,
+                destroyed=destroyed,
+            ),
+            counter_result=AttackResult(damage=-1),
+            is_event=True,
+        )
+        runtime.prepare_waiting_user_touch()
+        runtime.signal_user_touch()
+        document = parse_scenario(
+            "<begin 1>\\n<end 1>\\n", "event-attack-finish.txt"
+        )
+        return runtime, document, attacker, defender
+
+    def test_surviving_event_attack_only_checks_game_over_and_clears_battle(self):
+        runtime, document, attacker, defender = self.make_runtime(destroyed=False)
+        battle = runtime.state.stage.battle
+        hp_before = defender.current_hp
+        did_attack_before = runtime.state.stage.did_attack
+
+        report = runtime.finish_event_attack(document)
+
+        self.assertIsNotNone(report)
+        self.assertFalse(report.destroyed)
+        self.assertIsNone(report.kill_event)
+        self.assertIsNone(runtime.state.stage.battle)
+        self.assertTrue(report.battle_cleared)
+        self.assertEqual(defender.current_hp, hp_before)
+        self.assertEqual(runtime.state.stage.live_units, [attacker.name, defender.name])
+        self.assertEqual(runtime.state.stage.did_attack, did_attack_before)
+        self.assertFalse(runtime.state.stage.is_game_over)
+        self.assertTrue(any(
+            event.get("method") == "finishEventAttack"
+            for event in runtime.state.scene_events
+        ))
+        self.assertIsNotNone(battle)
+
+    def test_destroyed_event_attack_runs_crash_kill_transition_before_clearing_battle(self):
+        runtime, document, attacker, defender = self.make_runtime(destroyed=True)
+        runtime.state.units[attacker.name].stored_item = None
+        runtime.state.stage.battle.attack_result.destroyed = True
+
+        report = runtime.finish_event_attack(document)
+
+        self.assertIsNotNone(report)
+        self.assertTrue(report.destroyed)
+        self.assertIsNotNone(report.kill_event)
+        self.assertTrue(report.kill_event.completed)
+        self.assertEqual(report.kill_event.returned_item_name, "Fire Jewel")
+        self.assertEqual(runtime.state.stage.destroyed_units, [defender.name])
+        self.assertNotIn(defender.name, runtime.state.stage.live_units)
+        self.assertNotIn(defender.name, runtime.state.stage.map_units)
+        self.assertNotIn("Fire Jewel", runtime.state.stage.temp_item_bag)
+        self.assertIsNone(runtime.state.stage.battle)
+        event_types = [event["type"] for event in runtime.state.scene_events]
+        self.assertIn("unit_crash_animation_requested", event_types)
+        self.assertIn("event_attack_finished", event_types)
+
+    def test_finish_event_attack_waits_for_user_touch(self):
+        runtime, document, _attacker, _defender = self.make_runtime(destroyed=False)
+        runtime.state.stage.user_touch_condition_signaled = False
+        battle = runtime.state.stage.battle
+
+        report = runtime.finish_event_attack(document)
+
+        self.assertIsNone(report)
+        self.assertIs(runtime.state.stage.battle, battle)
+
+    def test_finish_event_attack_rejects_regular_battle_without_mutation(self):
+        runtime, document, _attacker, _defender = self.make_runtime(destroyed=False)
+        runtime.state.stage.battle.is_event = False
+        battle = runtime.state.stage.battle
+
+        with self.assertRaisesRegex(ValueError, "Battle.isEvent"):
+            runtime.finish_event_attack(document)
+
+        self.assertIs(runtime.state.stage.battle, battle)
+        self.assertFalse(runtime.state.stage.destroyed_units)
+
+
 if __name__ == "__main__":
     unittest.main()
