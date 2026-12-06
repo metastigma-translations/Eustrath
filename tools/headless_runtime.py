@@ -528,6 +528,19 @@ class EventAreaAttackCommandReport:
 
 
 @dataclass(frozen=True)
+class NonPlayerTurnRepairBranchReport:
+    """Verified early-repair branch reached from GameStage.runNonPlayerTurn."""
+
+    pp_report: NonPlayerTurnPPReport
+    active_unit_name: str
+    can_repair: bool
+    repair_execution: AIRepairExecution | None
+    turn_finished_condition_signaled: bool
+    callback_returned_early: bool
+    ai_policy_continues: bool
+
+
+@dataclass(frozen=True)
 class EventAttackCommandReport:
     """Composed ordinary Tianerx Optimus scripted event-attack setup."""
 
@@ -4388,6 +4401,103 @@ class HeadlessScenarioRuntime:
             selection=selection,
             movement_path=movement_path,
             repair=repair,
+        )
+
+    def execute_non_player_turn_repair_branch(
+        self,
+        terrain_types: list[int] | tuple[int, ...],
+        width: int,
+        height: int,
+        *,
+        terrain_costs: Mapping[int, tuple[int, ...] | list[int]] | None = None,
+        random_nibbles: tuple[int, ...] = (),
+    ) -> NonPlayerTurnRepairBranchReport:
+        """Execute the PP prefix and the verified early repair branch of runNonPlayerTurn.
+
+        ARMv7 order after the PP activation prefix:
+        1. Ask activeUnit.canRepair (the nonzero repair-module ivar).
+        2. Only when true, call Map.repairByAI: with activeUnit.
+        3. If Map.repairByAI: returns YES, call signalTurnFinished and return.
+        4. If the gate is false or no repair target exists, continue into the
+           still-unimplemented remainder of the native AI decision callback.
+
+        This deliberately stops at that next-policy boundary; it does not
+        guess movement/attack/defend choices when the repair branch declines.
+        """
+        stage = self.state.stage
+        if type(stage.turn_finished_condition_signaled) is not bool:
+            raise ValueError("GameStage turnFinishedCondition state is unresolved")
+        if stage.turn_finished_condition_signaled:
+            raise ValueError("runNonPlayerTurn repair branch requires an unsignaled turn condition")
+
+        active_name = stage.active_unit
+        if not isinstance(active_name, str) or not active_name:
+            raise ValueError("GameStage.activeUnit is unknown during runNonPlayerTurn")
+        active_unit = self.state.units.get(active_name)
+        if active_unit is None:
+            raise ValueError(f"active Unit {active_name!r} is not loaded")
+        repair_module = active_unit.repair_module
+        if isinstance(repair_module, bool) or not isinstance(repair_module, int):
+            raise ValueError(f"active Unit {active_name!r} repair-module ivar is unresolved")
+
+        # Native PP13/PP8 randomness is consumed before Unit.canRepair is read.
+        pp_report = self.prepare_non_player_turn_pp_activations(
+            random_nibbles=random_nibbles,
+        )
+        can_repair = repair_module != 0
+        self.state.scene_events.append({
+            "type": "non_player_turn_repair_gate_evaluated",
+            "method": "Unit.canRepair",
+            "unit": active_name,
+            "repair_module": repair_module,
+            "returned": can_repair,
+        })
+        if not can_repair:
+            return NonPlayerTurnRepairBranchReport(
+                pp_report=pp_report,
+                active_unit_name=active_name,
+                can_repair=False,
+                repair_execution=None,
+                turn_finished_condition_signaled=False,
+                callback_returned_early=False,
+                ai_policy_continues=True,
+            )
+
+        repair_execution = self.execute_map_repair_by_ai(
+            terrain_types,
+            width,
+            height,
+            terrain_costs=terrain_costs,
+        )
+        if not repair_execution.repaired:
+            return NonPlayerTurnRepairBranchReport(
+                pp_report=pp_report,
+                active_unit_name=active_name,
+                can_repair=True,
+                repair_execution=repair_execution,
+                turn_finished_condition_signaled=False,
+                callback_returned_early=False,
+                ai_policy_continues=True,
+            )
+
+        # Map.repairByAI: returned YES. Native runNonPlayerTurn branches to
+        # its shared signalTurnFinished call and returns immediately here.
+        stage.turn_finished_condition_signaled = True
+        self.state.scene_events.append({
+            "type": "native_condition_signaled",
+            "method": "signalTurnFinished",
+            "condition": "turnFinishedCondition",
+            "predicate": True,
+            "source": "GameStage.runNonPlayerTurn",
+        })
+        return NonPlayerTurnRepairBranchReport(
+            pp_report=pp_report,
+            active_unit_name=active_name,
+            can_repair=True,
+            repair_execution=repair_execution,
+            turn_finished_condition_signaled=True,
+            callback_returned_early=True,
+            ai_policy_continues=False,
         )
 
     def prepare_active_unit_turn(
