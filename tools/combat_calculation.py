@@ -909,7 +909,7 @@ class ArchThunderRanges:
     will_power: int
     aim_range: int
     attack_range: int
-    area_weapon_range: int
+    aim_plus_attack_range: int
 
 
 @dataclass(frozen=True)
@@ -1002,7 +1002,7 @@ def arch_thunder_ranges(
         will_power=will_power,
         aim_range=aim_range,
         attack_range=attack_range,
-        area_weapon_range=area_range,
+        aim_plus_attack_range=area_range,
     )
 
 
