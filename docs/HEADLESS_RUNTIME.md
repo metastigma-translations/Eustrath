@@ -658,4 +658,18 @@ Eight focused tests cover inclusive boundaries, multiple ranges, gap-enclosing u
 - A candidate must be inside Map bounds and have `unitPlaced[index] == 0`. Its score is `cellMobility[index]`; the best point changes only when that score is strictly greater than the current best. Therefore ties preserve the first candidate in native scan order.
 - The output point initially equals the attacker's current cell. If no unoccupied in-bounds candidate has positive remaining mobility, the search reports failure and leaves that default point unchanged.
 
-Eight focused tests cover already-in-range early return, radii/bounds, scan order and corner tie behavior, occupancy, unreachable candidates, and invalid input. This is a pure selection leaf. It is not yet wired to `HeadlessScenarioRuntime`, the native `Map.moveUnit:toCell:` state transition, or ScriptInterpreter's `#attack` command.
+Eight focused selector tests cover already-in-range early return, radii/bounds, scan order and corner tie behavior, occupancy, unreachable candidates, and invalid input. The selector is now composed by `HeadlessScenarioRuntime.move_unit_for_event_attack(...)` for the extracted Tianerx Optimus table and connected to the logical `Map.moveUnit:toCell:` path. The full ScriptInterpreter `#attack` command and subsequent ordinary event-Battle sequence remain unconnected.
+
+
+### Runtime composition of the native event-attack movement pre-step
+
+`HeadlessScenarioRuntime.move_unit_for_event_attack(attacker, opponent, weapon_index)` now composes the recovered movement caller for the extracted Tianerx Optimus WeaponInfo table:
+
+1. It reads the selected weapon's static `Unit.weaponInfo:` value record, using `+0x08` / `+0x0c` as inclusive min/max distance. It deliberately does not use `weaponInfo:againstUnit:` or the separate all-weapon `Unit.attackRangeAfterMove:` union.
+2. It returns before loading map data when the current Manhattan distance is already within that selected weapon's range.
+3. Otherwise it loads the original stage `.fd` grid, rebuilds `unitPlaced` from the native `Map.unitList`, derives the attacker's `Unit.movementType`, and calls the existing mobility builder with native mobility argument `10000`.
+4. It passes the resulting `cellMobility` grid and occupancy bytes to `select_event_attack_cell(...)`. A selected point is routed through `reconstruct_backpointer_path` and applied as the logical `Map.moveUnit:toCell:` / `Unit.setCellPosition:` sequence. Visual animation and sound remain unrendered.
+5. The direct Map method is not given the separate `GameStage.unit:moveToCell:` / `Map.includesUnit:` membership gate used by scenario `#move`. No `didMove` flag or `moved` event is fabricated for this internal event-Battle repositioning.
+6. If no candidate has positive remaining mobility, the start point is preserved and a headless native-alert request is recorded. Area weapons fail closed into their separate generic event-area path.
+
+Five runtime tests cover the chosen movement path and 10000 score origin, already-in-range early exit without map I/O, no-candidate failure, direct Map movement without the GameStage membership gate, and unsupported weapon tables / indices. The combined suite now has 488 passing tests. This composes only the movement pre-step; `ScriptInterpreter.attackCommand` still does not dispatch `GameStage.unitAttack`, create the ordinary event Battle, or execute the later `finishEventAttack` tail end-to-end.
