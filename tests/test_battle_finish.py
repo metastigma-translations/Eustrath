@@ -4,6 +4,7 @@ import unittest
 
 from tools.battle_finish import (
     PILOT_WILL_DELTAS,
+    apply_area_attack_will_adjustment,
     apply_battle_finish_will_adjustments,
     pilot_will_delta,
 )
@@ -235,6 +236,83 @@ class BattleFinishWillTests(unittest.TestCase):
         )
         self.assertEqual(report.primary.applications[0].will_power_change_after, -0x80000000)
         self.assertEqual(attacker.will_power_change, -0x80000000)
+
+
+
+class AreaAttackWillAdjustmentTests(unittest.TestCase):
+    def make_state(self):
+        state = RuntimeState()
+        attacker = UnitState(name="Attacker", faction=0, pilot_name="Pilot A")
+        target = UnitState(name="Target", faction=1, pilot_name="Pilot B")
+        state.units[attacker.name] = attacker
+        state.units[target.name] = target
+        state.stage.live_units[:] = ["Attacker", "Target"]
+        state.pilots["Pilot A"] = PilotState(
+            name="Pilot A", pilot_id=0, faction=0, will_power_change=0
+        )
+        state.pilots["Pilot B"] = PilotState(
+            name="Pilot B", pilot_id=1, faction=1, will_power_change=0
+        )
+        return state
+
+    def test_area_hit_applies_single_direction_attack_and_target_will(self):
+        state = self.make_state()
+        result = AttackResult(damage=100, hit=True, critical=False, destroyed=False)
+        report = apply_area_attack_will_adjustment(
+            state, "Attacker", "Target", result
+        )
+        self.assertEqual(report.side, "area")
+        self.assertFalse(report.destroyed)
+        self.assertEqual(
+            [x.trigger_index for x in report.applications],
+            [1, 5],
+        )
+        self.assertEqual(
+            state.pilots["Pilot A"].will_power_change,
+            report.applications[0].delta,
+        )
+        self.assertEqual(
+            state.pilots["Pilot B"].will_power_change,
+            report.applications[1].delta,
+        )
+
+    def test_area_miss_uses_zero_damage_miss_triggers(self):
+        state = self.make_state()
+        result = AttackResult(damage=0, hit=False, critical=False, destroyed=False)
+        report = apply_area_attack_will_adjustment(
+            state, "Attacker", "Target", result
+        )
+        self.assertEqual([x.trigger_index for x in report.applications], [0, 3])
+
+    def test_area_kill_triggers_attacker_and_only_remaining_live_allies(self):
+        state = self.make_state()
+        ally = UnitState(name="Ally", faction=0, pilot_name="Pilot Ally")
+        state.units[ally.name] = ally
+        state.pilots["Pilot Ally"] = PilotState(
+            name="Pilot Ally", pilot_id=2, faction=0, will_power_change=0
+        )
+        # processAreaAttackResult calls processKillWithSubject:object: first;
+        # its liveUnits mutation has already removed the destroyed target.
+        state.stage.live_units.remove("Target")
+        result = AttackResult(damage=500, hit=True, critical=True, destroyed=True)
+        report = apply_area_attack_will_adjustment(
+            state, "Attacker", "Target", result
+        )
+        self.assertEqual(
+            [(x.unit_name, x.trigger_index) for x in report.applications],
+            [("Attacker", 7), ("Ally", 8)],
+        )
+        self.assertEqual(state.pilots["Pilot A"].will_power_change, report.applications[0].delta)
+        self.assertEqual(state.pilots["Pilot Ally"].will_power_change, report.applications[1].delta)
+        self.assertEqual(state.pilots["Pilot B"].will_power_change, 0)
+
+    def test_area_will_rejects_unknown_required_flag_or_pilot_before_mutation(self):
+        state = self.make_state()
+        result = AttackResult(damage=0, hit=None, critical=False, destroyed=False)
+        with self.assertRaisesRegex(ValueError, "hit"):
+            apply_area_attack_will_adjustment(state, "Attacker", "Target", result)
+        self.assertEqual(state.pilots["Pilot A"].will_power_change, 0)
+        self.assertEqual(state.pilots["Pilot B"].will_power_change, 0)
 
 
 if __name__ == "__main__":
