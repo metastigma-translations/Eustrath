@@ -17,6 +17,8 @@ from tools.pilot_info import (
     pilot_turn_pp_used,
     PILOT_MOVE_PP_USED_INDICES,
     pilot_move_pp_used,
+    PILOT_REPAIR_PP_USED_INDICES,
+    pilot_repair_pp_used,
     PILOT_ABILITY_COSTS,
     pilot_ability_cost,
     pilot_consume_temp_act_pps_cost,
@@ -407,6 +409,25 @@ class BattlePilotPPUsageOrderTests(unittest.TestCase):
         self.assertEqual(opponent.will_power_change, -expected_cost)
         self.assertEqual(attacker.pp_flags, (0,) * 15)
         self.assertEqual(opponent.pp_flags, (0,) * 15)
+
+    def test_repair_pp_used_clears_only_native_slot_six(self):
+        pilot = PilotState(name="Evelin")
+        resolve_pilot_info(pilot)
+        flags = [0] * 15
+        flags[5] = 1
+        flags[6] = 1
+        flags[8] = 1
+        pilot.pp_flags = tuple(flags)
+        levels_before = pilot.pp_levels
+
+        cleared = pilot_repair_pp_used(pilot)
+
+        self.assertEqual(PILOT_REPAIR_PP_USED_INDICES, (6,))
+        self.assertEqual(cleared, (6,))
+        self.assertEqual(pilot.pp_flags[5], 1)
+        self.assertEqual(pilot.pp_flags[6], 0)
+        self.assertEqual(pilot.pp_flags[8], 1)
+        self.assertEqual(pilot.pp_levels, levels_before)
 
     def test_active_level_temp_flags_are_preserved_after_battle_use(self):
         attacker = self.make_pilot("Tiana")
