@@ -91,3 +91,16 @@ Additional ARMv7 disassembly findings from the retained executable (SHA-256 reco
 - The scripted non-nil-opponent event path is composed for areaWeaponId1..6 in `execute_section`. It selects targets using the actual shape predicate in liveUnits order, builds and adjusts each result, applies the direct HP/kill consumer, and invokes `Unit.usedWeapon:` once after the loop. It does not create a Battle. AI nil-target aim search via `gainOfAreaAttack:` and the non-event generic caller are still separate/unimplemented paths.
 
 The range switch, scaling flags, and scripted event-area composition are covered by the current tests. Paired CI on code head `60871470310467ca1475932739e4905f8cdc050e` passed as push #1085 and pull_request #1086 with 533 tests and compileall.
+
+
+## AI nil-target area aim scan and gainOfAreaAttack — 2026-12-06
+
+ARMv7 method evidence from the same verified Mach-O:
+
+- `-[GameStage aimAreaAttackByAI:target:]`: IMP `0x1e17d`, Thumb disassembly `0x1e17c`.
+- `-[GameStage gainOfAreaAttack:]`: IMP `0x1d169`, Thumb disassembly `0x1d168`.
+- The AI branch first checks `liveUnits.count > 3`. It then resolves the active Unit's areaWeaponId, creates the area shape initially at the active Unit cellPosition, and for nil target computes candidate gains. Circle/BigBang-like classes are scored at the initial position; Linear/BlazeSpout-like classes scan the perimeter of a map-clamped square extending ten cells from the active Unit.
+- Candidate order: X from minX to maxX, test (X,minY) then (X,maxY); Y from minY to maxY, test (minX,Y) then (maxX,Y). The two passes revisit corners. Update current best only for strictly greater score, preserving first candidate on ties. Set/accept the AI shape only when best gain > 1.
+- `gainOfAreaAttack:` enumerates liveUnits in order, skips activeUnit, checks AttackArea membership, and counts Unit.isAllyUnit: results. Score is enemyCount - allyCount only when enemyCount > 2; else 0. The native Unit.isAllyUnit: delegates to mounted Pilot faction equality; Objective-C nil messaging means a Unit with no mounted Pilot on either side returns false for ally and is therefore counted as non-ally in this gain score.
+- Implemented/tested as standalone helpers `native_area_attack_gain_score(...)` and `select_ai_area_attack_aim_point(...)`. They are not yet connected to the full `aimAreaAttackByAI:target:nil` / `areaAttackByAI:isEvent:damage:` caller or its non-event target loop.
+- CI for head `f5f9d453ccd35e9d6774f49a3ed008683154efbf`: push #1100 and pull_request #1101 both success with 538 tests and compileall.
