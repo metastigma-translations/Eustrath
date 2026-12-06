@@ -210,7 +210,43 @@ class NativeBattleExpectationLayoutTests(unittest.TestCase):
                     NativeBattleExpectation.from_native_bytes(raw)
 
 
-class NativeDefensivePPSequenceTests(NativeAIPPExpectationTests):
+class NativeDefensivePPSequenceTests(unittest.TestCase):
+    def make_state(self, *, will_power: int = 150, ability_index: int = 9):
+        state = RuntimeState()
+        unit = UnitState(
+            name="Legnus",
+            unit_info_name="Legnus",
+            pilot_name="Tiana",
+            cell_position=Position(4, 4),
+            current_hp=1000,
+            current_energy=100,
+            min_hp=0,
+            move_pattern=1,
+        )
+        resolve_unit_info(unit)
+        pilot = PilotState(
+            name="Tiana",
+            level=20,
+            experience=0,
+            will_power=will_power,
+            unit_name=unit.name,
+            faction=0,
+            pp_flags=(0,) * 15,
+            temp_pp_flags=(0,) * 15,
+        )
+        resolve_pilot_info(pilot)
+        levels = [0] * 15
+        levels[ability_index] = 2
+        pilot.pp_levels = tuple(levels)
+        pilot.pp_flags = (0,) * 15
+        pilot.temp_pp_flags = (0,) * 15
+        unit.map_name = "Stage01"
+        state.units[unit.name] = unit
+        state.pilots[pilot.name] = pilot
+        state.stage.active_unit = unit.name
+        state.stage.map_units[:] = [unit.name]
+        return state, unit, pilot
+
     def test_pp9_success_short_circuits_pp10_and_pp12(self):
         state, unit, pilot = self.make_state()
         baseline = NativeBattleExpectation(4.0)
