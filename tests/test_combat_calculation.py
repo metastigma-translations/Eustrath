@@ -88,11 +88,17 @@ class ElementalAdjustmentTests(unittest.TestCase):
                         state, attacker.name, defender.name, index
                     )
 
-    def test_rejects_weapon_count_that_disagrees_with_native_table(self):
+    def test_weapon_lookup_honors_a_reduced_native_num_weapons_prefix(self):
         state, attacker, defender = self.make_state()
         attacker.num_weapons = 5
+        # Native lookup can address the five visible records, but not the
+        # hidden final area slot after numWeapons has been reduced.
+        self.assertEqual(
+            elemental_adjust_for_weapon(state, attacker.name, defender.name, 0).weapon_index,
+            0,
+        )
         with self.assertRaises(ValueError):
-            elemental_adjust_for_weapon(state, attacker.name, defender.name, 0)
+            elemental_adjust_for_weapon(state, attacker.name, defender.name, 5)
 
     def test_uses_static_weapon_table_for_non_optimus_attacker(self):
         state = RuntimeState()
