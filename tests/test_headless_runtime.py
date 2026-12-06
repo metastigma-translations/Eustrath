@@ -2367,7 +2367,13 @@ class BattleResourceAndFinishTurnIntegrationTests(unittest.TestCase):
         runtime, document, attacker, opponent, pilot, _opponent_pilot = self.make_runtime(
             weapon_index=5, did_attack=True
         )
-        runtime.consume_primary_battle_weapon_resources()
+        # GameStage.areaAttack is not a Battle.showBattleScene attack. Its
+        # resource call is tracked on GameStage after the producer has queued
+        # the native area results.
+        runtime.state.stage.battle = None
+        runtime.state.stage.area_attack_resources_consumed = True
+        runtime.state.stage.area_attack_resource_unit = attacker.name
+        runtime.state.stage.area_attack_resource_weapon = 5
         runtime.state.stage.is_game_over = False
         runtime.queue_area_attack_result(
             opponent.name,
@@ -2390,6 +2396,7 @@ class BattleResourceAndFinishTurnIntegrationTests(unittest.TestCase):
         self.assertIsNotNone(report)
         self.assertEqual(report.branch.dispatch_selector, "finishAreaAttack")
         self.assertTrue(report.branch.supported_here)
+        self.assertIsNone(runtime.state.stage.battle)
         self.assertIsNone(report.battle_finish)
         self.assertTrue(report.resource_costs_verified)
         self.assertIsNotNone(report.area_attack_finish)
@@ -2409,7 +2416,10 @@ class BattleResourceAndFinishTurnIntegrationTests(unittest.TestCase):
         runtime, document, _attacker, opponent, _pilot, _opponent_pilot = self.make_runtime(
             weapon_index=5, did_attack=True
         )
-        runtime.consume_primary_battle_weapon_resources()
+        runtime.state.stage.battle = None
+        runtime.state.stage.area_attack_resources_consumed = True
+        runtime.state.stage.area_attack_resource_unit = runtime.state.stage.active_unit
+        runtime.state.stage.area_attack_resource_weapon = 5
         runtime.queue_area_attack_result(
             opponent.name,
             AttackResult(
@@ -2432,6 +2442,7 @@ class BattleResourceAndFinishTurnIntegrationTests(unittest.TestCase):
         self.assertIsNotNone(report)
         self.assertEqual(report.branch.dispatch_selector, "finishAreaAttack")
         self.assertFalse(report.branch.supported_here)
+        self.assertIsNotNone(report.area_attack_finish)
         self.assertFalse(report.area_attack_finish.completed)
         self.assertIn("isGameOver is unresolved", report.unsupported_reason)
         self.assertEqual(runtime.state.stage.area_attack_results[0].unit_name, opponent.name)
@@ -2461,7 +2472,8 @@ class BattleResourceAndFinishTurnIntegrationTests(unittest.TestCase):
         report = runtime.finish_turn_combat_branch(document)
 
         self.assertIsNotNone(report)
-        self.assertFalse(report.branch.supported_here)
+        self.assertTrue(report.branch.supported_here)
+        self.assertFalse(report.resource_costs_verified)
         self.assertIn("Unit.usedWeapon", report.unsupported_reason)
         self.assertEqual(len(runtime.state.stage.area_attack_results), 1)
         self.assertEqual(opponent.current_hp, 1000)
