@@ -645,3 +645,17 @@ The ordinary scripted-event attack remains unconnected end-to-end. `Map.moveUnit
 - No available ordinary weapon returns the initialized empty range `NSRange(0, 0)`.
 
 Eight focused tests cover inclusive boundaries, multiple ranges, gap-enclosing union, unavailable slots, area-slot exclusion, empty result and malformed inputs. This helper does not yet reproduce `isWeaponAvailable:moved:` itself. It is an isolated reconstruction of the Unit selector and is not called by `Map.moveUnitForEventAttackBy:opponent:weapon:`; that event-movement method reads the selected weapon's own WeaponInfo minimum/maximum bounds directly.
+
+
+### Native scripted event-attack candidate-cell selection leaf
+
+`tools.event_attack_movement.select_event_attack_cell(...)` reproduces the destination scan in `Map.moveUnitForEventAttackBy:opponent:weapon:` (ARMv7 `0xa768`) independently of the scenario dispatcher:
+
+- The range input is the selected weapon's own WeaponInfo `+0x08` minimum and `+0x0c` maximum, inclusive. The method does not call `Unit.attackRangeAfterMove:`.
+- It compares current attacker-to-opponent Manhattan distance first. When already within the selected weapon's range, it returns the current cell without scanning.
+- When repositioning is required, the native caller prepares the attacker's pathfinding state and builds its mobility map using mobility `10000` and the attacker's `movementType`.
+- Candidate radii are scanned from `minRange` through `maxRange`, inclusive. Each Manhattan ring scans four diagonal edges in order: top (left-to-right), right (top-to-bottom), bottom (right-to-left), left (bottom-to-top). Every edge includes both endpoints, so corners are visited twice.
+- A candidate must be inside Map bounds and have `unitPlaced[index] == 0`. Its score is `cellMobility[index]`; the best point changes only when that score is strictly greater than the current best. Therefore ties preserve the first candidate in native scan order.
+- The output point initially equals the attacker's current cell. If no unoccupied in-bounds candidate has positive remaining mobility, the search reports failure and leaves that default point unchanged.
+
+Eight focused tests cover already-in-range early return, radii/bounds, scan order and corner tie behavior, occupancy, unreachable candidates, and invalid input. This is a pure selection leaf. It is not yet wired to `HeadlessScenarioRuntime`, the native `Map.moveUnit:toCell:` state transition, or ScriptInterpreter's `#attack` command.
