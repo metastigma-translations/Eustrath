@@ -179,6 +179,8 @@ PILOT_BATTLE_PP_USED_INDICES = (0, 1, 2, 3, 4, 6, 9, 12, 14)
 PILOT_TURN_PP_USED_INDICES = (5, 8, 13)
 # Pilot.movePPUsed clears the movement-only temporary action PP slot (ARMv7 0xbc44).
 PILOT_MOVE_PP_USED_INDICES = (10,)
+# Pilot.repairPPUsed clears the one-element native PP slot vector (index 6).
+PILOT_REPAIR_PP_USED_INDICES = (6,)
 
 
 def clear_pilot_pp_flags(
@@ -229,6 +231,15 @@ def pilot_move_pp_used(pilot: PilotState) -> tuple[int, ...]:
     0x905ac, whose only slot is PP index 10. PP levels remain unchanged.
     """
     return clear_pilot_pp_flags(pilot, PILOT_MOVE_PP_USED_INDICES)
+
+def pilot_repair_pp_used(pilot: PilotState) -> tuple[int, ...]:
+    """Mirror Pilot.repairPPUsed (ARMv7 0xbc61).
+
+    The native one-element index vector at 0x905a8 contains PP slot 6.
+    Only ppFlag[6] is cleared; ppLevel[6] is unchanged.
+    """
+    return clear_pilot_pp_flags(pilot, PILOT_REPAIR_PP_USED_INDICES)
+
 
 
 def pilot_turn_pp_used(pilot: PilotState) -> tuple[int, ...]:
