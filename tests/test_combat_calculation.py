@@ -607,6 +607,45 @@ class AttackCalculationTests(unittest.TestCase):
 
 
 
+    def test_calculates_with_non_optimus_static_weapon_table(self):
+        state = RuntimeState()
+        attacker = UnitState(name="Tianerx", unit_info_name="Tianerx")
+        attacker.attack_adjust = 17
+        attacker.pilot_name = "Attacker Pilot"
+        attacker.cell_position = Position(0, 0)
+        resolve_unit_info(attacker)
+        state.units[attacker.name] = attacker
+        state.pilots[attacker.pilot_name] = PilotState(
+            name=attacker.pilot_name,
+            ability=PilotAbility(
+                offense_power=115, accuracy=117, wave_power=125,
+                min_critical=5,
+            ),
+            level=11,
+            will_power=113,
+            pp_levels=(0,) * 15,
+            pp_flags=(1,) * 15,
+        )
+
+        defender = UnitState(name="Defender", unit_info_name="Inishiard")
+        defender.cell_position = Position(1, 0)
+        resolve_unit_info(defender)
+        state.units[defender.name] = defender
+        grid = FieldTypeGrid(
+            path="<test>", width=2, height=1, field_types=(1, 2)
+        )
+
+        result = calculate_attack_with_weapon(
+            state, attacker.name, defender.name, 0, grid
+        )
+
+        self.assertEqual(result.attacker_unit_name, attacker.name)
+        self.assertEqual(result.weapon_index, 0)
+        self.assertTrue(5 <= result.hit_chance <= 95)
+        self.assertGreaterEqual(result.normal_damage, 0)
+        self.assertGreaterEqual(result.critical_damage, 0)
+
+
 class ArchThunderAreaTests(unittest.TestCase):
     def make_state(self, *, will_power=100, pending_will=0, with_pilot=True):
         state = RuntimeState()
