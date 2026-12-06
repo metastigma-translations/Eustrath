@@ -326,10 +326,11 @@ class AreaAttackRuntimeTests(unittest.TestCase):
         second.pilot_name = None
 
         runtime.state.stage.active_unit = attacker.name
+        runtime.state.stage.active_weapon = 5
+        runtime.state.stage.focus_cell = Position(1, 1)
         runtime.state.stage.live_units[:] = [
             attacker.name, first.name, second.name
         ]
-        runtime.set_arch_thunder_aim_point(Position(1, 1))
         grid = FieldTypeGrid(
             path="<arch-thunder-test>",
             width=3,
@@ -374,6 +375,42 @@ class AreaAttackRuntimeTests(unittest.TestCase):
             "arch_thunder_attack_results_produced",
         )
 
+    def test_arch_thunder_producer_requires_resolved_stage_focus_and_active_weapon(self):
+        runtime = HeadlessScenarioRuntime()
+        attacker = runtime._unit("Tianerx Optimus")
+        attacker.weapon_info_set = "tianerx_optimus"
+        attacker.num_weapons = 6
+        attacker.cell_position = Position(0, 0)
+        resolve_unit_info(attacker)
+        pilot = runtime._pilot("Tiana")
+        attacker.pilot_name = pilot.name
+        pilot.unit_name = attacker.name
+        pilot.level = 11
+        pilot.will_power = 113
+        target = runtime._unit("PyroKnight")
+        target.cell_position = Position(1, 1)
+        runtime.state.stage.active_unit = attacker.name
+        runtime.state.stage.active_weapon = 5
+        runtime.state.stage.live_units[:] = [attacker.name, target.name]
+        grid = FieldTypeGrid(
+            path="<arch-thunder-test>",
+            width=2,
+            height=2,
+            field_types=(1, 1, 1, 1),
+        )
+        with self.assertRaisesRegex(ValueError, "focusCell"):
+            runtime.produce_arch_thunder_attack_results(
+                grid, {target.name: (99, None)}
+            )
+        self.assertEqual(runtime.state.stage.area_attack_results, [])
+        runtime.state.stage.focus_cell = Position(1, 1)
+        runtime.state.stage.active_weapon = 4
+        with self.assertRaisesRegex(ValueError, "activeWeapon"):
+            runtime.produce_arch_thunder_attack_results(
+                grid, {target.name: (99, None)}
+            )
+        self.assertEqual(runtime.state.stage.area_attack_results, [])
+
     def test_arch_thunder_producer_preflights_all_rolls_before_queue_mutation(self):
         runtime = HeadlessScenarioRuntime()
         attacker = runtime._unit("Tianerx Optimus")
@@ -396,8 +433,9 @@ class AreaAttackRuntimeTests(unittest.TestCase):
         target_pilot.level = 8
         target_pilot.unit_name = target.name
         runtime.state.stage.active_unit = attacker.name
+        runtime.state.stage.active_weapon = 5
+        runtime.state.stage.focus_cell = Position(1, 1)
         runtime.state.stage.live_units[:] = [attacker.name, target.name]
-        runtime.set_arch_thunder_aim_point(Position(1, 1))
         grid = FieldTypeGrid(
             path="<arch-thunder-test>",
             width=2,
