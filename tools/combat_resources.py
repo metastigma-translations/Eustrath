@@ -27,12 +27,75 @@ class WeaponResourceUse:
 
 
 @dataclass(frozen=True)
+class NativeAreaWeaponSelection:
+    """The two getters used by GameStage.areaAttack for its active Unit."""
+
+    unit_name: str
+    weapon_index: int
+    area_weapon_id: int
+    weapon_name: str | None
+    native_area_marker: int | None
+
+
+@dataclass(frozen=True)
 class AreaWeaponClassification:
     unit_name: str
     weapon_index: int
     weapon_name: str
     native_area_marker: int
     is_area_weapon: bool
+
+
+def unit_area_weapon_selection(
+    state: RuntimeState,
+    unit_name: str,
+) -> NativeAreaWeaponSelection:
+    """Mirror Unit.areaWeaponIndex / areaWeaponId (ARMv7 0xdfb0 / 0xdfd8).
+
+    Both native getters inspect only the final WeaponInfo record:
+    - when its signed +0x08 area marker is nonzero, both return -1;
+    - when the marker is zero, areaWeaponIndex returns numWeapons - 1
+      and areaWeaponId returns the signed +0x0c word.
+
+    The only fully extracted table is Tianerx Optimus, so unknown tables and
+    incomplete native weapon counts fail closed instead of borrowing its tail.
+    """
+    unit = state.units.get(unit_name)
+    if unit is None:
+        raise ValueError(f"unit {unit_name!r} is not loaded")
+    if unit.weapon_info_set != "tianerx_optimus":
+        raise ValueError(
+            f"unit {unit_name!r} has no reconstructed weapon table for areaWeaponIndex"
+        )
+    if (
+        isinstance(unit.num_weapons, bool)
+        or not isinstance(unit.num_weapons, int)
+        or unit.num_weapons != len(OPTIMUS_TIANERX_WEAPONS)
+    ):
+        raise ValueError(
+            f"unit {unit_name!r} weapon count disagrees with the extracted Optimus table"
+        )
+    if unit.num_weapons <= 0:
+        raise ValueError(f"unit {unit_name!r} has no weapon records")
+
+    last_index = unit.num_weapons - 1
+    weapon = OPTIMUS_TIANERX_WEAPONS[last_index]
+    marker = weapon.area_attack_marker
+    if marker != 0:
+        return NativeAreaWeaponSelection(
+            unit_name=unit_name,
+            weapon_index=-1,
+            area_weapon_id=-1,
+            weapon_name=None,
+            native_area_marker=marker,
+        )
+    return NativeAreaWeaponSelection(
+        unit_name=unit_name,
+        weapon_index=last_index,
+        area_weapon_id=weapon.values[2],
+        weapon_name=weapon.name,
+        native_area_marker=marker,
+    )
 
 
 def unit_is_area_weapon(
