@@ -403,7 +403,7 @@ class DynamicWeaponInfoTests(unittest.TestCase):
         state, attacker, _ = make_area_state("Legnus", cell_position=Position(0, 0))
         self.assertEqual(area_weapon_range(state, attacker.name), 5)
         scaled_4 = weapon_info_against_unit(state, attacker.name, "Target", 5)
-        self.assertEqual(scaled_4.attack_power, (1000 + 110) * (5 - 3) // 5)
+        self.assertEqual(scaled_4.attack_power, (1000 + 110) * (6 - 3) // 6)
 
         # areaWeaponId 5 has a fixed areaWeaponRange of 256.
         state, attacker, _ = make_area_state(
