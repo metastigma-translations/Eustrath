@@ -242,8 +242,8 @@ class BattleFinishWillTests(unittest.TestCase):
 class AreaAttackWillAdjustmentTests(unittest.TestCase):
     def make_state(self):
         state = RuntimeState()
-        attacker = UnitState(name="Attacker", faction=0, pilot_name="Pilot A")
-        target = UnitState(name="Target", faction=1, pilot_name="Pilot B")
+        attacker = UnitState(name="Attacker", pilot_name="Pilot A")
+        target = UnitState(name="Target", pilot_name="Pilot B")
         state.units[attacker.name] = attacker
         state.units[target.name] = target
         state.stage.live_units[:] = ["Attacker", "Target"]
@@ -286,7 +286,7 @@ class AreaAttackWillAdjustmentTests(unittest.TestCase):
 
     def test_area_kill_triggers_attacker_and_only_remaining_live_allies(self):
         state = self.make_state()
-        ally = UnitState(name="Ally", faction=0, pilot_name="Pilot Ally")
+        ally = UnitState(name="Ally", pilot_name="Pilot Ally")
         state.units[ally.name] = ally
         state.pilots["Pilot Ally"] = PilotState(
             name="Pilot Ally", pilot_id=2, faction=0, will_power_change=0
