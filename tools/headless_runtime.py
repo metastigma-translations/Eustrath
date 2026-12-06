@@ -1430,9 +1430,79 @@ class HeadlessScenarioRuntime:
         return collect_pair_events(
             self.state, predicate, subject_unit_name, object_unit_name
         )
+    def check_game_over(self) -> bool:
+        """Mirror -[GameStage checkGameOver] at ARMv7 0x1b8e4.
+
+        The native method walks liveUnits in order. For each Unit it asks its
+        mounted Pilot isAlly first (faction == 0); only an ally is queried for
+        isLuke (pilotId == 1). The first matching Pilot sets isGameOver to YES.
+        There is no matching branch that writes NO, so the state is monotonic.
+        A nil Pilot follows Objective-C nil-message behavior and matches neither
+        predicate. Missing non-nil Pilot data fails closed in this headless model.
+        """
+        current = self.state.stage.is_game_over
+        if not isinstance(current, bool):
+            raise ValueError("GameStage.isGameOver is unresolved")
+
+        matched_unit: str | None = None
+        matched_pilot: str | None = None
+        for unit_name in list(self.state.stage.live_units):
+            unit = self.state.units.get(unit_name)
+            if unit is None:
+                raise ValueError(
+                    f"live Unit {unit_name!r} is not loaded during checkGameOver"
+                )
+            if unit.pilot_name is None:
+                continue
+            pilot = self.state.pilots.get(unit.pilot_name)
+            if pilot is None:
+                raise ValueError(
+                    f"Unit {unit_name!r} references unloaded Pilot "
+                    f"{unit.pilot_name!r} during checkGameOver"
+                )
+            faction = pilot.faction
+            if (
+                isinstance(faction, bool)
+                or not isinstance(faction, int)
+            ):
+                raise ValueError(
+                    f"Pilot {pilot.name!r}.faction is unresolved during checkGameOver"
+                )
+            # Pilot.isAlly is native faction == 0. isLuke is not messaged
+            # for non-allies, matching the original short-circuit branch.
+            if faction != 0:
+                continue
+            pilot_id = pilot.pilot_id
+            if (
+                isinstance(pilot_id, bool)
+                or not isinstance(pilot_id, int)
+            ):
+                raise ValueError(
+                    f"ally Pilot {pilot.name!r}.pilot_id is unresolved during checkGameOver"
+                )
+            if pilot_id == 1:
+                matched_unit = unit_name
+                matched_pilot = pilot.name
+                self.state.stage.is_game_over = True
+                break
+
+        self.state.scene_events.append({
+            "type": "game_over_checked",
+            "method": "checkGameOver",
+            "matched_unit": matched_unit,
+            "matched_pilot": matched_pilot,
+            "is_game_over": self.state.stage.is_game_over,
+        })
+        return self.state.stage.is_game_over
+
     def collect_destroyed_events(self) -> list[dict[str, object]]:
-        """Queue isdestroyed registrations from caller-maintained post-death collections."""
-        return collect_destroyed_events(self.state)
+        """Mirror GameStage.collectDestroyed's supported event pass and game-over tail."""
+        matches = collect_destroyed_events(self.state)
+        # Native flushSceneEvents calls collectDestroyed before dispatching its
+        # queued callbacks; collectDestroyed reaches checkGameOver on its
+        # normal completion path, even when eventSet has no isdestroyed event.
+        self.check_game_over()
+        return matches
 
     def collect_moved_events(
         self, unit_name: str, to_cell: tuple[int, int] | list[int] | Position
