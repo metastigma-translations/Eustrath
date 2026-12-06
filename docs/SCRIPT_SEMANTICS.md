@@ -52,7 +52,7 @@ The `damage:` object is handled by `Unit.attackResultWithWeapon:againstUnit:dama
 - `-1` is a native special case: when the calculated result is not already marked destroyed, the method computes a forced-damage value from `result.damage + result.hp + 200 + DLRollDice(100)` and passes it through the same positive-damage adjuster. This matches the comments in the original scripts describing `-1` as a destroy directive.
 - Other negative values do not enter either adjustment branch in the recovered method; they retain the calculated result.
 
-The command is not yet executed by `execute_section()`. The remaining implementation must preserve the separate ordinary event-Battle and generic event-area paths, including the user-touch / `finishEventAttack` tail; wiring it directly to the ordinary non-event Battle path or to the active-turn `areaAttack` caller would be incorrect.
+The positive-damage adjuster and the `damage:` argument branch table are now executable and tested in `tools/attack_result.py` as `apply_event_attack_damage_argument(...)`. Its six focused tests cover nil, zero, positive replacement, `-1` force-destroy, already-destroyed, and invalid/missing die-roll cases. The `-1` DLRollDice(100) value is injected for deterministic replay. The full command is still not executed by `execute_section()`. The remaining implementation must preserve the separate ordinary event-Battle and generic event-area paths, including the user-touch / `finishEventAttack` tail; wiring it directly to the ordinary non-event Battle path or to the active-turn `areaAttack` caller would be incorrect.
 
 ## Observed command frequencies and variants
 
