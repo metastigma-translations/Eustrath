@@ -288,8 +288,8 @@ class DynamicWeaponInfoTests(unittest.TestCase):
             state, attacker.name, defender.name, 5
         )
 
-        # (base 1200 + attackAdjust 33 + 10 * level 11) * (4 + 1 - 2) / 5
-        self.assertEqual(result.attack_power, 805)
+        # (base 1200 + attackAdjust 33 + 10 * level 11) * (3 + 1 - 2) / 4
+        self.assertEqual(result.attack_power, 671)
         self.assertEqual(result.values[6], 150)
         self.assertEqual(result.current_ammo, -1)
 
