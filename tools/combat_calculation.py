@@ -564,7 +564,7 @@ def calculate_attack_with_weapon(
     counter_weapon: int = -1,
     aim_point: Position | None = None,
 ) -> AttackCalculation:
-    """Mirror ordinary-weapon calculationWithWeapon:againstUnit:counterWeapon:.
+    """Mirror Unit(Battle).calculationWithWeapon:againstUnit:counterWeapon:.
 
     Supported evidence-backed path: Tianerx Optimus weapon entries 0..4,
     plus Arch Thunder entry 5 when its native class-global aim point is known.
@@ -575,6 +575,14 @@ def calculate_attack_with_weapon(
     mutate Unit HP, ammunition, EN, Pilot will, battle state, or event queues.
     """
     counter = _require_int32(counter_weapon, "counter_weapon")
+    if (
+        isinstance(weapon_index, bool)
+        or not isinstance(weapon_index, int)
+        or not 0 <= weapon_index < len(OPTIMUS_TIANERX_WEAPONS)
+    ):
+        raise ValueError(
+            f"weapon index {weapon_index!r} is outside the extracted Optimus table"
+        )
     attacker, attacker_info, attacker_element = _unit_info_and_element(
         state, attacker_unit_name
     )
