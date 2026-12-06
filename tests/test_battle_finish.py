@@ -288,6 +288,7 @@ class AreaAttackWillAdjustmentTests(unittest.TestCase):
         state = self.make_state()
         ally = UnitState(name="Ally", pilot_name="Pilot Ally")
         state.units[ally.name] = ally
+        state.stage.live_units.append("Ally")
         state.pilots["Pilot Ally"] = PilotState(
             name="Pilot Ally", pilot_id=2, faction=0, will_power_change=0
         )
