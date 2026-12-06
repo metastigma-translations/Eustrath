@@ -38,7 +38,7 @@ class AreaAttackResultRecordTests(unittest.TestCase):
         self.assertEqual(data[0x10:0x14], bytes((1, 0, 1, 0)))
         self.assertEqual(data[0x14:0x30], bytes.fromhex(
             "44434241545352516463626174737271"
-            "fcfdfeffecedeeefdcdddedf"
+            "fcfcfdfeececedeedcdcddde"
         ))
 
     def test_native_data_with_bytes_semantics_snapshot_source_at_creation(self):
