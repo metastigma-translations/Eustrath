@@ -276,3 +276,190 @@ def select_event_area_attack_targets(
         reach=reach,
         target_unit_names=tuple(targets),
     )
+
+
+@dataclass(frozen=True)
+class NativeAIAreaAimSelection:
+    """Result of aimAreaAttackByAI:target:nil's native candidate search."""
+
+    attacker_unit_name: str
+    area_weapon_id: int
+    area_class_name: str
+    attack_position: Position
+    aim_point: Position
+    reach: int
+    gain: int
+    selected: bool
+    candidate_points_tested: int
+
+
+def _native_unit_is_ally(state, unit, active_unit) -> bool:
+    """Mirror Unit.isAllyUnit: -> Pilot.isAlly:; nil Pilot yields false."""
+    first_name = getattr(unit, "pilot_name", None)
+    second_name = getattr(active_unit, "pilot_name", None)
+    if first_name is None or second_name is None:
+        return False
+    first = state.pilots.get(first_name)
+    second = state.pilots.get(second_name)
+    if first is None or second is None:
+        raise ValueError("AI area gain requires each non-nil mounted Pilot to be loaded")
+    first_faction = getattr(first, "faction", None)
+    second_faction = getattr(second, "faction", None)
+    if first_faction not in (0, 1) or second_faction not in (0, 1):
+        raise ValueError("AI area gain cannot classify an unresolved Pilot faction")
+    return first_faction == second_faction
+
+
+def native_area_attack_gain_score(
+    state,
+    attacker_unit_name: str,
+    area_weapon_id: int,
+    attack_position: Position,
+    aim_point: Position,
+    reach: int,
+) -> int:
+    """Mirror GameStage.gainOfAreaAttack: (Thumb 0x1d168).
+
+    Walk GameStage.liveUnits in its current order, skip GameStage.activeUnit,
+    and count Units whose cellPosition is inside the current AttackArea.
+    Unit.isAllyUnit: classifies each included target relative to activeUnit;
+    missing Pilot on either side follows native nil-message behavior (false).
+    The result is enemy_count - ally_count only when enemy_count > 2;
+    otherwise the native method returns zero.
+    """
+    from tools.runtime_state import RuntimeState
+
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    if state.stage.active_unit != attacker_unit_name:
+        raise ValueError("gainOfAreaAttack: requires attacker to be GameStage.activeUnit")
+    attacker = state.units.get(attacker_unit_name)
+    if attacker is None:
+        raise ValueError(f"active Unit {attacker_unit_name!r} is not loaded")
+    origin = _position(attack_position, "attack_position")
+    aim = _position(aim_point, "aim_point")
+    reach = _int32(reach, "reach")
+    if reach < 0:
+        raise ValueError("reach must be non-negative")
+    resolve_mass_attack_area_shape(area_weapon_id)
+
+    ally_count = 0
+    enemy_count = 0
+    for unit_name in tuple(state.stage.live_units):
+        if unit_name == attacker_unit_name:
+            continue
+        unit = state.units.get(unit_name)
+        if unit is None or unit.cell_position is None:
+            raise ValueError(f"live Unit {unit_name!r} has unresolved cellPosition")
+        position = _position(unit.cell_position, f"{unit_name}.cellPosition")
+        if not can_attack_cell(area_weapon_id, origin, aim, reach, position):
+            continue
+        if _native_unit_is_ally(state, unit, attacker):
+            ally_count += 1
+        else:
+            enemy_count += 1
+
+    return enemy_count - ally_count if enemy_count > 2 else 0
+
+
+def select_ai_area_attack_aim_point(
+    state,
+    attacker_unit_name: str,
+    area_weapon_id: int,
+    *,
+    field_grid,
+) -> NativeAIAreaAimSelection:
+    """Mirror the nil-target AI search in GameStage.aimAreaAttackByAI:target:.
+
+    The native method requires more than three live Units and rejects ID0.
+    Circular and BigBang shapes do not need a directional scan: they score
+    their initial area centered at the attacker's cellPosition. Linear and
+    BlazeSpout scan only the perimeter of the map-clamped square extending
+    ten cells from the attacker. The native order is, for each x from minX to
+    maxX, test (x,minY) then (x,maxY); then for each y from minY to maxY,
+    test (minX,y) then (maxX,y). A candidate replaces the current best only
+    on a strictly greater gain, preserving the first candidate on ties.
+    The area is selected only when the best gain exceeds one.
+    """
+    from tools.combat_calculation import area_weapon_range
+    from tools.runtime_state import RuntimeState
+
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    if not isinstance(attacker_unit_name, str) or not attacker_unit_name:
+        raise ValueError("attacker_unit_name must be non-empty")
+    attacker = state.units.get(attacker_unit_name)
+    if attacker is None or attacker.cell_position is None:
+        raise ValueError("AI area attacker or its cellPosition is unresolved")
+    if state.stage.active_unit != attacker_unit_name:
+        raise ValueError("AI area search requires attacker to be GameStage.activeUnit")
+    origin = _position(attacker.cell_position, "attacker.cellPosition")
+    shape = resolve_mass_attack_area_shape(area_weapon_id)
+    if area_weapon_id == 0:
+        raise ValueError("AI generic area search rejects Arch Thunder ID0")
+    live_count = len(state.stage.live_units)
+    reach = area_weapon_range(state, attacker_unit_name)
+    if live_count <= 3:
+        return NativeAIAreaAimSelection(
+            attacker_unit_name, area_weapon_id, shape.class_name,
+            origin, origin, reach, 0, False, 0,
+        )
+
+    width = getattr(field_grid, "width", None)
+    height = getattr(field_grid, "height", None)
+    if (
+        isinstance(width, bool) or not isinstance(width, int) or width <= 0
+        or isinstance(height, bool) or not isinstance(height, int) or height <= 0
+    ):
+        raise ValueError("AI area search requires a valid native map size")
+    if len(getattr(field_grid, "field_types", ())) != width * height:
+        raise ValueError("AI area search field grid dimensions and data disagree")
+
+    # Circular / BigBang / whole-area classes are tested by isKindOfClass:
+    # in the native method and do not enter the directional perimeter scan.
+    if shape.class_name in ("CircularAttackArea", "BigBangAttackArea"):
+        gain = native_area_attack_gain_score(
+            state, attacker_unit_name, area_weapon_id, origin, origin, reach
+        )
+        return NativeAIAreaAimSelection(
+            attacker_unit_name, area_weapon_id, shape.class_name,
+            origin, origin, reach, gain, gain > 1, 1,
+        )
+
+    min_x = max(0, origin.x - 10)
+    max_x = min(width - 1, origin.x + 10)
+    min_y = max(0, origin.y - 10)
+    max_y = min(height - 1, origin.y + 10)
+    best_gain = 0
+    best_point = origin
+    tested = 0
+
+    def consider(point: Position) -> None:
+        nonlocal best_gain, best_point, tested
+        tested += 1
+        gain = native_area_attack_gain_score(
+            state, attacker_unit_name, area_weapon_id, origin, point, reach
+        )
+        if gain > best_gain:
+            best_gain = gain
+            best_point = point
+
+    # Thumb uses two ordered edge passes rather than all cells in the square.
+    for x in range(min_x, max_x + 1):
+        consider(Position(x, min_y))
+        consider(Position(x, max_y))
+    for y in range(min_y, max_y + 1):
+        consider(Position(min_x, y))
+        consider(Position(max_x, y))
+
+    return NativeAIAreaAimSelection(
+        attacker_unit_name=attacker_unit_name,
+        area_weapon_id=area_weapon_id,
+        area_class_name=shape.class_name,
+        attack_position=origin,
+        aim_point=best_point,
+        reach=reach,
+        gain=best_gain,
+        selected=best_gain > 1,
+        candidate_points_tested=tested,
+    )
