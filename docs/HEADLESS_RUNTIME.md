@@ -632,3 +632,16 @@ This method deliberately does **not** call `Battle.finishBattle`, apply the ordi
 Four focused tests cover surviving and destroyed event results, pre-touch waiting, regular-Battle rejection and the post-kill clear order. The latest paired CI for source head `3ceee69699bd0b598880125db2f31fc3a59875e6` passes **467 tests** and `python -m compileall -q tools tests` in both push #903 and PR #904.
 
 The ordinary scripted-event attack remains unconnected end-to-end. In particular, `Map.moveUnitForEventAttackBy:opponent:weapon:` must select the legal reachable attack cell using the native attack-range and mobility rules before the damage calculation. Its implementation is not a visual-only move and must not be bypassed. The generic event-area branch also remains separate from the active-turn Arch Thunder caller.
+
+
+### Native attack-range envelope used by scripted event movement
+
+`tools.attack_range.attack_range_after_move(...)` reconstructs the isolated range-union leaf in `Unit.attackRangeAfterMove:` (ARMv7 `0x1112c`):
+
+- The native method scans all weapon slots and calls `isWeaponAvailable:moved:` with the slot index and the caller's moved flag. The helper receives the resulting per-slot availability booleans rather than inventing the ammo / EN / PP eligibility checks.
+- For each available slot it reads the WeaponInfo signed fields at `+0x08` and `+0x0c` as minimum and maximum ordinary attack distance. A nonzero minimum becomes `NSRange(location=min, length=max-min+1)`.
+- A zero minimum is the native area-weapon sentinel and that slot is skipped by this ordinary attack-range union.
+- The method folds nonempty ranges with Foundation `NSUnionRange`. Since an `NSRange` cannot represent disjoint intervals, the result is the enclosing interval from the smallest minimum through the largest maximum; distances in gaps are included by the native range check.
+- No available ordinary weapon returns the initialized empty range `NSRange(0, 0)`.
+
+Eight focused tests cover inclusive boundaries, multiple ranges, gap-enclosing union, unavailable slots, area-slot exclusion, empty result and malformed inputs. This helper does not yet reproduce `isWeaponAvailable:moved:` itself and does not choose or move to the event attack cell; it is one verified input to `Map.moveUnitForEventAttackBy:opponent:weapon:`.
