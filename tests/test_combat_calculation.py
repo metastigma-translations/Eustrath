@@ -496,6 +496,24 @@ class ArchThunderAreaTests(unittest.TestCase):
         state.stage.live_units.append(attacker.name)
         return state, attacker
 
+    def test_attack_calculation_accepts_only_the_six_extracted_weapon_indices(self):
+        state, attacker = self.make_state()
+        defender = UnitState(
+            name="Defender",
+            unit_info_name="Inishiard",
+            cell_position=Position(1, 0),
+        )
+        resolve_unit_info(defender)
+        state.units[defender.name] = defender
+        attacker.cell_position = Position(0, 0)
+        grid = FieldTypeGrid("<indices>", 2, 1, (1, 1))
+        for invalid in (-1, 6, True, 6.0):
+            with self.subTest(weapon_index=invalid):
+                with self.assertRaises(ValueError):
+                    calculate_attack_with_weapon(
+                        state, attacker.name, defender.name, invalid, grid
+                    )
+
     def test_native_arch_thunder_range_formula_and_area_range_sum(self):
         for will, attack_range, aim_range in (
             (20, 1, 0),
