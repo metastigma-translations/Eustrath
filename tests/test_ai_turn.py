@@ -62,10 +62,9 @@ class NonPlayerTurnPPPreludeTests(unittest.TestCase):
             is_mad_elemental=False,
         )
         unit.pilot_name = pilot.name
+        state.pilots[pilot.name] = pilot
         maximum_hp = calculate_max_hp(state, unit.name)
         unit.current_hp = maximum_hp // 5 if hp is None else hp
-        state.units[unit.name] = unit
-        state.pilots[pilot.name] = pilot
         state.stage.active_unit = unit.name
         state.stage.live_units[:] = [unit.name]
         if map_attached:
