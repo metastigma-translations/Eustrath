@@ -695,7 +695,7 @@ Five focused tests cover a surviving event Battle and its touch/finish tail, pos
 Scope remains limited: other Unit WeaponInfo tables are not extracted; Arch Thunder / generic event-area event attacks are still a separate unsupported path; player/AI turn callbacks, actual UI/animation/audio, blocking waits and a complete mission remain outstanding. Event Battle completion is not routed through ordinary `Battle.finishBattle` or the active-turn Arch Thunder `GameStage.areaAttack` path.
 
 
-### Native scripted generic event-area route — recovered, not yet implemented
+### Native scripted generic event-area route — geometry and target selector implemented; runtime integration pending
 
 The ARMv7 control flow for an area-weapon scenario #attack is now distinguished from both the ordinary event-Battle route and the active-turn Arch Thunder route:
 
