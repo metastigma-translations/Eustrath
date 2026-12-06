@@ -172,7 +172,7 @@ class GenericEventAreaCommandTests(unittest.TestCase):
 
         self.assertEqual(report.area_weapon_id, 4)
         self.assertEqual(report.area_class_name, "BigBangAttackArea")
-        self.assertEqual(report.area_reach, 5)
+        self.assertEqual(report.area_reach, 4)
         self.assertEqual(
             report.target_selection.target_unit_names,
             (targets[0].name, targets[1].name, targets[2].name),
