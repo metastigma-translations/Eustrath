@@ -84,7 +84,7 @@ class AreaAttackRuntimeTests(unittest.TestCase):
         runtime, _attacker, target, attacker_pilot, target_pilot = self.make_runtime()
         document = parse_scenario(
             "<begin 1>\n"
-            "#when $unit(Huben Draknir) attacked $unit(PyroKnight), save $flag(area_hit)\n"
+            "#when $unit(PyroKnight) attacked $unit(Huben Draknir), save $flag(area_hit)\n"
             "<end 1>\n",
             "area-hit.txt",
         )
@@ -121,7 +121,7 @@ class AreaAttackRuntimeTests(unittest.TestCase):
         runtime, _attacker, target, _pilot, _target_pilot = self.make_runtime()
         document = parse_scenario(
             "<begin 1>\n"
-            "#when $unit(Huben Draknir) missed $unit(PyroKnight), save $flag(area_miss)\n"
+            "#when $unit(PyroKnight) missed $unit(Huben Draknir), save $flag(area_miss)\n"
             "<end 1>\n",
             "area-miss.txt",
         )
