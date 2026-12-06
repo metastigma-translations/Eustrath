@@ -657,7 +657,7 @@ class AreaAttackRuntimeTests(unittest.TestCase):
 
 
 
-    def test_native_non_event_generic_area_attack_queues_results_consumes_resources_once_and_finishes(self):
+    def test_native_non_player_generic_area_attack_queues_results_consumes_resources_once_and_finishes(self):
         runtime = HeadlessScenarioRuntime()
         attacker = runtime._unit("Legnus")
         attacker.cell_position = Position(10, 10)
@@ -668,7 +668,7 @@ class AreaAttackRuntimeTests(unittest.TestCase):
         resolve_pilot_info(pilot)
         pilot.unit_name = attacker.name
         pilot.faction = 0
-        pilot.player_controlled = True
+        pilot.player_controlled = False
         pilot.kill_count = 0
         pilot.will_power = 100
         pilot.will_power_change = 0
@@ -716,6 +716,9 @@ class AreaAttackRuntimeTests(unittest.TestCase):
 
         report = runtime.area_attack(grid, rolls)
 
+        self.assertFalse(report.player_controlled)
+        self.assertTrue(report.player_pilot_save_requested)
+
         self.assertEqual(report.area_weapon_id, 4)
         self.assertEqual(report.weapon_index, 5)
         self.assertIsInstance(report.producer, __import__(
@@ -741,6 +744,11 @@ class AreaAttackRuntimeTests(unittest.TestCase):
         self.assertTrue(stage.turn_finished_condition_signaled)
 
         methods = [event.get("method") for event in runtime.state.scene_events]
+        self.assertIn("FieldMapScreen.savePlayerPilot:", methods)
+        self.assertLess(
+            methods.index("FieldMapScreen.savePlayerPilot:"),
+            methods.index("FieldMapScreen.showAreaAttackSceneByUnit:"),
+        )
         self.assertIn("-[GameStage genericAreaAttackByUnit:weapon:isEvent:damage:]", methods)
         self.assertLess(
             methods.index("-[GameStage genericAreaAttackByUnit:weapon:isEvent:damage:]"),
