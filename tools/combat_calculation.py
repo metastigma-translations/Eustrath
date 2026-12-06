@@ -179,6 +179,8 @@ def weapon_info_against_unit(
     attacker_unit_name: str,
     defender_unit_name: str | None,
     weapon_index: int,
+    *,
+    aim_point: Position | None = None,
 ) -> AdjustedWeaponInfo:
     """Mirror the ordinary-weapon path of Unit.weaponInfo:againstUnit: (0x10ee4).
 
@@ -193,10 +195,14 @@ def weapon_info_against_unit(
     - sets +0x1c to zero when activePPLevel:14 is nonzero;
     - replaces +0x24 with the Unit's current ammo count for this weapon index.
 
-    The return is a fresh value copy; RuntimeState is not mutated. The
-    defender reference is unused on this ordinary-weapon branch. Arch Thunder
-    has +0x08 == 0 and takes a separate target-position / aim-point attenuation
-    branch, so it is explicitly rejected here until that branch is recovered.
+    The return is a fresh value copy; RuntimeState is not mutated. For
+    Arch Thunder (+0x08 == 0, areaWeaponId +0x0c == 0), the native branch
+    obtains Unit.archThunderAttackRange, reads the class-global
+    +[Unit archThunderAimPoint], obtains the target Unit.cellPosition, and
+    scales the adjusted attack power by
+    (attackRange + 1 - ManhattanDistance(aimPoint, targetPosition)) /
+    (attackRange + 1). The aim point may be supplied explicitly or through
+    RuntimeState.arch_thunder_aim_point.
     """
     if isinstance(weapon_index, bool) or not isinstance(weapon_index, int):
         raise ValueError("weapon index must be an integer")
@@ -242,24 +248,28 @@ def weapon_info_against_unit(
     ):
         raise ValueError(f"weapon {weapon.name!r} has invalid byte flags")
 
-    # A nonzero WeaponInfo +0x08 selects the ordinary branch. Arch Thunder's
-    # zero marker takes a distinct distance/aim-point calculation.
-    if weapon.values[1] == 0:
+    # A zero WeaponInfo +0x08 marks an area weapon. In the extracted
+    # Optimus table, Arch Thunder is the sole such entry and has areaWeaponId
+    # (+0x0c) == 0. Its dynamic copy branch is target-position dependent.
+    is_area_weapon = weapon.values[1] == 0
+    if is_area_weapon and weapon.values[2] != 0:
         raise ValueError(
-            "Arch Thunder uses the target-dependent WeaponInfo branch, which is not yet reconstructed"
+            f"unsupported Optimus areaWeaponId {weapon.values[2]} for {weapon.name!r}"
         )
 
-    if attacker.ammo is None or len(attacker.ammo) < attacker.num_weapons:
-        raise ValueError(f"unit {attacker_unit_name!r} has incomplete ammo state")
-    ammo = attacker.ammo[weapon_index]
-    if (
-        isinstance(ammo, bool)
-        or not isinstance(ammo, int)
-        or not -(1 << 31) <= ammo <= (1 << 31) - 1
-    ):
-        raise ValueError(
-            f"unit {attacker_unit_name!r} ammo[{weapon_index}] must be a signed 32-bit integer"
-        )
+    ammo = None
+    if not is_area_weapon:
+        if attacker.ammo is None or len(attacker.ammo) < attacker.num_weapons:
+            raise ValueError(f"unit {attacker_unit_name!r} has incomplete ammo state")
+        ammo = attacker.ammo[weapon_index]
+        if (
+            isinstance(ammo, bool)
+            or not isinstance(ammo, int)
+            or not -(1 << 31) <= ammo <= (1 << 31) - 1
+        ):
+            raise ValueError(
+                f"unit {attacker_unit_name!r} ammo[{weapon_index}] must be a signed 32-bit integer"
+            )
 
     pilot_level = 0
     pp9 = 0
@@ -282,9 +292,10 @@ def weapon_info_against_unit(
         ):
             raise ValueError(f"pilot {pilot.name!r} has an unknown or invalid level")
         pilot_level = pilot.level
-        pp9 = active_pp_level(state, pilot.name, 9)
-        pp12 = active_pp_level(state, pilot.name, 12)
-        pp14 = active_pp_level(state, pilot.name, 14)
+        if not is_area_weapon:
+            pp9 = active_pp_level(state, pilot.name, 9)
+            pp12 = active_pp_level(state, pilot.name, 12)
+            pp14 = active_pp_level(state, pilot.name, 14)
 
     attack_adjust = attacker.attack_adjust
     # Unit.attackAdjust is an integer ivar and a newly allocated native Unit
@@ -303,6 +314,54 @@ def weapon_info_against_unit(
         _signed_int32(weapon.values[0] + attack_adjust)
         + _signed_int32(pilot_level * 10)
     )
+
+    if is_area_weapon:
+        # Unit.weaponInfo:againstUnit: only applies this distance adjustment
+        # when both the target Unit and a supported areaWeaponId are present.
+        # Native Arch Thunder gets its radius from the attacker's Pilot Will,
+        # but its aim point is the class-global Unit.archThunderAimPoint.
+        if defender_unit_name is None:
+            values = list(weapon.values)
+            values[0] = attack_power
+            return AdjustedWeaponInfo(
+                attacker_unit_name=attacker_unit_name,
+                defender_unit_name=None,
+                weapon_index=weapon_index,
+                name=weapon.name,
+                values=tuple(values),
+                flags=weapon.flags,
+            )
+        defender = state.units.get(defender_unit_name)
+        if defender is None:
+            raise ValueError(f"defender unit {defender_unit_name!r} is not loaded")
+        if defender.cell_position is None:
+            raise ValueError(
+                f"defender unit {defender_unit_name!r} has no resolved cell position for Arch Thunder"
+            )
+        resolved_aim_point = (
+            aim_point if aim_point is not None else state.arch_thunder_aim_point
+        )
+        if not isinstance(resolved_aim_point, Position):
+            raise ValueError(
+                "Arch Thunder requires the native class-global aim point from +[Unit archThunderAimPoint]"
+            )
+        ranges = arch_thunder_ranges(state, attacker_unit_name)
+        distance = arch_thunder_manhattan_distance(
+            resolved_aim_point, defender.cell_position
+        )
+        attack_power = arch_thunder_damage_power_for_distance(
+            attack_power, distance, ranges.attack_range
+        )
+        values = list(weapon.values)
+        values[0] = attack_power
+        return AdjustedWeaponInfo(
+            attacker_unit_name=attacker_unit_name,
+            defender_unit_name=defender_unit_name,
+            weapon_index=weapon_index,
+            name=weapon.name,
+            values=tuple(values),
+            flags=weapon.flags,
+        )
 
     range_value = weapon.values[2]
     if range_value > 1:
@@ -503,12 +562,14 @@ def calculate_attack_with_weapon(
     field_grid: FieldTypeGrid,
     *,
     counter_weapon: int = -1,
+    aim_point: Position | None = None,
 ) -> AttackCalculation:
     """Mirror ordinary-weapon calculationWithWeapon:againstUnit:counterWeapon:.
 
-    Supported evidence-backed path: Tianerx Optimus weapon entries 0..4.
-    Arch Thunder entry 5 uses a distinct target/aim-point branch in
-    weaponInfo:againstUnit: and is not approximated here.
+    Supported evidence-backed path: Tianerx Optimus weapon entries 0..4,
+    plus Arch Thunder entry 5 when its native class-global aim point is known.
+    The area weapon copy scales attack power using the target Unit's
+    Manhattan distance from that aim point and archThunderAttackRange.
 
     The returned record is a pure calculation result; this helper does not
     mutate Unit HP, ammunition, EN, Pilot will, battle state, or event queues.
@@ -537,7 +598,11 @@ def calculate_attack_with_weapon(
     )
 
     weapon = weapon_info_against_unit(
-        state, attacker_unit_name, defender_unit_name, weapon_index
+        state,
+        attacker_unit_name,
+        defender_unit_name,
+        weapon_index,
+        aim_point=aim_point,
     )
     elemental = elemental_adjust_for_weapon(
         state, attacker_unit_name, defender_unit_name, weapon_index
