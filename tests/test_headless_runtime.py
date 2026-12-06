@@ -2371,6 +2371,13 @@ class BattleResourceAndFinishTurnIntegrationTests(unittest.TestCase):
             AttackResult(
                 damage=10, hp=990, experience=35, level=0,
                 hit=True, critical=False, destroyed=False,
+                native_word_0x14=0,
+                native_word_0x18=0,
+                native_word_0x1c=0,
+                native_word_0x20=0,
+                native_word_0x24=0,
+                native_word_0x28=0,
+                native_word_0x2c=0,
             ),
         )
         runtime.state.stage.turn_finished_condition_signaled = True
@@ -2405,6 +2412,13 @@ class BattleResourceAndFinishTurnIntegrationTests(unittest.TestCase):
             AttackResult(
                 damage=10, hp=990, experience=35, level=0,
                 hit=True, critical=False, destroyed=False,
+                native_word_0x14=0,
+                native_word_0x18=0,
+                native_word_0x1c=0,
+                native_word_0x20=0,
+                native_word_0x24=0,
+                native_word_0x28=0,
+                native_word_0x2c=0,
             ),
         )
         runtime.state.stage.is_game_over = None
@@ -2429,6 +2443,13 @@ class BattleResourceAndFinishTurnIntegrationTests(unittest.TestCase):
             AttackResult(
                 damage=10, hp=990, experience=35, level=0,
                 hit=True, critical=False, destroyed=False,
+                native_word_0x14=0,
+                native_word_0x18=0,
+                native_word_0x1c=0,
+                native_word_0x20=0,
+                native_word_0x24=0,
+                native_word_0x28=0,
+                native_word_0x2c=0,
             ),
         )
         runtime.state.stage.is_game_over = False
