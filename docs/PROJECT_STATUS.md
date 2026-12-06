@@ -108,3 +108,12 @@ This is an isolated binary-confirmed leaf only. Dynamic weapon availability, the
 
 
 **Correction to the event-movement evidence:** the newly added `Unit.attackRangeAfterMove:` helper is a separate selector leaf, not an input to `Map.moveUnitForEventAttackBy:opponent:weapon:`. The latter reads the selected weapon's WeaponInfo minimum/maximum range directly. The movement-method disassembly shows pathfinding prepared for the attacker, a mobility-map build with mobility 10000 and the attacker's movement type, followed by candidate-cell scanning and a final `moveUnit:toCell:` call. The candidate ranking details are being reconstructed separately.
+
+
+## 2026-12-06 progress — event-attack candidate scan
+
+Added `tools/event_attack_movement.py` and eight regression tests for the candidate-cell scan in ARMv7 `Map.moveUnitForEventAttackBy:opponent:weapon:` (`0xa768`). The selector uses the selected WeaponInfo's own inclusive min/max range (not the separate `Unit.attackRangeAfterMove:` union), returns early when the attacker is already in range, and otherwise scans Manhattan rings in the recovered four-edge diagonal order. It excludes out-of-bounds and occupied cells, chooses the largest positive remaining `cellMobility`, and preserves the first candidate on ties by using the native strict-greater comparison. When none qualifies, it preserves the attacker's starting point and reports no selection.
+
+Paired CI on code head `671857b1220b03a895621d8cf66d98f185a2e1d6`: push run [#47629101761](https://github.com/metastigma-translations/Eustrath/actions/runs/47629101761) (**#924**) and pull_request run [#47629103429](https://github.com/metastigma-translations/Eustrath/actions/runs/47629103429) (**#925**) both succeeded with **483 tests** and `python -m compileall -q tools tests`.
+
+No weighted progress change: the new selector is not yet composed with the runtime's pathfinding setup, destination movement, event Battle creation, or scenario `#attack` dispatcher. Overall remains **36.3%** (Stage 0 86%, Stage 1 75%, Stage 2 61.3%, Stage 3 0%, Stage 4 0%). PR #2 remains open Draft and unmerged.
