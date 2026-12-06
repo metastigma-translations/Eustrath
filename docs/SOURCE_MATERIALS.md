@@ -34,6 +34,21 @@ A string-table inspection of this exact binary confirms Objective-C names releva
 - `-[Unit(Battle) attackResultWithWeapon:againstUnit:damage:]`
 
 
+## Complete static WeaponInfo extraction — 2026-12-06
+
+The original Mach-O contains the complete per-unit WeaponInfo database. This supersedes earlier notes that only the Tianerx Optimus table was extracted; dynamic combat formulas are still only implemented for Optimus.
+
+- `-[Unit initWeaponInfo]`: IMP `0xdd05`, Thumb disassembly starts `0xdd04`.
+- It reads `UnitInfo.unitId` from UnitInfo byte offset `+0x2c`, indexes a 44-word cumulative offset vector at VA `0x6b344`, and computes `numWeapons = offsets[unitId + 1] - offsets[unitId]`.
+- The 151-record global WeaponInfo array begins at VA `0x6d7a0`; each record is `0x40` bytes. Record layout: CFString pointer at `+0x00`, fourteen signed 32-bit words at `+0x04..+0x3b`, two byte flags at `+0x3c` / `+0x3d`, trailing padding.
+- `initWeaponInfo:` copies each record's signed word at `+0x24` into `Unit.ammo[index]`; this is the initial ammo-capacity array. `Unit.usedWeapon:` then operates on the chosen record and that ammo array.
+- The 44 cumulative offsets yield exactly 43 native IDs `0..42` and 151 records. The extracted payload is embedded in `tools/weapon_info.py`; tests validate all per-ID slice counts, field widths, the complete Optimus compatibility slice, and area IDs.
+- Area tail records found in static tables: ID 0 Arch Thunder (unitId 1); ID 1 Breath of Fire (unitId 3); ID 2 Judgement (unitId 6); ID 3 The Last Judgement (unitId 7); ID 4 The Abyss (unitId 12); ID 5 The Abyss (unitId 13); ID 6 The Big Bang (unitId 14); ID 7 Hecatomb (unitId 15). ID 0 remains the separate Arch Thunder route. Geometry factory ID 7 is nil, so Hecatomb is not silently treated as a supported shape.
+- `Unit.isMechanicalUnit` at IMP `0xddc1` returns true for `unitId == 15` or `unitId > 28`; this explains the alternate level contribution used by `weaponInfo:againstUnit:`. Dynamic combat calculations are not yet generalized to these tables.
+
+`tests/test_native_weapon_tables.py` validates the extracted static dataset. Do not re-extract from a newly uploaded archive; use the retained binary and hash above if an independent re-check is needed.
+
+
 The 2026-12-06 per-target generic event-area disassembly checkpoint further verifies these implementation addresses and call order (IMP values retain the Thumb bit; disassembly labels are even-aligned):
 
 - `GameStage.eventAttackBy:opponent:withAreaWeapon:damage:`: IMP `0x1d40d`, disassembly starts `0x1d40c`; calls the attacker's `attackResultWithWeapon:againstUnit:damage:`, then branches on hit.
