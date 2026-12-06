@@ -108,6 +108,49 @@ class WeaponResourceTests(unittest.TestCase):
             use_weapon_resources(state, unit.name, 0)
 
 
+class GenericNativeWeaponTableTests(unittest.TestCase):
+    def make_unit_state(self, unit_info_name):
+        state = RuntimeState()
+        unit = UnitState(name="Generic")
+        unit.unit_info_name = unit_info_name
+        resolve_unit_info(unit)
+        unit.current_energy = 100
+        state.units[unit.name] = unit
+        return state, unit
+
+    def test_resolver_loads_yughelle_table_and_used_weapon_decrements_limited_ammo(self):
+        state, unit = self.make_unit_state("Yughelle")
+        self.assertEqual(unit.weapon_info_set, "native_unit_id_4")
+        self.assertEqual(unit.num_weapons, 4)
+        self.assertEqual(unit.ammo, (15, 12, -1, -1))
+
+        report = use_weapon_resources(state, unit.name, 0)
+
+        self.assertEqual(report.weapon_name, "Grenade")
+        self.assertEqual((report.ammo_before, report.ammo_after), (15, 14))
+        self.assertEqual(unit.ammo, (14, 12, -1, -1))
+        self.assertEqual(unit.current_energy, 100)
+
+    def test_area_weapon_getters_resolve_non_optimus_tables(self):
+        state, unit = self.make_unit_state("Super Huben Draknir")
+        self.assertEqual(unit.weapon_info_set, "native_unit_id_3")
+        self.assertEqual(unit.num_weapons, 6)
+        selection = unit_area_weapon_selection(state, unit.name)
+        self.assertEqual(
+            (selection.weapon_index, selection.area_weapon_id, selection.weapon_name),
+            (5, 1, "Breath of Fire"),
+        )
+        classification = unit_is_area_weapon(state, unit.name, 5)
+        self.assertTrue(classification.is_area_weapon)
+        self.assertEqual(classification.native_area_marker, 0)
+
+    def test_area_weapon_id_seven_is_loaded_but_shape_factory_still_returns_nil(self):
+        state, unit = self.make_unit_state("Celtakroth")
+        selection = unit_area_weapon_selection(state, unit.name)
+        self.assertEqual(selection.area_weapon_id, 7)
+        self.assertEqual(selection.weapon_name, "Hecatomb")
+
+
 class AreaWeaponClassificationTests(unittest.TestCase):
     def make_state(self):
         state = RuntimeState()
