@@ -615,3 +615,20 @@ The result consumer and game-over check are also composed:
 Focused coverage includes WeaponInfo target attenuation, zero-initialized aim point, focusCell / activeWeapon preconditions, producer target order / hit-miss records / batch preflight, the 48-byte data layout / snapshot, per-target hit/miss/kill/item/event/Will, aggregate EXP / PP6 / level-up, active-Pilot Will and PP cleanup, native ally-Luke game-over predicate / monotonic flag, pre-kill flush ordering, game-over early stop, and post-signal finishTurn dispatch. The latest paired CI for head 6fcc1168e669ed9aebf9fff47893aa892d1f0aa2 executes 454 tests successfully and passes python -m compileall -q tools tests.
 
 This is a callable, headless reconstruction of the Arch Thunder producer, native GameStage.areaAttack caller, resource handoff and finishAreaAttack consumer, not a fully playable scenario. The caller is composed for the extracted Tianerx Optimus Arch Thunder case (`areaWeaponId == 0`); generic areaWeaponId branches and the outer scenario #attack / player-AI callback path remain unwired. checkGameOver is reconstructed as one native mission predicate, but broader victory/defeat conditions, player scripting, AI target selection, actual blocking waits and rendered battle effects remain outside the headless runtime.
+
+
+### Native scripted event-Battle completion: `GameStage.finishEventAttack`
+
+`HeadlessScenarioRuntime.finish_event_attack(document)` now models the post-touch tail at ARMv7 `0x1d4f0` separately from `Battle.finishBattle`:
+
+1. It is a nonblocking handoff: the method returns `None` until the event's `userTouchCondition` predicate is signaled.
+2. It requires a live `BattleState` marked `is_event == True`, with known attacker, opponent and destroyed byte.
+3. When the stored 0x30-byte AttackResult is destroyed, it invokes the already reconstructed `process_kill_with_subject_object(...)` path for the Battle opponent, corresponding to native `crashUnit:` / `processKillWithSubject:object:`.
+4. It calls `check_game_over()` even when the target survived.
+5. It clears `GameStage.battle`.
+
+This method deliberately does **not** call `Battle.finishBattle`, apply the ordinary Battle result consumer/EXP/Will/reward logic, set `didAttack`, or use the active-turn Arch Thunder `GameStage.areaAttack` path. The event Battle's own UI callback supplies the touch-condition signal; it is not the ordinary `showTurnResults` -> `signalUserTouch` turn-presentation flow.
+
+Four focused tests cover surviving and destroyed event results, pre-touch waiting, regular-Battle rejection and the post-kill clear order. The latest paired CI for source head `3ceee69699bd0b598880125db2f31fc3a59875e6` passes **467 tests** and `python -m compileall -q tools tests` in both push #903 and PR #904.
+
+The ordinary scripted-event attack remains unconnected end-to-end. In particular, `Map.moveUnitForEventAttackBy:opponent:weapon:` must select the legal reachable attack cell using the native attack-range and mobility rules before the damage calculation. Its implementation is not a visual-only move and must not be bypassed. The generic event-area branch also remains separate from the active-turn Arch Thunder caller.
