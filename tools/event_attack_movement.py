@@ -132,3 +132,14 @@ def select_event_attack_cell(
         remaining_mobility=best_mobility,
         scanned_candidates=scanned,
     )
+
+
+
+@dataclass(frozen=True)
+class EventAttackMovementExecution:
+    """Headless result after applying the selected Map.moveUnit:toCell: route."""
+
+    selection: EventAttackCellSelection
+    waypoints: tuple[Position, ...]
+    movement_applied: bool
+    failure_reason: str | None = None
