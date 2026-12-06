@@ -395,15 +395,15 @@ def select_ai_area_attack_aim_point(
         raise ValueError("AI area search requires attacker to be GameStage.activeUnit")
     origin = _position(attacker.cell_position, "attacker.cellPosition")
     shape = resolve_mass_attack_area_shape(area_weapon_id)
-    if area_weapon_id == 0:
-        raise ValueError("AI generic area search rejects Arch Thunder ID0")
     live_count = len(state.stage.live_units)
-    reach = area_weapon_range(state, attacker_unit_name)
     if live_count <= 3:
         return NativeAIAreaAimSelection(
             attacker_unit_name, area_weapon_id, shape.class_name,
-            origin, origin, reach, 0, False, 0,
+            origin, origin, 0, 0, False, 0,
         )
+    if area_weapon_id == 0:
+        raise ValueError("AI generic area search rejects Arch Thunder ID0")
+    reach = area_weapon_range(state, attacker_unit_name)
 
     width = getattr(field_grid, "width", None)
     height = getattr(field_grid, "height", None)
