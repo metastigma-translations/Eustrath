@@ -460,7 +460,7 @@ class AreaAttackRuntimeTests(unittest.TestCase):
 
         self.assertEqual(report.attacker_unit_name, attacker.name)
         self.assertEqual(report.aim_point, Position(1, 1))
-        self.assertEqual(report.attack_range, 4)
+        self.assertEqual(report.attack_range, 3)
         self.assertEqual(
             [(target.unit_name, target.distance) for target in report.targets],
             [(first.name, 0), (second.name, 1)],
