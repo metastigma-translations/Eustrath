@@ -3,9 +3,15 @@ import unittest
 
 from tools.attack_area_geometry import (
     can_attack_cell,
+    native_area_attack_gain_score,
     resolve_mass_attack_area_shape,
+    select_ai_area_attack_aim_point,
 )
-from tools.runtime_state import Position
+from tools.runtime_state import (
+    PilotAbility, PilotState, Position, RuntimeState, UnitState,
+)
+from tools.unit_movement_stats import resolve_unit_info
+from tools.validate_maps import FieldTypeGrid
 
 
 class MassAttackAreaShapeTests(unittest.TestCase):
@@ -88,6 +94,169 @@ class MassAttackAreaShapeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             can_attack_cell(3, Position(0, 0), Position(0, 0), -1, Position(1, 0))
 
+
+
+
+
+class AIAreaAttackSelectionTests(unittest.TestCase):
+    def make_runtime(self, *, area_model="Ignar Trakhis", area_weapon_id=2):
+        state = RuntimeState()
+        attacker = UnitState(name=area_model, unit_info_name=area_model)
+        attacker.cell_position = Position(10, 10)
+        attacker.pilot_name = "Attacker Pilot"
+        resolve_unit_info(attacker)
+        state.units[attacker.name] = attacker
+        state.pilots[attacker.pilot_name] = PilotState(
+            name=attacker.pilot_name,
+            ability=PilotAbility(),
+            faction=0,
+            level=10,
+            will_power=100,
+            will_power_change=0,
+            pp_levels=(0,) * 15,
+            pp_flags=(0,) * 15,
+        )
+        state.stage.active_unit = attacker.name
+        state.stage.live_units[:] = [attacker.name]
+        return state, attacker
+
+    def add_unit(self, state, name, position, faction):
+        unit = UnitState(
+            name=name,
+            unit_info_name="Inishiard",
+            cell_position=position,
+            pilot_name=f"Pilot {name}",
+        )
+        resolve_unit_info(unit)
+        state.units[name] = unit
+        state.pilots[unit.pilot_name] = PilotState(
+            name=unit.pilot_name,
+            ability=PilotAbility(),
+            faction=faction,
+            level=10,
+            will_power=100,
+            pp_levels=(0,) * 15,
+            pp_flags=(0,) * 15,
+        )
+        state.stage.live_units.append(name)
+        return unit
+
+    @staticmethod
+    def map_grid(width=21, height=21):
+        return FieldTypeGrid(
+            path="<ai-area-search>",
+            width=width,
+            height=height,
+            field_types=(1,) * (width * height),
+        )
+
+    def test_gain_counts_enemies_minus_allies_and_requires_more_than_two_enemies(self):
+        state, attacker = self.make_runtime()
+        attack_position = attacker.cell_position
+        for name, pos, faction in (
+            ("Enemy A", Position(10, 9), 1),
+            ("Enemy B", Position(11, 10), 1),
+            ("Enemy C", Position(10, 11), 1),
+            ("Ally A", Position(9, 10), 0),
+        ):
+            self.add_unit(state, name, pos, faction)
+
+        gain = native_area_attack_gain_score(
+            state,
+            attacker.name,
+            3,
+            attack_position,
+            Position(10, 10),
+            2,
+        )
+        self.assertEqual(gain, 2)
+
+        # Only two enemies in the attack area: the native method returns zero.
+        state.stage.live_units.remove("Enemy C")
+        gain = native_area_attack_gain_score(
+            state,
+            attacker.name,
+            3,
+            attack_position,
+            Position(10, 10),
+            2,
+        )
+        self.assertEqual(gain, 0)
+
+    def test_linear_ai_search_scans_only_native_perimeter_and_selects_best_point(self):
+        state, attacker = self.make_runtime()
+        for index, y in enumerate((9, 8, 7)):
+            self.add_unit(state, f"Enemy {index}", Position(10, y), 1)
+        self.add_unit(state, "Ally", Position(10, 6), 0)
+
+        selection = select_ai_area_attack_aim_point(
+            state, attacker.name, 2, field_grid=self.map_grid()
+        )
+
+        self.assertTrue(selection.selected)
+        self.assertEqual(selection.area_class_name, "LinearAttackArea")
+        self.assertEqual(selection.reach, 20)
+        self.assertEqual(selection.gain, 2)
+        self.assertEqual(selection.aim_point, Position(10, 0))
+        self.assertEqual(selection.candidate_points_tested, 84)
+
+    def test_circular_and_bigbang_ai_paths_score_the_initial_area_without_scanning(self):
+        state, attacker = self.make_runtime(area_model="Legnus")
+        for index, position in enumerate((
+            Position(10, 9), Position(11, 10), Position(10, 11),
+        )):
+            self.add_unit(state, f"Enemy {index}", position, 1)
+
+        # Legnus ends in areaWeaponId 4 (BigBang), whose aim direction is unused.
+        selection = select_ai_area_attack_aim_point(
+            state, attacker.name, 4, field_grid=self.map_grid()
+        )
+
+        self.assertTrue(selection.selected)
+        self.assertEqual(selection.area_class_name, "BigBangAttackArea")
+        self.assertEqual(selection.gain, 3)
+        self.assertEqual(selection.aim_point, attacker.cell_position)
+        self.assertEqual(selection.candidate_points_tested, 1)
+
+    def test_nil_target_ai_search_rejects_small_live_unit_count_and_arch_thunder(self):
+        state, attacker = self.make_runtime()
+        self.add_unit(state, "Enemy A", Position(10, 9), 1)
+        self.add_unit(state, "Enemy B", Position(10, 8), 1)
+
+        too_small = select_ai_area_attack_aim_point(
+            state, attacker.name, 2, field_grid=self.map_grid()
+        )
+        self.assertFalse(too_small.selected)
+        self.assertEqual(too_small.candidate_points_tested, 0)
+
+        with self.assertRaisesRegex(ValueError, "rejects Arch Thunder"):
+            select_ai_area_attack_aim_point(
+                state, attacker.name, 0, field_grid=self.map_grid()
+            )
+
+    def test_gain_requires_active_unit_and_known_non_nil_pilot_factions(self):
+        state, attacker = self.make_runtime()
+        self.add_unit(state, "Enemy A", Position(10, 9), 1)
+        self.add_unit(state, "Enemy B", Position(10, 8), 1)
+        self.add_unit(state, "Enemy C", Position(10, 7), 1)
+
+        state.stage.active_unit = None
+        with self.assertRaisesRegex(ValueError, "GameStage.activeUnit"):
+            native_area_attack_gain_score(
+                state, attacker.name, 3,
+                attacker.cell_position, attacker.cell_position, 2,
+            )
+        state.stage.active_unit = attacker.name
+        state.pilots["Pilot Enemy A"].faction = None
+        with self.assertRaisesRegex(ValueError, "unresolved Pilot faction"):
+            native_area_attack_gain_score(
+                state, attacker.name, 3,
+                attacker.cell_position, attacker.cell_position, 2,
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
 
 if __name__ == "__main__":
     unittest.main()
