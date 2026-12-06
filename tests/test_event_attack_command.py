@@ -62,15 +62,18 @@ class ScriptedEventAttackCommandTests(unittest.TestCase):
         runtime.state.stage.map_data_filename = "EventMove"
 
         source = (
+            "<begin header>\n"
             "#mapfield: EventMove\n"
+            "<end header>\n"
             "<begin 1>\n"
             "#attack $unit(Tianerx) $unit(Target) $weapon(0) $hit(0)\n"
             "<end 1>\n"
         )
         document = parse_scenario(source, "event-attack-command.isn")
+        section = next(item for item in document.sections if item.label == "1")
         attack_line = next(
             node.line
-            for node in document.sections[0].nodes
+            for node in section.nodes
             if getattr(node, "name", None) == "attack"
         )
         return runtime, document, attack_line, attacker, opponent, pilot
@@ -128,14 +131,11 @@ class ScriptedEventAttackCommandTests(unittest.TestCase):
     def test_positive_hit_override_is_applied_before_weapon_resource_use(self):
         with tempfile.TemporaryDirectory() as temp:
             runtime, document, line, _attacker, _opponent, _pilot = self.make_runtime(Path(temp))
-            node = next(
-                item for item in document.sections[0].nodes
-                if getattr(item, "name", None) == "attack"
-            )
             source = document.source.replace("$hit(0)", "$hit(150)")
             document = parse_scenario(source, document.source)
+            section = next(item for item in document.sections if item.label == "1")
             line = next(
-                item.line for item in document.sections[0].nodes
+                item.line for item in section.nodes
                 if getattr(item, "name", None) == "attack"
             )
             result = runtime.execute_section(
@@ -161,8 +161,9 @@ class ScriptedEventAttackCommandTests(unittest.TestCase):
             runtime, document, _line, _attacker, opponent, _pilot = self.make_runtime(Path(temp))
             source = document.source.replace("$hit(0)", "$hit(-1)")
             document = parse_scenario(source, document.source)
+            section = next(item for item in document.sections if item.label == "1")
             line = next(
-                item.line for item in document.sections[0].nodes
+                item.line for item in section.nodes
                 if getattr(item, "name", None) == "attack"
             )
             result = runtime.execute_section(
@@ -219,8 +220,9 @@ class ScriptedEventAttackCommandTests(unittest.TestCase):
             runtime, document, _line, attacker, _opponent, _pilot = self.make_runtime(Path(temp))
             source = document.source.replace("$weapon(0)", "$weapon(5)")
             document = parse_scenario(source, document.source)
+            section = next(item for item in document.sections if item.label == "1")
             line = next(
-                item.line for item in document.sections[0].nodes
+                item.line for item in section.nodes
                 if getattr(item, "name", None) == "attack"
             )
             before = attacker.cell_position
