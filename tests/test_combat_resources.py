@@ -2,9 +2,11 @@ import unittest
 
 from tools.combat_resources import (
     use_weapon_resources, unit_area_weapon_selection, unit_is_area_weapon,
+    unit_is_weapon_available,
 )
 from tools.runtime_state import PilotState, RuntimeState, UnitState
 from tools.unit_movement_stats import resolve_unit_info
+from tools.combat_calculation import area_weapon_range
 from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
 
 
@@ -106,6 +108,67 @@ class WeaponResourceTests(unittest.TestCase):
         unit.current_energy = None
         with self.assertRaises(ValueError):
             use_weapon_resources(state, unit.name, 0)
+
+
+    def test_area_weapon_available_uses_will_energy_ammo_and_range(self):
+        state, unit = self.make_state(ammo=(-1, -1, -1, -1, -1, 2))
+        pilot = state.pilots[unit.pilot_name]
+        pilot.will_power = 220
+        distance = 0
+
+        self.assertTrue(unit_is_weapon_available(
+            state, unit.name, 5,
+            distance=distance, moved=False, is_counter=False,
+        ))
+
+    def test_area_weapon_is_not_available_as_a_counter(self):
+        state, unit = self.make_state(ammo=(-1, -1, -1, -1, -1, 2))
+        state.pilots[unit.pilot_name].will_power = 220
+
+        self.assertFalse(unit_is_weapon_available(
+            state, unit.name, 5,
+            distance=0, moved=False, is_counter=True,
+        ))
+
+    def test_area_weapon_availability_checks_current_ammo_word(self):
+        state, unit = self.make_state(ammo=(-1, -1, -1, -1, -1, 0))
+        state.pilots[unit.pilot_name].will_power = 220
+
+        self.assertFalse(unit_is_weapon_available(
+            state, unit.name, 5,
+            distance=0, moved=False, is_counter=False,
+        ))
+
+    def test_area_weapon_availability_checks_current_energy(self):
+        state, unit = self.make_state(ammo=(-1, -1, -1, -1, -1, 2))
+        state.pilots[unit.pilot_name].will_power = 220
+        unit.current_energy = OPTIMUS_TIANERX_WEAPONS[5].energy_consumption - 1
+
+        self.assertFalse(unit_is_weapon_available(
+            state, unit.name, 5,
+            distance=0, moved=False, is_counter=False,
+        ))
+
+    def test_area_weapon_availability_checks_pilot_will_requirement(self):
+        state, unit = self.make_state(ammo=(-1, -1, -1, -1, -1, 2))
+        requirement = OPTIMUS_TIANERX_WEAPONS[5].values[5]
+        state.pilots[unit.pilot_name].will_power = requirement - 1
+
+        self.assertFalse(unit_is_weapon_available(
+            state, unit.name, 5,
+            distance=0, moved=False, is_counter=False,
+        ))
+
+    def test_area_weapon_availability_uses_native_area_weapon_range(self):
+        state, unit = self.make_state(ammo=(-1, -1, -1, -1, -1, 2))
+        state.pilots[unit.pilot_name].will_power = 220
+        maximum = area_weapon_range(state, unit.name)
+
+        self.assertFalse(unit_is_weapon_available(
+            state, unit.name, 5,
+            distance=maximum + 1, moved=False, is_counter=False,
+        ))
+
 
 
 class GenericNativeWeaponTableTests(unittest.TestCase):
