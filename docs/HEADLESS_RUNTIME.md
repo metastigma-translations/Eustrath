@@ -534,7 +534,20 @@ The original ARMv7 GameStage.playATurn method at 0x17dec establishes the start-o
 5. For a player-controlled Pilot, read DarkTouch.autoPlayMode: false selects playerTurn -> startPlayerTurn, true selects nonPlayerTurn -> runNonPlayerTurn. A non-player-controlled or unpiloted Unit selects runNonPlayerTurn.
 6. Call waitTillTurnFinished, then finishTurn.
 
-The headless runtime models the state-changing prefix through prepare_active_unit_turn(...) and HeadlessScenarioRuntime.prepare_active_unit_turn(...): EN recovery, conditional PP cleanup, action-flag reset, condition preparation, and the exact callback selector. It records startPlayerTurn / runNonPlayerTurn as a dispatch request only. It does not execute player scripting, AI, main-thread UI, the blocking condition wait, or the remaining finishTurn presentation/flush sequence.
+The headless runtime models the state-changing `playATurn` prefix through `prepare_active_unit_turn(...)` and `HeadlessScenarioRuntime.prepare_active_unit_turn(...)`: EN recovery, conditional PP cleanup, action-flag reset, condition preparation, and the exact callback selector. It records `startPlayerTurn` / `runNonPlayerTurn` as a dispatch request only.
+
+A separate, verified prefix of `GameStage.runNonPlayerTurn` is now callable through `HeadlessScenarioRuntime.prepare_non_player_turn_pp_activations(random_nibbles=...)`. Its recovered order is:
+
+1. While `Pilot.canUsePP:7` is true, Will is greater than 110, and active Unit HP is below `ceil(maxHP / 2)`, call `Pilot.activatePP:7` repeatedly. PP7 restores `maxHP * (ppLevel[7] + 1) / 10` through `Unit.restoreByAbility:` / `Unit.repair:`, and charges the PP7 ability cost directly from current Will; the special PP7 branch does not set `ppFlag[7]`.
+2. Continue into the offensive PP gate only when active Unit `attackType > 1` and `movePattern != 5`.
+3. If Will is greater than 130 and `Pilot.canUsePP:13` succeeds, consume one native random low nibble; activate PP13 only when it is zero (1/16).
+4. Then, if current Will is greater than 120 and `Pilot.canUsePP:8` succeeds, consume the next random low nibble; activate PP8 only when it is less than `ppLevel[8]`. Because PP13 is checked first, its Will cost affects the following PP8 gate.
+
+The underlying Pilot helpers are reconstructed separately: `canUsePP:` checks Will >49, positive PP level, then `ppDisabled:`; `ppDisabled:` uses `Unit.isMaxHP` for PP7, always returns NO for PP11, and otherwise reads the slot's PP flag. `activatePP:` uses the special PP7 restore branch, skips the effect/flag branch for PP11, and for ordinary slots requests `Unit.setEffect:`, sets the selected PP flag and directly reduces/clamps current Will by `+[Pilot abilityCost:]`.
+
+The replay API accepts an exact tuple of low four-bit random values (`random_nibbles`), consumed only when the corresponding branch reaches its `arc4random() & 0x0f` call. Missing or unused values fail before any state is committed; the operation uses a shadow state and commits atomically. Visual effects are requests only.
+
+This is only the PP activation prefix, not the complete `runNonPlayerTurn` callback. Repair-target selection, weapon choice, target choice, AI movement/attack policy, battle orchestration, real random source, main-thread UI and blocking waits remain unimplemented. `startPlayerTurn` and the complete player scripting callback also remain unexecuted.
 
 ## Native GameStage active-unit scheduler
 
