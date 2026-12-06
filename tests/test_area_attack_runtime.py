@@ -578,7 +578,6 @@ class AreaAttackRuntimeTests(unittest.TestCase):
         pilot.will_power_change = 0
         pilot.faction = 0
         pilot.player_controlled = True
-        pilot.pilot_id = 2
         attacker.current_energy = calculate_max_energy(runtime.state, attacker.name)
 
         stage = runtime.state.stage
