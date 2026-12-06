@@ -5,6 +5,11 @@
 **Current development target:** headless game-core reconstruction, before the Windows/Linux desktop prototype  
 **Canonical roadmap:** [ROADMAP.md](ROADMAP.md)  
 **Runtime evidence and limitations:** [HEADLESS_RUNTIME.md](HEADLESS_RUNTIME.md)
+**Original source archives and executable:** [SOURCE_MATERIALS.md](SOURCE_MATERIALS.md) — files already supplied by the user; retrieve from the Library instead of requesting another upload.
+
+## Persistent source-file handoff
+
+The original `Eustrath HD.7z` archive and extracted `Eustrath HD` Mach-O executable have already been supplied and are retained in the user's Library. Their exact names, byte sizes, SHA-256 hashes, verified Mach-O architecture, and retrieval procedure are recorded in [SOURCE_MATERIALS.md](SOURCE_MATERIALS.md). Before any future request for source material, check that inventory and retrieve the existing Library item. **Do not ask the user to upload these files again.** Keep the proprietary executable/archive out of Git; commit only source provenance, hashes, disassembly findings, and reproducible analysis notes.
 
 ## Overall progress calculation
 
