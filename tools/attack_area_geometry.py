@@ -183,3 +183,96 @@ def can_attack_cell(
     if shape.class_name == "BlazeSpoutAttackArea":
         return _blaze_spout_contains(origin, aim, reach, target)
     raise AssertionError(f"unhandled native area class {shape.class_name}")
+
+
+
+@dataclass(frozen=True)
+class EventAreaTargetSelection:
+    """Target order selected by genericAreaAttackByUnit:isEvent:damage:."""
+
+    attacker_unit_name: str
+    opponent_aim_unit_name: str
+    area_weapon_id: int
+    area_class_name: str
+    attack_position: Position
+    aim_point: Position
+    reach: int
+    target_unit_names: tuple[str, ...]
+
+
+def select_event_area_attack_targets(
+    state,
+    attacker_unit_name: str,
+    opponent_aim_unit_name: str,
+    area_weapon_id: int,
+    reach: int,
+) -> EventAreaTargetSelection:
+    """Select direct event-area victims in native GameStage.liveUnits order.
+
+    This is the scenario-target (non-nil opponent) path through
+    GameStage.aimAreaAttackBy:target: and genericAreaAttackByUnit:weapon:isEvent:damage:.
+    It rejects Arch Thunder ID 0, requires more than three live Units, creates
+    the shape at attacker's cellPosition, and directs Linear / BlazeSpout at
+    the supplied opponent's cellPosition. It then snapshots liveUnits, skips
+    the attacker, and includes every remaining Unit whose cell passes the
+    native shape predicate. It does not roll damage, mutate HP, apply kill
+    events, or consume weapon resources.
+    """
+    from tools.runtime_state import RuntimeState
+
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    if not isinstance(attacker_unit_name, str) or not attacker_unit_name:
+        raise ValueError("attacker_unit_name must be non-empty")
+    if not isinstance(opponent_aim_unit_name, str) or not opponent_aim_unit_name:
+        raise ValueError("opponent_aim_unit_name must be non-empty")
+    area_weapon_id = _int32(area_weapon_id, "area_weapon_id")
+    reach = _int32(reach, "reach")
+    shape = resolve_mass_attack_area_shape(area_weapon_id)
+    if area_weapon_id == 0:
+        raise ValueError(
+            "aimAreaAttackBy:target: rejects areaWeaponId 0; Arch Thunder is separate"
+        )
+    if reach < 0:
+        raise ValueError("reach must be non-negative")
+
+    live_units = tuple(state.stage.live_units)
+    if len(live_units) <= 3:
+        raise ValueError("aimAreaAttackBy:target: requires more than three live Units")
+    if attacker_unit_name not in live_units:
+        raise ValueError("attacker must be present in GameStage.liveUnits")
+    if opponent_aim_unit_name not in live_units:
+        raise ValueError("opponent aim Unit must be present in GameStage.liveUnits")
+
+    attacker = state.units.get(attacker_unit_name)
+    opponent = state.units.get(opponent_aim_unit_name)
+    if attacker is None or attacker.cell_position is None:
+        raise ValueError("attacker cellPosition is unresolved")
+    if opponent is None or opponent.cell_position is None:
+        raise ValueError("opponent aim cellPosition is unresolved")
+    origin = _position(attacker.cell_position, "attacker.cellPosition")
+    aim = _position(opponent.cell_position, "opponent.cellPosition")
+
+    targets: list[str] = []
+    # Native generic enumerator snapshots liveUnits and preserves its order.
+    # The attacker is explicitly excluded; there is no faction filter here.
+    for unit_name in live_units:
+        if unit_name == attacker_unit_name:
+            continue
+        unit = state.units.get(unit_name)
+        if unit is None or unit.cell_position is None:
+            raise ValueError(f"live Unit {unit_name!r} has unresolved cellPosition")
+        cell = _position(unit.cell_position, f"{unit_name}.cellPosition")
+        if can_attack_cell(area_weapon_id, origin, aim, reach, cell):
+            targets.append(unit_name)
+
+    return EventAreaTargetSelection(
+        attacker_unit_name=attacker_unit_name,
+        opponent_aim_unit_name=opponent_aim_unit_name,
+        area_weapon_id=area_weapon_id,
+        area_class_name=shape.class_name,
+        attack_position=origin,
+        aim_point=aim,
+        reach=reach,
+        target_unit_names=tuple(targets),
+    )
