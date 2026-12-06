@@ -57,8 +57,8 @@ def unit_area_weapon_selection(
     - when the marker is zero, areaWeaponIndex returns numWeapons - 1
       and areaWeaponId returns the signed +0x0c word.
 
-    The only fully extracted table is Tianerx Optimus, so unknown tables and
-    incomplete native weapon counts fail closed instead of borrowing its tail.
+    The final record is resolved from the Unit's native UnitInfo weapon table.
+    Unknown/uninitialized tables and incomplete native counts fail closed.
     """
     unit = state.units.get(unit_name)
     if unit is None:
