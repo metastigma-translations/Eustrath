@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from tools.runtime_state import RuntimeState
+from tools.runtime_state import Position, RuntimeState
 from tools.unit_movement_stats import active_pp_level
 from tools.unit_info import find_unit_info_for_instance_name
 from tools.pilot_info import find_pilot_info, resolve_pilot_info
@@ -707,3 +707,187 @@ def calculate_attack_with_weapon(
         effective_barrier=effective_barrier,
         weapon_flag_0x3c=weapon.flags[0],
     )
+
+
+@dataclass(frozen=True)
+class ArchThunderRanges:
+    """Native Arch Thunder range values derived from the attacker's Pilot Will."""
+
+    attacker_unit_name: str
+    will_power: int
+    aim_range: int
+    attack_range: int
+    area_weapon_range: int
+
+
+@dataclass(frozen=True)
+class ArchThunderTarget:
+    """One live Unit selected by the native Arch Thunder Manhattan-radius test."""
+
+    unit_name: str
+    distance: int
+
+
+@dataclass(frozen=True)
+class ArchThunderTargetSelection:
+    """Target snapshot produced by GameStage.archThunderAttack."""
+
+    attacker_unit_name: str
+    aim_point: Position
+    attack_range: int
+    targets: tuple[ArchThunderTarget, ...]
+
+
+def arch_thunder_ranges(
+    state: RuntimeState,
+    attacker_unit_name: str,
+) -> ArchThunderRanges:
+    """Mirror Unit.archThunderAttackRange, archThunderAimRange and areaWeaponRange.
+
+    The extracted Tianerx Optimus WeaponInfo table has one area weapon:
+    Arch Thunder, whose +0x08 marker is zero and whose +0x0c areaWeaponId is
+    zero. For areaWeaponId 0, areaWeaponRange is aimRange + attackRange.
+
+    Both range getters send Pilot.willPower directly. They do not include the
+    pending willPowerChange accumulator. Objective-C nil messaging makes the
+    no-Pilot result zero; an unresolved non-nil Pilot fails closed here.
+    """
+    attacker = state.units.get(attacker_unit_name)
+    if attacker is None:
+        raise ValueError(f"attacker unit {attacker_unit_name!r} is not loaded")
+    if attacker.weapon_info_set != "tianerx_optimus":
+        raise ValueError(
+            f"unit {attacker_unit_name!r} has no reconstructed Tianerx Optimus weapon table"
+        )
+    if attacker.num_weapons != len(OPTIMUS_TIANERX_WEAPONS):
+        raise ValueError(
+            f"unit {attacker_unit_name!r} weapon count disagrees with Optimus table"
+        )
+    unit_info = find_unit_info_for_instance_name(
+        attacker.unit_info_name or attacker.name
+    )
+    if (
+        unit_info is None
+        or unit_info.model_name != "Tianerx Optimus"
+        or unit_info.unit_id != 1
+    ):
+        raise ValueError(
+            f"unit {attacker_unit_name!r} is not using the native Tianerx Optimus UnitInfo"
+        )
+
+    area_weapon = OPTIMUS_TIANERX_WEAPONS[-1]
+    if area_weapon.values[1] != 0:
+        raise ValueError("the final Optimus weapon is not marked as an area weapon")
+    area_weapon_id = _require_int32(
+        area_weapon.values[2], "Arch Thunder WeaponInfo +0x0c"
+    )
+    if area_weapon_id != 0:
+        raise ValueError(
+            f"unsupported Optimus areaWeaponId {area_weapon_id}; only ID 0 is reconstructed"
+        )
+
+    will_power = 0
+    if attacker.pilot_name is not None:
+        pilot = state.pilots.get(attacker.pilot_name)
+        if pilot is None:
+            raise ValueError(
+                f"unit {attacker_unit_name!r} references unloaded pilot "
+                f"{attacker.pilot_name!r}"
+            )
+        will_power = _require_int32(
+            pilot.will_power, f"{pilot.name}.will_power"
+        )
+
+    # The ARM multiply-high constants implement signed division with
+    # truncation toward zero: (willPower + 10) / 30 and willPower / 20.
+    attack_range = _trunc_div(_signed_int32(will_power + 10), 30)
+    aim_range = _trunc_div(will_power, 20)
+    area_range = _signed_int32(aim_range + attack_range)
+    return ArchThunderRanges(
+        attacker_unit_name=attacker_unit_name,
+        will_power=will_power,
+        aim_range=aim_range,
+        attack_range=attack_range,
+        area_weapon_range=area_range,
+    )
+
+
+def arch_thunder_manhattan_distance(first: Position, second: Position) -> int:
+    """Mirror the native _DLDistance helper used by Arch Thunder targeting."""
+    if not isinstance(first, Position) or not isinstance(second, Position):
+        raise ValueError("Arch Thunder positions must be Position records")
+    x1 = _require_int32(first.x, "first.x")
+    y1 = _require_int32(first.y, "first.y")
+    x2 = _require_int32(second.x, "second.x")
+    y2 = _require_int32(second.y, "second.y")
+
+    dx = _signed_int32(x2 - x1)
+    dy = _signed_int32(y2 - y1)
+    if dx < 0:
+        dx = _signed_int32(-dx)
+    if dy < 0:
+        dy = _signed_int32(-dy)
+    return _signed_int32(dx + dy)
+
+
+def select_arch_thunder_targets(
+    state: RuntimeState,
+    attacker_unit_name: str,
+    aim_point: Position,
+) -> ArchThunderTargetSelection:
+    """Mirror GameStage.archThunderAttack's live-unit selection loop.
+
+    The native method stores focusCell as the shared Arch Thunder aim point,
+    then selects every live Unit except the attacker whose Manhattan distance
+    from that point is <= archThunderAttackRange. It does not filter by faction.
+    The returned order is the existing liveUnits order.
+    """
+    if not isinstance(aim_point, Position):
+        raise ValueError("Arch Thunder aim point must be a Position record")
+    ranges = arch_thunder_ranges(state, attacker_unit_name)
+    targets: list[ArchThunderTarget] = []
+    for unit_name in state.stage.live_units:
+        if unit_name == attacker_unit_name:
+            continue
+        unit = state.units.get(unit_name)
+        if unit is None:
+            raise ValueError(f"live Unit {unit_name!r} is not loaded")
+        if unit.cell_position is None:
+            raise ValueError(f"live Unit {unit_name!r} has no resolved cell position")
+        distance = arch_thunder_manhattan_distance(aim_point, unit.cell_position)
+        if distance <= ranges.attack_range:
+            targets.append(ArchThunderTarget(unit_name=unit_name, distance=distance))
+    return ArchThunderTargetSelection(
+        attacker_unit_name=attacker_unit_name,
+        aim_point=aim_point,
+        attack_range=ranges.attack_range,
+        targets=tuple(targets),
+    )
+
+
+def arch_thunder_damage_power_for_distance(
+    base_attack_power: int,
+    distance: int,
+    attack_range: int,
+) -> int:
+    """Mirror the Arch Thunder target-distance attenuation in Unit.weaponInfo:.
+
+    For a selected target, native power is:
+        basePower * (attackRange + 1 - distance) / (attackRange + 1)
+
+    The multiply wraps as a signed 32-bit ARM word and __divsi3 truncates
+    toward zero. GameStage.archThunderAttack only dispatches targets inside
+    attackRange; out-of-range values are rejected rather than extrapolated.
+    """
+    power = _require_int32(base_attack_power, "base_attack_power")
+    distance_value = _require_int32(distance, "distance")
+    range_value = _require_int32(attack_range, "attack_range")
+    if range_value < 0:
+        raise ValueError("attack_range must be nonnegative")
+    if distance_value < 0 or distance_value > range_value:
+        raise ValueError("distance must be within the Arch Thunder attack range")
+    denominator = range_value + 1
+    numerator = _signed_int32(
+        power * (denominator - distance_value)
+    )
+    return _trunc_div(numerator, denominator)
