@@ -470,7 +470,7 @@ class AttackCalculationTests(unittest.TestCase):
             calculate_attack_with_weapon(state, attacker.name, defender.name, 0, grid)
         attacker.cell_position = Position(0, 0)
         with self.assertRaises(ValueError):
-            calculate_attack_with_weapon(state, attacker.name, defender.name, 5, grid)
+            calculate_attack_with_weapon(state, attacker.name, defender.name, 6, grid)
         bad_grid = FieldTypeGrid("<bad>", 2, 1, (1,))
         with self.assertRaises(ValueError):
             calculate_attack_with_weapon(state, attacker.name, defender.name, 0, bad_grid)
