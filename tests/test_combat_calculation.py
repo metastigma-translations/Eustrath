@@ -145,6 +145,9 @@ class EffectivePilotPPTests(unittest.TestCase):
 
 
 class DynamicWeaponInfoTests(unittest.TestCase):
+    def test_native_class_global_arch_thunder_aim_point_starts_zero_initialized(self):
+        self.assertEqual(RuntimeState().arch_thunder_aim_point, Position(0, 0))
+
     def make_state(self):
         state = RuntimeState()
         attacker = UnitState(name="Tianerx Optimus")
@@ -290,6 +293,7 @@ class DynamicWeaponInfoTests(unittest.TestCase):
 
     def test_arch_thunder_target_branch_rejects_unknown_aim_or_position(self):
         state, attacker = self.make_state()
+        state.arch_thunder_aim_point = None
         pilot = state.pilots[attacker.pilot_name]
         pilot.level = 11
         pilot.will_power = 113
