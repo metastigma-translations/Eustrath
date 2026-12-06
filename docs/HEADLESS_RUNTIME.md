@@ -549,6 +549,24 @@ The replay API accepts an exact tuple of low four-bit random values (`random_nib
 
 This is only the PP activation prefix, not the complete `runNonPlayerTurn` callback. Repair-target selection, weapon choice, target choice, AI movement/attack policy, battle orchestration, real random source, main-thread UI and blocking waits remain unimplemented. `startPlayerTurn` and the complete player scripting callback also remain unexecuted.
 
+### Native Map.repairByAI: repair-candidate and approach-cell selection
+
+The first action-policy branch after the verified PP activation prelude in ARMv7 GameStage.runNonPlayerTurn (IMP 0x1dc21 / Thumb 0x1dc20) checks activeUnit.canRepair and calls Map.repairByAI: (IMP 0xa24d / Thumb 0xa24c). The selector's supporting getters are Unit.aiMobility (IMP 0xe5a9 / Thumb 0xe5a8), Unit.isAllyUnit: (IMP 0xe47d / Thumb 0xe47c), Pilot.isAlly: (IMP 0xc3dd / Thumb 0xc3dc), and Unit.health (IMP 0xf5d9 / Thumb 0xf5d8).
+
+The recovered Map.repairByAI: decision order is:
+
+1. Read the active Unit cellPosition, call preparePathFindingForUnit:, build the mobility map with activeUnit.aiMobility + 1 and activeUnit.movementType, then call placeAllUnits. Unit.aiMobility returns zero for movePattern == 5; otherwise it delegates to Unit.mobility.
+2. Clear the active Unit's own unitPlaced byte, allowing its current cell to be considered as a repair approach position.
+3. Enumerate Map.unitList in its native array order. Skip the active Unit and any candidate for which Unit.isAllyUnit: returns false. Unit.isAllyUnit: requires a Pilot on the candidate and calls Pilot.isAlly: with the active Unit's Pilot; Pilot.isAlly: returns false when that other Pilot is nil, otherwise it compares the two faction values.
+4. Read Unit.health (binary32 currentHP / maxHP). The initial threshold is exactly 0.5; a candidate is considered only when its health is strictly lower than the current best. The candidate's own cellMobility is rejected only when negative (zero is not rejected by this particular test).
+5. Examine adjacent approach cells in this exact order: left (x-1), right (x+1), up (y-1), down (y+1). A neighbour is eligible when its cellMobility is nonzero and its unitPlaced byte is zero. Choose the greatest mobility value, updating only on a strict increase; ties preserve the first cell in this direction order.
+6. A candidate becomes the global best only if it has at least one eligible adjacent cell. Among those, the lowest health fraction wins; equal-health candidates retain the first Map.unitList entry.
+7. If a candidate was found, call Map.moveUnit:toCell: only when the chosen destination differs from the active Unit's original cellPosition, then call GameStage.repairUnit: with the selected ally. Return YES. If none qualifies, return NO.
+
+The selection half is implemented in tools/ai_repair.py as select_ai_repair_action(...) and prepare_ai_repair_selection(...). The latter builds the movement map from native mobility / movement type and Map.unitList occupancy before applying the selector. Twelve focused tests cover the strict 50% threshold, native faction / nil-Pilot checks, most-damaged target choice, Map.unitList tie order, all four neighbour directions and their tie order, occupied/unreachable positions, negative target-cell mobility, freeing the actor's current cell, zero AI mobility for movePattern 5, and the map-building wrapper.
+
+Boundary: these helpers return a repair decision but do not execute Map.moveUnit:toCell: or GameStage.repairUnit:. They are a recovered leaf of runNonPlayerTurn, not the complete AI callback. Weapon/target choice, movement policy, attack/defend policy, callback completion, player scripting and a playable mission remain outstanding.
+
 ## Native GameStage active-unit scheduler
 
 The original ARMv7 code confirms the deterministic scheduling leaf in GameStage.findNextActiveUnit:
