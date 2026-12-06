@@ -49,11 +49,8 @@ def _float32(value: float) -> float:
     return struct.unpack("<f", struct.pack("<f", value))[0]
 
 
-def _pilot_faction(state: RuntimeState, unit: UnitState, *, nil_is_zero: bool) -> int:
+def _pilot_faction(state: RuntimeState, unit: UnitState) -> int:
     if unit.pilot_name is None:
-        if nil_is_zero:
-            # Objective-C nil messaging for -faction returns integer zero.
-            return 0
         raise ValueError(f"Unit {unit.name!r} has no Pilot")
     pilot = state.pilots.get(unit.pilot_name)
     if pilot is None:
@@ -71,11 +68,12 @@ def _is_native_ally(
     candidate: UnitState,
     active_unit: UnitState,
 ) -> bool:
-    # Unit.isAllyUnit: first checks that the receiver (candidate) has a Pilot.
-    if candidate.pilot_name is None:
+    # Unit.isAllyUnit: rejects a nil receiver Pilot. Pilot.isAlly: also returns
+    # NO when the other Unit has no Pilot; only two Pilots reach faction compare.
+    if candidate.pilot_name is None or active_unit.pilot_name is None:
         return False
-    candidate_faction = _pilot_faction(state, candidate, nil_is_zero=False)
-    active_faction = _pilot_faction(state, active_unit, nil_is_zero=True)
+    candidate_faction = _pilot_faction(state, candidate)
+    active_faction = _pilot_faction(state, active_unit)
     return candidate_faction == active_faction
 
 
