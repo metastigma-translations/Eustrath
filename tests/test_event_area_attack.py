@@ -40,7 +40,7 @@ class EventAreaTargetHPTests(unittest.TestCase):
         self.assertEqual(target.current_hp, 65)
         self.assertEqual(result.experience, 999)
         self.assertIsNone(state.stage.battle)
-        self.assertIsNone(target.ammo)
+        self.assertEqual(target.ammo, (-1, -1, -1, -1))
 
     def test_hit_uses_native_adjusted_hp_clamp_and_signed_negation(self):
         state, _attacker, target = self.make_state()
