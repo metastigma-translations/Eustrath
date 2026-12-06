@@ -197,7 +197,7 @@ The native method begins at ARMv7 `0x10ee4` and returns a modified copy of a 0x4
 
 All other words and the other byte flag are copied unchanged. The method is a getter and does not mutate the static WeaponInfo table or Unit state.
 
-`tools/combat_calculation.py` exposes `weapon_info_against_unit(...)` as an immutable `AdjustedWeaponInfo` copy for Optimus entries 0..5. It validates the Tianerx Optimus UnitInfo/table pairing and signed native inputs. Ordinary entries apply PP9 / PP12 / PP14 / ammo adjustments; Arch Thunder entry 5 uses the class-global aim point, current target cell and native Manhattan-distance power attenuation. Other weapon tables remain unsupported.
+`tools/weapon_info.py` now carries the complete static WeaponInfo array (151 records) and 43 UnitInfo.unitId slices from the original executable. `tools/combat_calculation.py` still exposes `weapon_info_against_unit(...)` as a dynamic `AdjustedWeaponInfo` copy only for Optimus entries 0..5; it validates the Tianerx Optimus UnitInfo/table pairing. Ordinary entries apply PP9 / PP12 / PP14 / ammo adjustments; Arch Thunder entry 5 uses the class-global aim point, current target cell and native Manhattan-distance power attenuation. Dynamic copies for other tables remain unsupported.
 
 ### Native ordinary attack calculation
 
@@ -369,7 +369,7 @@ This direction is significant: excess PP4 on the opposing Pilot lowers the recei
 
 The ARMv7 `Unit.elementalAdjust:ofWeapon:` method begins at `0xdf64`. It reads the Unit's WeaponInfo pointer, advances by `weaponIndex * 0x40`, then indexes the five signed-int values beginning at record offset `+0x28` with `elementalType * 4`. The defender's `Unit.elementalType` getter reads the integer stored in its native UnitInfo record at offset `+0x08`; the valid native type range is 0..4.
 
-`tools/combat_calculation.py` exposes this as `elemental_adjust_for_weapon(state, attacker, defender, weapon_index)`. It resolves the defender's UnitInfo elemental type and reads the matching value from the extracted Tianerx Optimus WeaponInfo records (`values[9..13]`). The helper rejects missing Units, unknown defender definitions, invalid weapon indices, mismatched weapon counts, and non-Optimus weapon tables. The return is an isolated lookup; it does not mutate state or infer any damage formula.
+`tools/combat_calculation.py` exposes this as `elemental_adjust_for_weapon(state, attacker, defender, weapon_index)`. The original static records for all 43 unit IDs are now decoded, but this dynamic lookup still intentionally accepts only the Optimus table until generalized combat-calculation tests are added. It resolves the defender's UnitInfo elemental type and reads the matching value from WeaponInfo `values[9..13]`. The return is an isolated lookup and does not mutate state or infer a damage formula.
 
 **Boundary:** this identifies one exact input to `calculationWithWeapon:againstUnit:counterWeapon:` but does not calculate initial damage, hit chance, terrain/stat scaling, critical damage, or counterattacks.
 
@@ -418,7 +418,7 @@ The result-damage argument leaf is now implemented as `apply_event_attack_damage
 
 The ARMv7 `Unit.usedWeapon:` method at `0xec50` validates the weapon index against `numWeapons`. If the selected ammo slot is positive, it decrements it by one; zero and negative values (including the extracted `-1` unlimited-ammo marker) are left unchanged. It then asks `Unit.energyConsumption:` for the weapon's EN cost and calls `Unit.adjustEnergy:` with the negative cost. The native adjustment clamps current EN to `0..maxEnergy`.
 
-For the fully extracted Tianerx Optimus table, `Unit.energyConsumption:` reads WeaponInfo `+0x1c` (`values[6]`). It first checks the mounted Pilot's `activePPLevel:14`; when that value is nonzero and WeaponInfo `+0x08` (`values[1]`) is nonzero, the EN cost becomes zero. Otherwise the `+0x1c` value is used. After EN adjustment, `Unit.usedWeapon:` reads WeaponInfo `+0x20` (`values[7]`), negates it, and calls the mounted Pilot's `accumulateWillPowerChange:`. The Pilot method simply adds this delta to its pending accumulator; the completed attack/turn flow applies that accumulated change later.
+For every extracted UnitInfo.unitId table, `Unit.energyConsumption:` reads WeaponInfo `+0x1c` (`values[6]`). It checks the mounted Pilot's `activePPLevel:14`; when nonzero and WeaponInfo `+0x08` (`values[1]`) is nonzero, EN cost becomes zero. Otherwise the `+0x1c` value is used. After EN adjustment, `Unit.usedWeapon:` reads WeaponInfo `+0x20` (`values[7]`), negates it, and calls the mounted Pilot's `accumulateWillPowerChange:`. The Pilot method adds this delta to its pending accumulator; the completed attack/turn flow applies that accumulated change later.
 
 `tools/combat_resources.py` exposes `use_weapon_resources(state, unit_name, weapon_index)` for the extracted `tianerx_optimus` WeaponInfo table only. It updates the six decoded ammo slots, current EN, and the mounted Pilot's pending will-power-change accumulator. It deliberately rejects other weapon tables, malformed/missing ammo or energy state, and unknown Pilots instead of substituting guessed costs. Focused tests cover finite and unlimited ammo, the PP14 discount condition, EN clamping, pending will-power accumulation, nil-Pilot behavior, and fail-closed validation.
 
