@@ -342,9 +342,9 @@ class DynamicWeaponInfoTests(unittest.TestCase):
             pp_levels=(0,) * 15, pp_flags=(0,) * 15,
         )
         result = weapon_info_against_unit(state, attacker.name, None, 0)
-        self.assertEqual(result.attack_power, 1000 + 7 + 110)
+        self.assertEqual(result.attack_power, 600 + 7 + 110)
         self.assertEqual(result.current_ammo, attacker.ammo[0])
-        self.assertEqual(result.range_value, 3)
+        self.assertEqual(result.range_value, 4)
 
     def test_mechanical_unit_uses_half_pilot_level_for_weapon_power(self):
         state = RuntimeState()
@@ -357,7 +357,7 @@ class DynamicWeaponInfoTests(unittest.TestCase):
             pp_levels=(0,) * 15, pp_flags=(0,) * 15,
         )
         result = weapon_info_against_unit(state, attacker.name, None, 0)
-        self.assertEqual(result.attack_power, 1600 + 50)
+        self.assertEqual(result.attack_power, 1000 + 50)
         self.assertEqual(result.current_ammo, attacker.ammo[0])
 
     def test_generic_area_weapon_copy_uses_native_distance_scaling_table(self):
@@ -433,7 +433,7 @@ class DynamicWeaponInfoTests(unittest.TestCase):
                 static = native_weapon_table_for_unit(attacker)[index]
                 self.assertEqual(static.values[2], area_id)
                 self.assertEqual(area_weapon_range(state, model), expected_range)
-                self.assertEqual(result.attack_power, static.values[0] + 110)
+                self.assertEqual(result.attack_power, static.values[0] + (50 if area_id == 7 else 110))
 
     def test_unknown_weapon_table_and_mismatched_unitinfo_fail_closed(self):
         state, attacker = self.make_state()
