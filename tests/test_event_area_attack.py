@@ -148,7 +148,7 @@ class GenericEventAreaTargetRuntimeTests(unittest.TestCase):
         self.assertIsNone(runtime.state.stage.battle)
         methods = [event.get("method") for event in runtime.state.scene_events]
         self.assertLess(methods.index("adjustHP:"), methods.index("crashUnit:"))
-        self.assertLess(methods.index("crashUnit:"), methods.index("killedUnit:"))
+        self.assertLess(methods.index("crashUnit:"), methods.index("unitGotDestroyed:"))
 
     def test_miss_only_requests_evade_and_keeps_hp(self):
         runtime, attacker, target = self.make_runtime()
