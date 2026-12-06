@@ -407,6 +407,8 @@ class AIRepairExecutionTests(unittest.TestCase):
         active_faction: int = 0,
         target_level: int = 1,
         target_hp: int = 500,
+        active_position: Position = Position(1, 1),
+        target_position: Position = Position(2, 1),
     ) -> RuntimeState:
         state = RuntimeState()
         active = UnitState(
@@ -416,7 +418,7 @@ class AIRepairExecutionTests(unittest.TestCase):
             min_hp=0,
             current_energy=100,
             pilot_name="Evelin",
-            cell_position=Position(1, 1),
+            cell_position=active_position,
             move_pattern=1,
             repair_module=1,
         )
@@ -427,7 +429,7 @@ class AIRepairExecutionTests(unittest.TestCase):
             min_hp=0,
             current_energy=100,
             pilot_name="Luke",
-            cell_position=Position(2, 1),
+            cell_position=target_position,
         )
         active_pilot = PilotState(
             name="Evelin",
@@ -525,6 +527,35 @@ class AIRepairExecutionTests(unittest.TestCase):
         self.assertIsNone(report.experience_gain)
         self.assertEqual(report.pp_used_indices, ())
         self.assertEqual(state.pilots["Evelin"].pp_flags, flags_before)
+
+    def test_map_repair_by_ai_executes_native_backpointer_movement_when_needed(self):
+        state = self.make_repair_state(
+            active_level=0,
+            active_faction=1,
+            target_hp=100,
+            active_position=Position(1, 1),
+            target_position=Position(4, 1),
+        )
+        runtime = HeadlessScenarioRuntime(state)
+
+        result = runtime.execute_map_repair_by_ai(
+            [0] * 49,
+            7,
+            7,
+            terrain_costs={0: (1, 1, 1)},
+        )
+
+        self.assertTrue(result.repaired)
+        self.assertTrue(result.selection.move_required)
+        self.assertGreater(len(result.movement_path), 0)
+        self.assertEqual(
+            state.units["Repairer"].cell_position,
+            result.selection.destination,
+        )
+        self.assertEqual(state.stage.did_repair, True)
+        event_types = [event["type"] for event in state.scene_events]
+        self.assertIn("unit_position_updated", event_types)
+        self.assertIn("map_focus_cell_requested", event_types)
 
     def test_map_repair_by_ai_composes_selection_movement_and_repair(self):
         state = self.make_repair_state(
