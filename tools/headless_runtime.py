@@ -25,7 +25,10 @@ try:
     from tools.unit_info import UNIT_INFOS, OPTIMUS_UNIT_INFO, find_unit_info_for_instance_name
     from tools.item_info import find_item_id, is_equipment_item
     from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
-    from tools.combat_resources import (\n        NativeAreaWeaponSelection, WeaponResourceUse,\n        unit_area_weapon_selection, use_weapon_resources,\n    )
+    from tools.combat_resources import (
+        NativeAreaWeaponSelection, WeaponResourceUse,
+        unit_area_weapon_selection, use_weapon_resources,
+    )
     from tools.pilot_info import find_pilot_info, resolve_pilot_info, apply_battle_pilot_pp_usage, BattlePilotPPUsage, pilot_battle_pp_used
     from tools.battle_finish import (BattleFinishExperienceReport, BattleFinishWillReport, BattleWillSideAdjustment, apply_battle_finish_will_adjustments, prepare_battle_finish_experience, prepare_area_attack_will_adjustment, commit_area_attack_will_adjustment)
     from tools.unit_movement_stats import (
@@ -51,7 +54,10 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from unit_info import UNIT_INFOS, OPTIMUS_UNIT_INFO, find_unit_info_for_instance_name
     from item_info import find_item_id, is_equipment_item
     from weapon_info import OPTIMUS_TIANERX_WEAPONS
-    from combat_resources import (\n        NativeAreaWeaponSelection, WeaponResourceUse,\n        unit_area_weapon_selection, use_weapon_resources,\n    )
+    from combat_resources import (
+        NativeAreaWeaponSelection, WeaponResourceUse,
+        unit_area_weapon_selection, use_weapon_resources,
+    )
     from pilot_info import find_pilot_info, resolve_pilot_info, apply_battle_pilot_pp_usage, BattlePilotPPUsage, pilot_battle_pp_used
     from battle_finish import (BattleFinishExperienceReport, BattleFinishWillReport, BattleWillSideAdjustment, apply_battle_finish_will_adjustments, prepare_battle_finish_experience, prepare_area_attack_will_adjustment, commit_area_attack_will_adjustment)
     from unit_movement_stats import (
