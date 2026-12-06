@@ -85,7 +85,7 @@ Additional ARMv7 disassembly findings from the retained executable (SHA-256 reco
 - `-[Unit areaWeaponRange]`: IMP `0xe9c5`, Thumb disassembly `0xe9c4`.
 - `-[Unit archThunderAttackRange]`: IMP `0xea95`, Thumb disassembly `0xea94`; returns `trunc((Pilot.willPower + 10) / 40)` only when the final WeaponInfo record has areaWeaponId0, otherwise zero.
 - `-[Unit archThunderAimRange]`: IMP `0xead9`, Thumb disassembly `0xead8`; returns `trunc(Pilot.willPower / 20)` only for areaWeaponId0, otherwise zero. Both use current Pilot.willPower (not pending Will delta).
-- `Unit.areaWeaponRange` switch by final WeaponInfo areaWeaponId: ID0 returns the two Arch Thunder getters' sum; ID1 also sends those getters and therefore yields zero; IDs2/3 return `trunc(willPower/5)`; ID4 returns `trunc(willPower/20)`; ID5 returns 256; ID6 returns 10; ID7 returns `trunc((willPower+10)/10)`. Nil Pilot messaging yields zero Will.
+- `Unit.areaWeaponRange` switch by final WeaponInfo areaWeaponId: ID0 returns the two Arch Thunder getters' sum; ID1 returns `trunc(willPower/20)`; IDs2/3 return `trunc(willPower/6)`; ID4 returns `trunc(willPower/25)`; ID5 returns 256; ID6 returns `trunc(willPower/10)`; ID7 returns constant 10. Nil Pilot messaging yields zero Will.
 - The byte lookup at VA `0x6b8c0` is exactly `01 00 00 00 01 01 00 01`, indexed by areaWeaponId0..7. It enables target-distance power scaling for IDs0,4,5,7. ID0 uses the global aim point and Arch Thunder attack range; IDs4/5/7 use Manhattan distance from attacker.cellPosition to defender.cellPosition and the corresponding areaWeaponRange.
 - Generic scripted caller: `GameStage.eventAttackBy:opponent:weapon:damage:` IMP `0x1d556` / Thumb `0x1d555`; generic fan-out begins at `0x1d27d` / Thumb `0x1d27c`; per-target `GameStage.eventAttackBy:opponent:withAreaWeapon:damage:` IMP `0x1d40d` / Thumb `0x1d40c`. Each target gets its own AttackResult. Hit calls dismissFormation, showHitEffect, direct Unit.adjustHP:, and crashUnit: for destroyed results; miss calls showEvadeEffect only. This per-target method does not collect separate attacked/missed pairs.
 - The scripted non-nil-opponent event path is composed for areaWeaponId1..6 in `execute_section`. It selects targets using the actual shape predicate in liveUnits order, builds and adjusts each result, applies the direct HP/kill consumer, and invokes `Unit.usedWeapon:` once after the loop. It does not create a Battle. AI nil-target aim search via `gainOfAreaAttack:` and the non-event generic caller are still separate/unimplemented paths.
@@ -104,3 +104,18 @@ ARMv7 method evidence from the same verified Mach-O:
 - `gainOfAreaAttack:` enumerates liveUnits in order, skips activeUnit, checks AttackArea membership, and counts Unit.isAllyUnit: results. Score is enemyCount - allyCount only when enemyCount > 2; else 0. The native Unit.isAllyUnit: delegates to mounted Pilot faction equality; Objective-C nil messaging means a Unit with no mounted Pilot on either side returns false for ally and is therefore counted as non-ally in this gain score.
 - Implemented/tested as standalone helpers `native_area_attack_gain_score(...)` and `select_ai_area_attack_aim_point(...)`. They are not yet connected to the full `aimAreaAttackByAI:target:nil` / `areaAttackByAI:isEvent:damage:` caller or its non-event target loop.
 - CI for head `f5f9d453ccd35e9d6774f49a3ed008683154efbf`: push #1100 and pull_request #1101 both success with 538 tests and compileall.
+
+
+### Exact areaWeaponRange TBB branch decode correction
+
+A direct reread of the TBB and literal pool surrounding `Unit.areaWeaponRange` at Thumb `0xe9c4` corrected the earlier divisor transcription. The eight TBB bytes at `0xe9da..0xe9e1` are `09 16 1f 1f 2d 3b 3e 05`; resulting switch targets and signed ARM reciprocal-multiply sequences are:
+
+- ID0 `0xe9ec`: sum `archThunderAimRange + archThunderAttackRange`.
+- ID1 `0xea06`: Pilot Will × `0x66666667`, signed correction, arithmetic shift 3 = `trunc(Will/20)`.
+- IDs2/3 `0xea18`: Pilot Will × `0x2aaaaaab`, signed correction, arithmetic shift 1 = `trunc(Will/6)`.
+- ID4 `0xea34`: Pilot Will × `0x51eb851f`, signed correction, arithmetic shift 3 = `trunc(Will/25)`.
+- ID5 `0xea50`: immediate `0x100` = 256.
+- ID6 `0xea56`: Pilot Will × `0x66666667`, signed correction, arithmetic shift 2 = `trunc(Will/10)`.
+- ID7 `0xe9e4`: immediate 10.
+
+This supersedes the earlier divisor notes in this file. The corrected switch is now mirrored in `tools/combat_calculation.py` and exercised by area-ID-specific tests, including non-divisible Will values.
