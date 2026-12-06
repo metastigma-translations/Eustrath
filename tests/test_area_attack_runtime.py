@@ -5,6 +5,9 @@ from tools.area_attack import (
     make_area_attack_result_record,
 )
 from tools.headless_runtime import HeadlessScenarioRuntime
+from tools.runtime_state import Position
+from tools.validate_maps import FieldTypeGrid
+from tools.unit_movement_stats import resolve_unit_info
 from tools.pilot_info import resolve_pilot_info
 from tools.runtime_state import AttackResult
 from tools.scenario_parser import parse_scenario
@@ -286,6 +289,125 @@ class AreaAttackRuntimeTests(unittest.TestCase):
         self.assertEqual(target.current_hp, 100)
         self.assertEqual(attacker_pilot.will_power_change, before_will)
 
+
+
+    def test_arch_thunder_producer_builds_and_queues_target_results_in_live_order(self):
+        runtime = HeadlessScenarioRuntime()
+        attacker = runtime._unit("Tianerx Optimus")
+        attacker.weapon_info_set = "tianerx_optimus"
+        attacker.num_weapons = 6
+        attacker.ammo = None
+        attacker.attack_adjust = 0
+        attacker.cell_position = Position(0, 0)
+        attacker.pilot_name = "Tiana"
+        resolve_unit_info(attacker)
+        attacker_pilot = runtime._pilot("Tiana")
+        attacker_pilot.unit_name = attacker.name
+        attacker_pilot.level = 11
+        attacker_pilot.experience = 0
+        attacker_pilot.will_power = 113
+        attacker_pilot.will_power_change = 0
+
+        first = runtime._unit("PyroKnight")
+        first.cell_position = Position(1, 1)
+        first.current_hp = calculate_max_hp(runtime.state, first.name)
+        first.min_hp = 0
+        first.pilot_name = "Luke"
+        first_pilot = runtime._pilot("Luke")
+        first_pilot.unit_name = first.name
+        first_pilot.level = 8
+        first_pilot.experience = 0
+        first_pilot.will_power = 100
+
+        second = runtime._unit("Inishiard")
+        second.cell_position = Position(2, 1)
+        second.current_hp = calculate_max_hp(runtime.state, second.name)
+        second.min_hp = 0
+        second.pilot_name = None
+
+        runtime.state.stage.active_unit = attacker.name
+        runtime.state.stage.live_units[:] = [
+            attacker.name, first.name, second.name
+        ]
+        runtime.set_arch_thunder_aim_point(Position(1, 1))
+        grid = FieldTypeGrid(
+            path="<arch-thunder-test>",
+            width=3,
+            height=2,
+            field_types=(1, 1, 1, 1, 1, 1),
+        )
+        hp_before = (first.current_hp, second.current_hp)
+
+        report = runtime.produce_arch_thunder_attack_results(
+            grid,
+            {
+                first.name: (0, 99),
+                second.name: (99, None),
+            },
+        )
+
+        self.assertEqual(report.attacker_unit_name, attacker.name)
+        self.assertEqual(report.aim_point, Position(1, 1))
+        self.assertEqual(report.attack_range, 4)
+        self.assertEqual(
+            [(target.unit_name, target.distance) for target in report.targets],
+            [(first.name, 0), (second.name, 1)],
+        )
+        self.assertTrue(report.targets[0].result.hit)
+        self.assertFalse(report.targets[1].result.hit)
+        self.assertEqual(
+            [record.unit_name for record in runtime.state.stage.area_attack_results],
+            [first.name, second.name],
+        )
+        self.assertEqual(
+            [len(record.attack_result_data)
+             for record in runtime.state.stage.area_attack_results],
+            [0x30, 0x30],
+        )
+        self.assertEqual(
+            (first.current_hp, second.current_hp),
+            hp_before,
+            "areaAttackResultWithWeapon:againstUnit: builds results but does not commit HP",
+        )
+        self.assertEqual(
+            runtime.state.scene_events[-1]["type"],
+            "arch_thunder_attack_results_produced",
+        )
+
+    def test_arch_thunder_producer_preflights_all_rolls_before_queue_mutation(self):
+        runtime = HeadlessScenarioRuntime()
+        attacker = runtime._unit("Tianerx Optimus")
+        attacker.weapon_info_set = "tianerx_optimus"
+        attacker.num_weapons = 6
+        attacker.ammo = None
+        attacker.cell_position = Position(0, 0)
+        resolve_unit_info(attacker)
+        pilot = runtime._pilot("Tiana")
+        attacker.pilot_name = pilot.name
+        pilot.unit_name = attacker.name
+        pilot.level = 11
+        pilot.will_power = 113
+        target = runtime._unit("PyroKnight")
+        target.cell_position = Position(1, 1)
+        target.current_hp = calculate_max_hp(runtime.state, target.name)
+        target.min_hp = 0
+        target.pilot_name = "Luke"
+        target_pilot = runtime._pilot("Luke")
+        target_pilot.level = 8
+        target_pilot.unit_name = target.name
+        runtime.state.stage.active_unit = attacker.name
+        runtime.state.stage.live_units[:] = [attacker.name, target.name]
+        runtime.set_arch_thunder_aim_point(Position(1, 1))
+        grid = FieldTypeGrid(
+            path="<arch-thunder-test>",
+            width=2,
+            height=2,
+            field_types=(1, 1, 1, 1),
+        )
+        with self.assertRaisesRegex(ValueError, "roll pair"):
+            runtime.produce_arch_thunder_attack_results(grid, {})
+
+        self.assertEqual(runtime.state.stage.area_attack_results, [])
 
 
 if __name__ == "__main__":
