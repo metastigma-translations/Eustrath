@@ -238,10 +238,69 @@ class DynamicWeaponInfoTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     weapon_info_against_unit(state, attacker.name, None, index)
 
-    def test_arch_thunder_target_dependent_branch_is_explicitly_unsupported(self):
+    def test_arch_thunder_weapon_copy_scales_power_from_global_aim_point(self):
         state, attacker = self.make_state()
-        with self.assertRaisesRegex(ValueError, "target-dependent"):
-            weapon_info_against_unit(state, attacker.name, "Target", 5)
+        pilot = state.pilots[attacker.pilot_name]
+        pilot.level = 11
+        pilot.will_power = 113
+        # The area branch does not read PP9/12/14 or replace the copied ammo word.
+        pilot.pp_levels = None
+        attacker.ammo = None
+
+        defender = UnitState(
+            name="Defender",
+            unit_info_name="Inishiard",
+            cell_position=Position(5, 7),
+        )
+        resolve_unit_info(defender)
+        state.units[defender.name] = defender
+        state.arch_thunder_aim_point = Position(5, 5)
+
+        result = weapon_info_against_unit(
+            state, attacker.name, defender.name, 5
+        )
+
+        # (base 1200 + attackAdjust 33 + 10 * level 11) * (4 + 1 - 2) / 5
+        self.assertEqual(result.attack_power, 805)
+        self.assertEqual(result.values[6], 150)
+        self.assertEqual(result.current_ammo, -1)
+
+    def test_arch_thunder_weapon_copy_accepts_explicit_aim_point(self):
+        state, attacker = self.make_state()
+        pilot = state.pilots[attacker.pilot_name]
+        pilot.level = 11
+        pilot.will_power = 113
+        defender = UnitState(
+            name="Defender",
+            unit_info_name="Inishiard",
+            cell_position=Position(5, 5),
+        )
+        resolve_unit_info(defender)
+        state.units[defender.name] = defender
+
+        result = weapon_info_against_unit(
+            state,
+            attacker.name,
+            defender.name,
+            5,
+            aim_point=Position(5, 5),
+        )
+
+        self.assertEqual(result.attack_power, 1343)
+
+    def test_arch_thunder_target_branch_rejects_unknown_aim_or_position(self):
+        state, attacker = self.make_state()
+        pilot = state.pilots[attacker.pilot_name]
+        pilot.level = 11
+        pilot.will_power = 113
+        defender = UnitState(name="Defender", unit_info_name="Inishiard")
+        resolve_unit_info(defender)
+        state.units[defender.name] = defender
+        with self.assertRaisesRegex(ValueError, "aim point"):
+            weapon_info_against_unit(state, attacker.name, defender.name, 5)
+        state.arch_thunder_aim_point = Position(0, 0)
+        with self.assertRaisesRegex(ValueError, "cell position"):
+            weapon_info_against_unit(state, attacker.name, defender.name, 5)
 
     def test_other_weapon_tables_and_non_optimus_unitinfo_are_rejected(self):
         state, attacker = self.make_state()
