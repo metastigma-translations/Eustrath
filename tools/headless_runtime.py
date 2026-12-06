@@ -1761,10 +1761,11 @@ class HeadlessScenarioRuntime:
     ) -> ArchThunderAttackProductionReport:
         """Mirror GameStage.archThunderAttack's per-live-Unit result producer.
 
-        The native method reads the active Unit, its archThunderAttackRange,
-        the class-global Unit.archThunderAimPoint, and liveUnits in current
-        order. It excludes the attacker, selects every Unit within Manhattan
-        range (without a faction filter), calls
+        The native method reads activeUnit and focusCell, copies focusCell to
+        the class-global Unit.archThunderAimPoint, reads activeWeapon and the
+        attacker's archThunderAttackRange, and walks a snapshot of liveUnits in
+        current order. It excludes the attacker, selects every Unit within
+        Manhattan range (without a faction filter), calls
         Unit.areaAttackResultWithWeapon:againstUnit: for each selected target,
         and stores the returned 0x30-byte result through
         GameStage.areaAttackResult:withUnit:.
@@ -1777,10 +1778,27 @@ class HeadlessScenarioRuntime:
         attacker_name = self.state.stage.active_unit
         if not isinstance(attacker_name, str) or not attacker_name:
             raise ValueError("GameStage.activeUnit is unknown during Arch Thunder attack")
+        # GameStage.archThunderAttack first reads its own focusCell and
+        # copies that CGPoint into the Unit class-global before selecting targets.
+        focus_cell = self.state.stage.focus_cell
+        if not isinstance(focus_cell, Position):
+            raise ValueError(
+                "GameStage.focusCell is unresolved for archThunderAttack"
+            )
+        self.set_arch_thunder_aim_point(focus_cell)
         aim_point = self.state.arch_thunder_aim_point
         if not isinstance(aim_point, Position):
             raise ValueError(
-                "Arch Thunder requires the class-global +[Unit archThunderAimPoint]"
+                "Arch Thunder class-global aim point was not initialized by focusCell"
+            )
+        weapon_index = self.state.stage.active_weapon
+        if (
+            isinstance(weapon_index, bool)
+            or not isinstance(weapon_index, int)
+            or weapon_index != 5
+        ):
+            raise ValueError(
+                f"GameStage.activeWeapon must be Arch Thunder index 5, got {weapon_index!r}"
             )
         if not isinstance(rolls_by_target, dict):
             raise ValueError("rolls_by_target must map each selected Unit to deterministic dice")
@@ -1819,7 +1837,7 @@ class HeadlessScenarioRuntime:
                 self.state,
                 attacker_name,
                 target.unit_name,
-                5,
+                weapon_index,
                 field_grid,
                 hit_die_roll=hit_roll,
                 critical_die_roll=critical_roll,
