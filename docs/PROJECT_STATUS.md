@@ -71,7 +71,7 @@ These are explicit engineering estimates, not measured percentages emitted by th
 **Last checked:** 2026-12-06
 
 - Repository: [metastigma-translations/Eustrath](https://github.com/metastigma-translations/Eustrath)
-- PR #2 — [Reconstruct native events, movement, and headless game mechanics](https://github.com/metastigma-translations/Eustrath/pull/2) — **merged 2026-12-06**. The regular merge commit is [`71f88522c933823052cc94fd0fd74de824149120`](https://github.com/metastigma-translations/Eustrath/commit/71f88522c933823052cc94fd0fd74de824149120); PR #1 was already merged. No active integration PR remains.
+- PR #2 — [Reconstruct native events, movement, and headless game mechanics](https://github.com/metastigma-translations/Eustrath/pull/2) — **merged 2026-12-06**. The regular merge commit is [`71f88522c933823052cc94fd0fd74de824149120`](https://github.com/metastigma-translations/Eustrath/commit/71f88522c933823052cc94fd0fd74de824149120); PR #1 was already merged. At the baseline main snapshot there was no active integration PR; the next isolated AI-repair selection change is now tracked in [PR #3](https://github.com/metastigma-translations/Eustrath/pull/3), branch `research/ai-repair-selection`, based on `949dc4d`.
 - Merged branch: `research/special-event-collectors`; tested branch head before merge: `ee4edddbced0270a1cd2e1646bbd71bb4fd044a3`. That head is included in `main` by the merge commit.
 - Final pre-merge paired CI: push [#1182](https://github.com/metastigma-translations/Eustrath/actions/runs/47659242637) and pull_request [#1183](https://github.com/metastigma-translations/Eustrath/actions/runs/47659247626), both successful with **549 tests** and `python -m compileall -q tools tests`.
 - Post-merge CI on `main`: push [#1184](https://github.com/metastigma-translations/Eustrath/actions/runs/47659397053) successful with **549 tests** and `python -m compileall -q tools tests`.
@@ -278,3 +278,12 @@ The selector walks Map.unitList order, uses a strict health threshold below 0.5,
 Twelve focused regression tests cover the threshold boundary, faction and nil-Pilot behavior, target ranking and order ties, all neighbour selection / tie rules, occupancy and mobility rejection, the actor-origin exception, movePattern 5's zero AI mobility, and the map-building wrapper.
 
 Boundary: this commit reconstructs only the decision result. It does not execute Map.moveUnit:toCell: or GameStage.repairUnit:, and it does not connect the helper into the live runNonPlayerTurn callback. Target/weapon choice, movement policy, attack/defend policy and callback dispatch remain open. No weighted re-score: 36.3% overall (Stage 0 86%, Stage 1 75%, Stage 2 61.3%, Stage 3 0%, Stage 4 0%); Combat/AI estimate remains 27% conservatively.
+
+
+## 2026-12-06 PR #3 — native AI repair selection
+
+Open PR: [#3 Reconstruct native AI repair selection](https://github.com/metastigma-translations/Eustrath/pull/3). Branch: `research/ai-repair-selection`; head at PR creation: `72bbf7e2080ad285bbc825aef20b4d33739df4f8`; base: `949dc4d38861c839fb60aafbd00a58a6072fc2ad`. The branch is 8 commits ahead / 0 behind, with five changed files.
+
+The decision-only `Map.repairByAI:` selector and 12 regression tests are included. Push validation succeeded on branch test head: [#1191](https://github.com/metastigma-translations/Eustrath/actions/runs/47661194866) and docs-updated head: [#1194](https://github.com/metastigma-translations/Eustrath/actions/runs/47661307804), each with **561 tests** and `python -m compileall -q tools tests`. The PR-specific workflow result should be recorded after GitHub reports it.
+
+Do not treat PR #3 as the full `runNonPlayerTurn` callback. The branch does not execute `Map.moveUnit:toCell:` / `GameStage.repairUnit:` and does not implement AI target/weapon/action policy. Weighted overall progress remains **36.3%** (Stage 0 86%, Stage 1 75%, Stage 2 61.3%, Stage 3 0%, Stage 4 0%).
