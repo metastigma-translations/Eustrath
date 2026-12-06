@@ -705,20 +705,46 @@ def area_attack_result_with_weapon(
 ) -> AttackResult:
     """Mirror Unit(Battle).areaAttackResultWithWeapon:againstUnit: (0x2885c).
 
-    The native wrapper is intentionally thin: it forwards the weapon index
-    and target Unit to attackResultWithWeapon:againstUnit:counterWeapon: with
-    counterWeapon fixed to -1. WeaponInfo +0x08 == 0 routes Arch Thunder
-    through its class-global aim-point / target-cell attenuation branch.
+    Native wrapper forwards the supplied WeaponInfo/index and target to
+    attackResultWithWeapon:againstUnit:counterWeapon: with counterWeapon=-1.
+    Static data and dynamic copies now cover all native area IDs 0..7. The
+    active-turn AI generic caller uses this same wrapper for IDs1..6; the
+    scripted generic event path uses attack_result_with_weapon directly.
     """
-    if (
-        isinstance(weapon_index, bool)
-        or not isinstance(weapon_index, int)
-        or weapon_index != 5
+    if isinstance(weapon_index, bool) or not isinstance(weapon_index, int):
+        raise ValueError("area weapon index must be an integer")
+    attacker = state.units.get(attacker_unit_name)
+    if attacker is None:
+        raise ValueError(f"area attacker {attacker_unit_name!r} is not loaded")
+    try:
+        table = native_weapon_table_for_unit(attacker, require_exact_count=False)
+    except ValueError as exc:
+        raise ValueError(
+            f"area attacker {attacker_unit_name!r} has no initialized native WeaponInfo table"
+        ) from exc
+    if not 0 <= weapon_index < attacker.num_weapons:
+        raise ValueError(
+            f"area weapon index {weapon_index} is outside native range "
+            f"0..{attacker.num_weapons - 1}"
+        )
+    weapon = table[weapon_index]
+    if weapon.values[1] != 0:
+        raise ValueError(
+            f"WeaponInfo index {weapon_index} is not a native area-weapon record"
+        )
+    area_weapon_id = _require_int32(
+        weapon.values[2], f"{weapon.name}.areaWeaponId"
+    )
+    if not 0 <= area_weapon_id <= 7:
+        raise ValueError(
+            f"areaWeaponId {area_weapon_id} is outside native shape switch 0..7"
+        )
+    if area_weapon_id == 0 and not isinstance(
+        aim_point if aim_point is not None else state.arch_thunder_aim_point,
+        Position,
     ):
-        raise ValueError("only the extracted Tianerx Optimus Arch Thunder area entry is supported")
-    weapon = OPTIMUS_TIANERX_WEAPONS[weapon_index]
-    if not weapon.is_area_weapon or weapon.values[2] != 0:
-        raise ValueError("weapon entry is not the reconstructed Arch Thunder area weapon")
+        raise ValueError("Arch Thunder requires its class-global aim point")
+
     return attack_result_with_weapon(
         state,
         attacker_unit_name,
