@@ -37,10 +37,10 @@ def select_event_attack_cell(
     native code returns without repositioning. Otherwise it scans Manhattan
     rings around the opponent, from minimum_range through maximum_range.
     Each ring is visited in four edge segments, in this exact order:
-      1. top edge:    (cx + offset, cy - radius), left to right
-      2. right edge:  (cx + radius, cy + offset), top to bottom
-      3. bottom edge: (cx - offset, cy + radius), right to left
-      4. left edge:   (cx - radius, cy - offset), bottom to top
+      1. top edge:    (cx + offset, cy - radius + offset), left to right
+      2. right edge:  (cx + radius - offset, cy + offset), top to bottom
+      3. bottom edge: (cx - offset, cy + radius - offset), right to left
+      4. left edge:   (cx - radius + offset, cy - offset), bottom to top
 
     Every segment includes both endpoints, so its corners are visited twice.
     The native comparison replaces the current best only for a strictly
@@ -120,10 +120,10 @@ def select_event_attack_cell(
     cy = opponent_position.y
     for radius in range(minimum_range, maximum_range + 1):
         for offset in range(radius + 1):
-            consider(cx + offset, cy - radius)
-            consider(cx + radius, cy + offset)
-            consider(cx - offset, cy + radius)
-            consider(cx - radius, cy - offset)
+            consider(cx + offset, cy - radius + offset)
+            consider(cx + radius - offset, cy + offset)
+            consider(cx - offset, cy + radius - offset)
+            consider(cx - radius + offset, cy - offset)
 
     return EventAttackCellSelection(
         destination=best_position,
