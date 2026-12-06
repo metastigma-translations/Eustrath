@@ -412,7 +412,7 @@ The fourth argument is an object consumed by `Unit.attackResultWithWeapon:agains
 - `-1`: if the calculated result is not already destroyed, compute `result.damage + result.hp + 200 + DLRollDice(100)` and pass that value through the positive-damage adjustment.
 - other negative integers: neither adjustment branch is taken; the calculated result is retained.
 
-This closes the earlier semantic ambiguity around `$hit`, but does not yet execute the command. `execute_section()` still lacks the `#attack` branch, the event Battle completion path must remain distinct from the regular turn Battle, and the event-area branch must be implemented through the generic area-weapon method. The native callback wait is represented as state/handoff work in headless mode, not a blocking UI wait.
+The result-damage argument leaf is now implemented as `apply_event_attack_damage_argument(...)` in `tools/attack_result.py`. Six regression tests cover nil / zero / other-negative no-op behavior, positive replacement, the `-1` force-destroy formula with injected DLRollDice(100), an already-destroyed result that consumes no roll, and fail-closed unknown/out-of-range roll data. This does not yet execute `#attack`: `execute_section()` still lacks the command branch, the event Battle completion path must remain distinct from the regular turn Battle, and the event-area branch must be implemented through the generic area-weapon method. The native callback wait is represented as state/handoff work in headless mode, not a blocking UI wait.
  
 ### Native weapon-use resource accounting: `Unit.usedWeapon:`
 
