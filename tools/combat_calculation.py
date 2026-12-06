@@ -831,12 +831,10 @@ def calculate_attack_with_weapon(
     )
 
 
-# Binary table at VA 0x6b8c0 is indexed by areaWeaponId. A nonzero
-# entry activates target-distance attenuation inside weaponInfo:againstUnit:.
-# Values are {ID 0..7}; only Arch Thunder (0), The Abyss (4) and The Abyss (5)
-# use this branch. Other IDs keep their dynamically adjusted base power.
+# Binary byte table at VA 0x6b8c0, indexed directly by areaWeaponId.
+# Its eight bytes are 01 00 00 00 01 01 00 01.
 AREA_WEAPON_DISTANCE_SCALING: tuple[bool, ...] = (
-    True, False, False, False, True, True, False, False,
+    True, False, False, False, True, True, False, True,
 )
 
 
