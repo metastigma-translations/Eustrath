@@ -391,6 +391,29 @@ This is an adjustment of the result record, not a second application of damage t
 
 **Boundary:** this does not calculate the initial damage, hit chance, critical chance, counterattack, elemental effect, area attack, or live Unit HP update. It is not connected to scenario `#attack` and does not make the combat subsystem complete.
 
+### Native scripted attack: `#attack` and event battle routing
+
+The original ARMv7 executable distinguishes a scripted attack from the active Unit's normal turn attack. The scenario directive is parsed by `ScriptInterpreter.attackCommand` at `0x4c58`; its fourth script reference `$hit(n)` is passed as the object argument named `damage:` in `GameStage.unitAttack:opponent:weapon:damage:` (`0x16cfc`). The 57 original encrypted scenario files were decrypted from the supplied archive; they contain 10 `#attack` directives, all using `$unit(attacker) $unit(target) $weapon(index) $hit(value)`.
+
+Native order:
+
+1. `unitAttack:opponent:weapon:damage:` calls `prepareWaitingUserTouch`.
+2. It checks attacker and target against `liveUnits`. Only if both are still live does it dispatch `eventAttackBy:opponent:weapon:damage:` through the script execution mechanism. It then calls `waitForUserTouch` and executes `finishEventAttack`.
+3. `eventAttackBy:opponent:weapon:damage:` distinguishes area weapons with `Unit.isAreaWeapon:`.
+   - Ordinary weapon: `Map.moveUnitForEventAttackBy:opponent:weapon:` -> `Unit.attackResultWithWeapon:againstUnit:damage:` -> `Unit.usedWeapon:` -> create an event `Battle` with `counterWeapon = -1` -> `Battle.showEventBattleSceneWithResult:`.
+   - Area weapon: `aimAreaAttackByAI:target:` -> `areaAttackByAI:isEvent:damage:` with `isEvent = YES` -> `genericAreaAttackByUnit:weapon:isEvent:damage:` -> user-touch signal. This is **not** the active-turn `GameStage.areaAttack` caller reconstructed for Arch Thunder; generic event area weapons remain a separate implementation task.
+4. `showEventBattleSceneWithResult:` (`0x27de4`) sets `Battle.isEvent`, copies the AttackResult, saves player status and requests the battle animation. The later `finishEventAttack` (`0x1d4f0`) checks the stored destroyed byte, calls `GameStage.crashUnit:` if destroyed, always calls `checkGameOver`, then clears the Battle.
+
+The fourth argument is an object consumed by `Unit.attackResultWithWeapon:againstUnit:damage:` (`0x29104`), not a hit Boolean. Its verified branches are:
+
+- `nil`: use the normal calculated result with `counterWeapon = -1`.
+- positive integer: apply the exact replacement damage using `adjust_attack_result_to_damage(...)`, already implemented in `tools/attack_result.py`.
+- `0`: retain the calculated result unchanged.
+- `-1`: if the calculated result is not already destroyed, compute `result.damage + result.hp + 200 + DLRollDice(100)` and pass that value through the positive-damage adjustment.
+- other negative integers: neither adjustment branch is taken; the calculated result is retained.
+
+This closes the earlier semantic ambiguity around `$hit`, but does not yet execute the command. `execute_section()` still lacks the `#attack` branch, the event Battle completion path must remain distinct from the regular turn Battle, and the event-area branch must be implemented through the generic area-weapon method. The native callback wait is represented as state/handoff work in headless mode, not a blocking UI wait.
+ 
 ### Native weapon-use resource accounting: `Unit.usedWeapon:`
 
 The ARMv7 `Unit.usedWeapon:` method at `0xec50` validates the weapon index against `numWeapons`. If the selected ammo slot is positive, it decrements it by one; zero and negative values (including the extracted `-1` unlimited-ammo marker) are left unchanged. It then asks `Unit.energyConsumption:` for the weapon's EN cost and calls `Unit.adjustEnergy:` with the negative cost. The native adjustment clamps current EN to `0..maxEnergy`.
