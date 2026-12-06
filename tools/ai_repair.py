@@ -21,6 +21,7 @@ from tools.mobility_map import (
 )
 from tools.runtime_state import Position, RuntimeState, UnitState
 from tools.attack_result import (
+    PilotExperienceApplication,
     adjusted_hp,
     commit_pilot_experience_gain,
     prepare_pilot_experience_gain,
@@ -245,7 +246,7 @@ class GameStageRepairApplication:
     hp_restored: int
     experience_base: int | None
     experience_gain: int | None
-    experience_application: object | None
+    experience_application: PilotExperienceApplication | None
     will_power_change_before: int | None
     will_power_change_after: int | None
     pp_used_indices: tuple[int, ...]
@@ -358,6 +359,12 @@ def _repair_experience_for_target(
     target_level: int,
 ) -> int:
     """Mirror Pilot.experience:adjustedForTarget: (ARMv7 0xcc65)."""
+    if (
+        isinstance(base_experience, bool)
+        or not isinstance(base_experience, int)
+        or not -(1 << 15) <= base_experience < (1 << 15)
+    ):
+        raise ValueError("Pilot.experience:adjustedForTarget: base EXP must fit signed 16-bit")
     difference = target_level - active_level
     if difference >= 0:
         gain = base_experience * (difference + 1)
@@ -413,12 +420,14 @@ def apply_game_stage_repair(
     hp_after = adjusted_hp(state, repair_unit_name, repair_amount)
     hp_restored = hp_after - hp_before
 
-    is_ally = (
-        active_pilot is not None
-        and isinstance(active_pilot.faction, int)
-        and not isinstance(active_pilot.faction, bool)
-        and active_pilot.faction == 0
-    )
+    if active_pilot is not None and (
+        isinstance(active_pilot.faction, bool)
+        or not isinstance(active_pilot.faction, int)
+    ):
+        raise ValueError(
+            f"Pilot {active_pilot_name!r}.faction is unresolved during repair"
+        )
+    is_ally = active_pilot is not None and active_pilot.faction == 0
     experience_base: int | None = None
     experience_gain: int | None = None
     experience_plan = None
@@ -502,9 +511,7 @@ def apply_game_stage_repair(
             "experience_adjusted_for_target": experience_gain,
             "experience_after_pp6": experience_application.gain_after_pp6,
             "saved_player_pilot": True,
-            "experience_display_requested": (
-                active_pilot.player_controlled is True
-            ),
+            "experience_display_requested": True,
             "rendered": False,
         })
         state.scene_events.append({
