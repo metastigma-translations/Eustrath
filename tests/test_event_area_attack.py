@@ -199,7 +199,10 @@ class GenericEventAreaCommandTests(unittest.TestCase):
         self.assertEqual(len(used_weapon_events), 1)
         self.assertEqual(used_weapon_events[0]["after_target_count"], 3)
         self.assertEqual(used_weapon_events[0]["unit"], attacker.name)
-        self.assertEqual(attacker.ammo, before_ammo)
+        self.assertEqual(attacker.ammo[:-1], before_ammo[:-1])
+        self.assertEqual(attacker.ammo[-1], before_ammo[-1] - 1)
+        self.assertEqual(report.resources.ammo_before, before_ammo[-1])
+        self.assertEqual(report.resources.ammo_after, before_ammo[-1] - 1)
         self.assertNotEqual(attacker.current_energy, before_energy)
         self.assertEqual(report.resources.energy_after, attacker.current_energy)
         hp_events = [
@@ -270,6 +273,9 @@ class GenericEventAreaCommandTests(unittest.TestCase):
             "1",
             event_area_attack_rolls={
                 line: self.rolls_for(targets[:3]),
+            },
+            event_area_attack_field_grids={
+                line: grid,
             },
         )
 
