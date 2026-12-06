@@ -203,7 +203,8 @@ class GenericEventAreaCommandTests(unittest.TestCase):
         self.assertEqual(attacker.ammo[-1], before_ammo[-1] - 1)
         self.assertEqual(report.resources.ammo_before, before_ammo[-1])
         self.assertEqual(report.resources.ammo_after, before_ammo[-1] - 1)
-        self.assertNotEqual(attacker.current_energy, before_energy)
+        self.assertEqual(report.resources.energy_cost, 0)
+        self.assertEqual(attacker.current_energy, before_energy)
         self.assertEqual(report.resources.energy_after, attacker.current_energy)
         hp_events = [
             event for event in runtime.state.scene_events
@@ -284,7 +285,7 @@ class GenericEventAreaCommandTests(unittest.TestCase):
             record for record in report.executed if record.command == "attack"
         ]
         self.assertEqual(len(attack_records), 1)
-        self.assertEqual(attack_records[0].status, "executed")
+        self.assertEqual(attack_records[0].status, "partial")
         self.assertIn("generic event-area attack ID 4", attack_records[0].detail)
         self.assertIsNone(runtime.state.stage.battle)
         self.assertEqual(tuple(unit.current_hp for unit in targets), (100, 100, 100, 200))
