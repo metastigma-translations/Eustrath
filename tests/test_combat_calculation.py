@@ -381,7 +381,7 @@ class DynamicWeaponInfoTests(unittest.TestCase):
             state.units[model] = attacker
             state.pilots["Pilot"] = PilotState(
                 name="Pilot", ability=PilotAbility(), level=11,
-                will_power=100, pp_levels=(0,) * 15, pp_flags=(0,) * 15,
+                will_power=will_power, pp_levels=(0,) * 15, pp_flags=(0,) * 15,
             )
             defender = UnitState(
                 name="Target", unit_info_name="Inishiard",
@@ -415,13 +415,13 @@ class DynamicWeaponInfoTests(unittest.TestCase):
 
     def test_remaining_generic_area_ids_keep_base_power_and_area_ranges(self):
         cases = (
-            ("Super Huben Draknir", 1, 5),
-            ("Ignar Trakhis", 2, 16),
-            ("Ignar Trakhis Optimus", 3, 16),
-            ("Celtakroth", 6, 10),
-            ("Hekanticlus", 7, 10),
+            ("Super Huben Draknir", 1, 5, 100),
+            ("Ignar Trakhis", 2, 16, 100),
+            ("Ignar Trakhis Optimus", 3, 16, 100),
+            ("Celtakroth", 6, 12, 123),
+            ("Hekanticlus", 7, 10, 100),
         )
-        for model, area_id, expected_range in cases:
+        for model, area_id, expected_range, will_power in cases:
             with self.subTest(model=model, area_id=area_id):
                 state = RuntimeState()
                 attacker = UnitState(name=model, unit_info_name=model)
