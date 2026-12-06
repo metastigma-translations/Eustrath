@@ -8,6 +8,7 @@ being silently ignored or guessed.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +25,7 @@ try:
     from tools.unit_info import UNIT_INFOS, OPTIMUS_UNIT_INFO, find_unit_info_for_instance_name
     from tools.item_info import find_item_id, is_equipment_item
     from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
-    from tools.combat_resources import WeaponResourceUse, use_weapon_resources
+    from tools.combat_resources import (\n        NativeAreaWeaponSelection, WeaponResourceUse,\n        unit_area_weapon_selection, use_weapon_resources,\n    )
     from tools.pilot_info import find_pilot_info, resolve_pilot_info, apply_battle_pilot_pp_usage, BattlePilotPPUsage, pilot_battle_pp_used
     from tools.battle_finish import (BattleFinishExperienceReport, BattleFinishWillReport, BattleWillSideAdjustment, apply_battle_finish_will_adjustments, prepare_battle_finish_experience, prepare_area_attack_will_adjustment, commit_area_attack_will_adjustment)
     from tools.unit_movement_stats import (
@@ -50,7 +51,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from unit_info import UNIT_INFOS, OPTIMUS_UNIT_INFO, find_unit_info_for_instance_name
     from item_info import find_item_id, is_equipment_item
     from weapon_info import OPTIMUS_TIANERX_WEAPONS
-    from combat_resources import WeaponResourceUse, use_weapon_resources
+    from combat_resources import (\n        NativeAreaWeaponSelection, WeaponResourceUse,\n        unit_area_weapon_selection, use_weapon_resources,\n    )
     from pilot_info import find_pilot_info, resolve_pilot_info, apply_battle_pilot_pp_usage, BattlePilotPPUsage, pilot_battle_pp_used
     from battle_finish import (BattleFinishExperienceReport, BattleFinishWillReport, BattleWillSideAdjustment, apply_battle_finish_will_adjustments, prepare_battle_finish_experience, prepare_area_attack_will_adjustment, commit_area_attack_will_adjustment)
     from unit_movement_stats import (
@@ -300,6 +301,23 @@ class ArchThunderAttackProductionReport:
     aim_point: Position
     attack_range: int
     targets: tuple[ArchThunderProducedTarget, ...]
+
+
+@dataclass(frozen=True)
+class AreaAttackTurnReport:
+    """Headless composition of GameStage.areaAttack at ARMv7 0x17a80."""
+
+    active_unit_name: str
+    pilot_name: str | None
+    player_controlled: bool
+    weapon_index: int
+    area_weapon_id: int
+    producer: ArchThunderAttackProductionReport
+    resources: WeaponResourceUse
+    did_attack_set: bool
+    attack_area_cleared: bool
+    turn_finished_condition_signaled: bool
+    player_pilot_save_requested: bool
 
 
 @dataclass
@@ -1809,6 +1827,179 @@ class HeadlessScenarioRuntime:
 
 
 
+    def area_attack(
+        self,
+        field_grid: Any,
+        rolls_by_target: dict[str, tuple[int, int | None]],
+    ) -> AreaAttackTurnReport:
+        """Mirror the supported Arch Thunder branch of GameStage.areaAttack.
+
+        Native caller order at ARMv7 0x17a80:
+          1. Read activeUnit.pilot.isPlayerControlled; save a non-player Pilot
+             through FieldMapScreen.savePlayerPilot:.
+          2. Read Unit.areaWeaponIndex and store it as GameStage.activeWeapon.
+          3. Request showAreaAttackSceneByUnit:.
+          4. For areaWeaponId == 0 call GameStage.archThunderAttack, which
+             creates/queues every target AttackResult in liveUnits order.
+          5. Call activeUnit.usedWeapon:activeWeapon.
+          6. Set didAttack, clear attackArea, then signal turnFinishedCondition.
+
+        The non-rendered FieldMapScreen request does not simulate its waits or
+        animation. Rolls are injected for deterministic headless replays. Only
+        the extracted Tianerx Optimus Arch Thunder case (areaWeaponId == 0) is
+        implemented; other generic area-weapon IDs fail closed.
+        """
+        stage = self.state.stage
+        active_name = stage.active_unit
+        if not isinstance(active_name, str) or not active_name:
+            raise ValueError("GameStage.activeUnit is unknown during areaAttack")
+        active_unit = self.state.units.get(active_name)
+        if active_unit is None:
+            raise ValueError(f"GameStage.activeUnit {active_name!r} is not loaded")
+        if stage.area_attack_resources_consumed:
+            raise ValueError(
+                "the previous GameStage.areaAttack resource step has not been finalized"
+            )
+        if stage.area_attack_results:
+            raise ValueError(
+                "GameStage.areaAttackResults must be empty before a new areaAttack"
+            )
+        if stage.turn_finished_condition_signaled:
+            raise ValueError(
+                "turnFinishedCondition must be reset before a new GameStage.areaAttack"
+            )
+
+        pilot_name = active_unit.pilot_name
+        active_pilot = None
+        if pilot_name is not None:
+            active_pilot = self.state.pilots.get(pilot_name)
+            if active_pilot is None:
+                raise ValueError(
+                    f"active Unit {active_name!r} references unloaded Pilot {pilot_name!r}"
+                )
+            if type(active_pilot.player_controlled) is not bool:
+                raise ValueError(
+                    f"Pilot {pilot_name!r}.player_controlled is unresolved during areaAttack"
+                )
+            player_controlled = active_pilot.player_controlled
+        else:
+            # Objective-C nil-message behavior: [nil isPlayerControlled] is NO.
+            player_controlled = False
+
+        selection: NativeAreaWeaponSelection = unit_area_weapon_selection(
+            self.state, active_name
+        )
+        stage.active_weapon = selection.weapon_index
+        self.state.scene_events.append({
+            "type": "area_attack_weapon_selected",
+            "method": "Unit.areaWeaponIndex",
+            "unit": active_name,
+            "weapon_index": selection.weapon_index,
+            "weapon_name": selection.weapon_name,
+            "area_weapon_id": selection.area_weapon_id,
+            "native_area_marker": selection.native_area_marker,
+        })
+        if selection.weapon_index < 0:
+            raise ValueError(
+                f"active Unit {active_name!r} has no native area weapon"
+            )
+
+        player_save_requested = not player_controlled
+        if player_save_requested:
+            self.state.scene_events.append({
+                "type": "player_pilot_save_requested",
+                "method": "FieldMapScreen.savePlayerPilot:",
+                "pilot": pilot_name,
+                "rendered": False,
+            })
+
+        # Native showAreaAttackSceneByUnit: occurs after activeWeapon is set,
+        # before areaWeaponId selects the Arch Thunder/generic path.
+        self.state.scene_events.append({
+            "type": "area_attack_scene_requested",
+            "method": "FieldMapScreen.showAreaAttackSceneByUnit:",
+            "unit": active_name,
+            "weapon_index": selection.weapon_index,
+            "rendered": False,
+            "blocking_wait_simulated": False,
+        })
+        if selection.area_weapon_id != 0:
+            raise ValueError(
+                f"generic areaWeaponId {selection.area_weapon_id} is not reconstructed"
+            )
+        if selection.weapon_index != 5:
+            raise ValueError(
+                "areaWeaponId 0 is only reconstructed for Tianerx Optimus Arch Thunder index 5"
+            )
+
+        # Validate Unit.usedWeapon: inputs on a private copy before committing
+        # any target records. The native resource mutation itself still occurs
+        # after archThunderAttack has queued all per-target NSData snapshots.
+        resource_preview_state = deepcopy(self.state)
+        preview_resources = use_weapon_resources(
+            resource_preview_state, active_name, selection.weapon_index
+        )
+
+        producer = self.produce_arch_thunder_attack_results(
+            field_grid, rolls_by_target
+        )
+        resources = use_weapon_resources(
+            self.state, active_name, selection.weapon_index
+        )
+        if resources != preview_resources:
+            raise AssertionError(
+                "Unit.usedWeapon: result changed after area-result producer preflight"
+            )
+        stage.area_attack_resources_consumed = True
+        stage.area_attack_resource_unit = active_name
+        stage.area_attack_resource_weapon = selection.weapon_index
+        self.state.scene_events.append({
+            "type": "area_attack_weapon_resources_consumed",
+            "method": "Unit.usedWeapon:",
+            "unit": resources.unit_name,
+            "weapon_index": resources.weapon_index,
+            "weapon": resources.weapon_name,
+            "ammo_before": resources.ammo_before,
+            "ammo_after": resources.ammo_after,
+            "energy_before": resources.energy_before,
+            "energy_cost": resources.energy_cost,
+            "energy_after": resources.energy_after,
+            "will_power_change_delta": resources.will_power_change_delta,
+        })
+
+        did_attack_before = stage.did_attack
+        stage.did_attack = True
+        self.state.scene_events.append({
+            "type": "area_attack_did_attack_set",
+            "method": "GameStage.didAttack",
+            "before": did_attack_before,
+            "after": True,
+        })
+        stage.attack_area = None
+        self.state.scene_events.append({
+            "type": "area_attack_selection_cleared",
+            "method": "setAttackArea:nil",
+        })
+        stage.turn_finished_condition_signaled = True
+        self.state.scene_events.append({
+            "type": "turn_finished_condition_signaled",
+            "method": "signalTurnFinished",
+            "source": "GameStage.areaAttack",
+        })
+        return AreaAttackTurnReport(
+            active_unit_name=active_name,
+            pilot_name=pilot_name,
+            player_controlled=player_controlled,
+            weapon_index=selection.weapon_index,
+            area_weapon_id=selection.area_weapon_id,
+            producer=producer,
+            resources=resources,
+            did_attack_set=stage.did_attack is True,
+            attack_area_cleared=stage.attack_area is None,
+            turn_finished_condition_signaled=stage.turn_finished_condition_signaled,
+            player_pilot_save_requested=player_save_requested,
+        )
+
     def set_arch_thunder_aim_point(self, aim_point: Position) -> None:
         """Mirror +[Unit setArchThunderAimPoint:] at ARMv7 0x0e014.
 
@@ -2694,12 +2885,12 @@ class HeadlessScenarioRuntime:
     ) -> FinishTurnCombatExecutionReport | None:
         """Execute the verified GameStage.finishTurn combat branch after signaling.
 
-        GameStage.finishTurn is called after Battle.battleSceneFinished signals
+        GameStage.finishTurn runs after the active Unit's attack path signals
         turnFinishedCondition. It checks didAttack, then activeUnit.isAreaWeapon:
-        area weapons go to finishAreaAttack; ordinary weapons message Battle with
-        finishBattle. The normal branch composes the existing Battle.finishBattle
-        state transition. The area branch stays fail-closed until its native
-        per-target 0x30-byte result records are reconstructed.
+        area weapons go to finishAreaAttack; ordinary weapons message Battle
+        with finishBattle. The Arch Thunder caller is GameStage.areaAttack,
+        which queues the target records and consumes Unit.usedWeapon: before
+        signaling; its resource evidence is held on GameStage, not Battle.
         """
         if not wait_for_turn_finished_signal(self.state):
             return None
@@ -2725,27 +2916,10 @@ class HeadlessScenarioRuntime:
             )
 
         if branch_report.dispatch_selector == "finishAreaAttack":
-            battle = self.state.stage.battle
-            if not isinstance(battle, BattleState):
-                reason = "Arch Thunder finishAreaAttack has no verified Battle resource state"
-                self.state.scene_events.append({
-                    "type": "finish_area_attack_not_dispatched",
-                    "unit": branch_report.active_unit,
-                    "weapon_index": branch_report.weapon_index,
-                    "reason": reason,
-                })
-                return FinishTurnCombatExecutionReport(
-                    branch=branch_report,
-                    resource_costs_verified=False,
-                    unsupported_reason=reason,
-                )
-            if battle.attack_unit != branch_report.active_unit:
-                raise ValueError(
-                    "Battle.attackUnit must be the active Unit selected for finishAreaAttack"
-                )
-            if not battle.primary_weapon_resources_consumed:
+            stage = self.state.stage
+            if not stage.area_attack_resources_consumed:
                 reason = (
-                    "Arch Thunder primary Unit.usedWeapon: resource step is missing; "
+                    "GameStage.areaAttack Unit.usedWeapon: resource step is missing; "
                     "finishAreaAttack was not dispatched"
                 )
                 self.state.scene_events.append({
@@ -2758,6 +2932,14 @@ class HeadlessScenarioRuntime:
                     branch=branch_report,
                     resource_costs_verified=False,
                     unsupported_reason=reason,
+                )
+            if stage.area_attack_resource_unit != branch_report.active_unit:
+                raise ValueError(
+                    "GameStage.areaAttack resource Unit does not match finishAreaAttack activeUnit"
+                )
+            if stage.area_attack_resource_weapon != branch_report.weapon_index:
+                raise ValueError(
+                    "GameStage.areaAttack resource weapon does not match finishAreaAttack activeWeapon"
                 )
 
             area_report = self.finish_area_attack(document)
@@ -2788,6 +2970,9 @@ class HeadlessScenarioRuntime:
                 "experience": area_report.total_experience_before_pilot,
                 "stopped_for_game_over": area_report.stopped_for_game_over,
             })
+            stage.area_attack_resources_consumed = False
+            stage.area_attack_resource_unit = None
+            stage.area_attack_resource_weapon = None
             return FinishTurnCombatExecutionReport(
                 branch=completed_branch,
                 area_attack_finish=area_report,
