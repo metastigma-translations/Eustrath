@@ -32,6 +32,7 @@ class NonPlayerTurnPPPreludeTests(unittest.TestCase):
             map_name="Stage01",
         )
         resolve_unit_info(unit)
+        state.units[unit.name] = unit
         pilot = PilotState(
             name="AI Pilot",
             template_name="Luke",
@@ -98,7 +99,7 @@ class NonPlayerTurnPPPreludeTests(unittest.TestCase):
             will_power=140,
             pp8=5,
             pp13=1,
-            hp=maximum_hp if False else None,
+            hp=None,
         )
         unit.current_hp = maximum_hp
 
@@ -177,7 +178,7 @@ class NonPlayerTurnPPPreludeTests(unittest.TestCase):
 
     def test_pp7_is_not_activated_at_or_above_half_hp_or_below_will_threshold(self):
         state, unit, pilot, maximum_hp = self.make_state(
-            will_power=110, attack_type=1, pp7=2, hp=maximum_hp if False else None
+            will_power=110, attack_type=1, pp7=2, hp=None
         )
         unit.current_hp = (maximum_hp + 1) // 2
 
