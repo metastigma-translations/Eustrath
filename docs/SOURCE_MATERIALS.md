@@ -133,3 +133,35 @@ The active-turn outer caller `GameStage.areaAttack` (Thumb `0x17a80`) now has he
 This is not execution of the higher-level `runNonPlayerTurn` callback or AI action-selection policy; the caller remains a deterministic headless entry point with injected dice and field grid. It does not render FieldMapScreen/UI or block for native waits.
 
 Paired CI at HEAD `4877a1d8a90e3efac9548fd75511006fd1194020`: push #1145 and pull_request #1146 both passed with 542 tests and compileall.
+
+
+## Native runNonPlayerTurn Pilot PP activation prefix — 2026-12-06
+
+ARMv7 selector evidence from the retained original Mach-O:
+
+- `GameStage.runNonPlayerTurn`: IMP `0x1dc21`, Thumb `0x1dc20`.
+- `Pilot.activatePP:`: IMP `0xbe05`, Thumb `0xbe04`.
+- `Pilot.canUsePP:`: IMP `0xbf01`, Thumb `0xbf00`.
+- `Pilot.ppDisabled:`: IMP `0xbf4d`, Thumb `0xbf4c`.
+- `Pilot.adjustWillPower:`: IMP `0xcca5`, Thumb `0xcca4`.
+- `Unit.restoreByAbility:`: IMP `0xe82d`, Thumb `0xe82c`.
+- `Unit.repair:`: IMP `0xe871`, Thumb `0xe870`.
+- `Unit.isMaxHP`: IMP `0xf07d`, Thumb `0xf07c`.
+- `Unit.adjustHP:`: IMP `0xf0c1`, Thumb `0xf0c0`.
+
+Native PP predicates and activation:
+- `Pilot.canUsePP:` short-circuits on Will >49, `ppLevel[index] > 0`, then `ppDisabled:` == NO.
+- `Pilot.ppDisabled:` special-cases PP7 as the active Unit's `isMaxHP`; PP11 is always not disabled; other indices use `ppFlag[index]`.
+- `Pilot.activatePP:7` calls `Unit.restoreByAbility:` with raw ppLevel[7], which repairs by `maxHP * (ppLevel[7] + 1) / 10`; it does not set PP flag 7. It then deducts `+[Pilot abilityCost:](7)` from current Will through `adjustWillPower:`.
+- `Pilot.activatePP:11` skips Unit effect / PP flag mutation but still pays its ability cost.
+- Other PP indices request `Unit.setEffect:`, set ppFlag[index] = 1, then deduct ability cost from current Will. This is a direct current-Will update, not pending `willPowerChange`.
+
+Recovered initial control flow from `runNonPlayerTurn`:
+1. Loop PP7 while `canUsePP:7`, Will >110 and current HP < ceil(maxHP/2).
+2. Enter the offensive PP branch only for `Unit.attackType > 1 && Unit.movePattern != 5`.
+3. PP13 requires Will >130 and `canUsePP:13`, then one random low nibble equal to 0.
+4. PP8 requires Will >120 and `canUsePP:8`, then one random low nibble less than `ppLevel[8]`. PP13 is evaluated first and its Will deduction affects PP8 eligibility.
+
+The deterministic headless implementation is `tools.ai_turn.prepare_non_player_turn_pp_activations(...)`; `HeadlessScenarioRuntime.prepare_non_player_turn_pp_activations(random_nibbles=...)` exposes it. It is intentionally limited to this PP prelude. The remainder of `runNonPlayerTurn` — repair choice, movement/path/target/weapon selection, attack/defend decisions and battle callback — has not been reconstructed. The API accepts explicitly supplied values for each `arc4random() & 0x0f` result so replay does not invent a random stream.
+
+Paired CI on head `565085a1f58df4d4c956aa2aace6f3a23d48ccf0`: push #1170 and pull_request #1171 both passed 549 tests and compileall.
