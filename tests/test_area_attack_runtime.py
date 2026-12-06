@@ -1,0 +1,183 @@
+import unittest
+
+from tools.area_attack import (
+    decode_area_attack_result_record,
+    make_area_attack_result_record,
+)
+from tools.headless_runtime import HeadlessScenarioRuntime
+from tools.pilot_info import resolve_pilot_info
+from tools.runtime_state import AttackResult
+from tools.scenario_parser import parse_scenario
+from tools.unit_movement_stats import calculate_max_energy, calculate_max_hp
+
+
+class AreaAttackRuntimeTests(unittest.TestCase):
+    def make_runtime(self):
+        runtime = HeadlessScenarioRuntime()
+        attacker = runtime._unit("Huben Draknir")
+        target = runtime._unit("PyroKnight")
+        attacker_pilot = runtime._pilot("Tiana")
+        target_pilot = runtime._pilot("Luke")
+        attacker.pilot_name = attacker_pilot.name
+        attacker_pilot.unit_name = attacker.name
+        target.pilot_name = target_pilot.name
+        target_pilot.unit_name = target.name
+        resolve_pilot_info(attacker_pilot)
+        resolve_pilot_info(target_pilot)
+        attacker_pilot.faction = 0
+        attacker_pilot.player_controlled = True
+        attacker_pilot.kill_count = 0
+        attacker_pilot.will_power_change = 0
+        target_pilot.faction = 1
+        target_pilot.player_controlled = False
+        target_pilot.will_power_change = 0
+        attacker.current_hp = calculate_max_hp(runtime.state, attacker.name)
+        attacker.current_energy = calculate_max_energy(runtime.state, attacker.name)
+        attacker.min_hp = 0
+        target.current_hp = 100
+        target.current_energy = calculate_max_energy(runtime.state, target.name)
+        target.min_hp = 0
+        target.stored_item = None
+        target.stored_item_id = None
+        runtime.state.stage.active_unit = attacker.name
+        runtime.state.stage.live_units[:] = [attacker.name, target.name]
+        return runtime, attacker, target, attacker_pilot, target_pilot
+
+    @staticmethod
+    def result(*, damage=0, hit=True, critical=False, destroyed=False, experience=0):
+        return AttackResult(
+            damage=damage,
+            hp=0 if destroyed else 100 - damage,
+            experience=experience,
+            level=0,
+            hit=hit,
+            critical=critical,
+            destroyed=destroyed,
+            native_word_0x14=11,
+            native_word_0x18=12,
+            native_word_0x1c=13,
+            native_word_0x20=14,
+            native_word_0x24=15,
+            native_word_0x28=16,
+            native_word_0x2c=17,
+        )
+
+    def test_queue_area_result_keeps_exact_immutable_snapshot(self):
+        runtime, _attacker, target, _pilot, _target_pilot = self.make_runtime()
+        result = self.result(damage=25, experience=44)
+        record = runtime.queue_area_attack_result(target.name, result)
+        result.damage = 999
+        decoded = decode_area_attack_result_record(record)
+        self.assertEqual(len(record.attack_result_data), 0x30)
+        self.assertEqual(decoded.damage, 25)
+        self.assertEqual(decoded.experience, 44)
+        self.assertEqual(
+            runtime.state.stage.area_attack_results,
+            [record],
+        )
+        self.assertEqual(
+            runtime.state.scene_events[-1]["method"],
+            "areaAttackResult:withUnit:",
+        )
+
+    def test_hit_nonlethal_applies_hp_event_and_area_will(self):
+        runtime, _attacker, target, attacker_pilot, target_pilot = self.make_runtime()
+        document = parse_scenario(
+            "<begin 1>\n"
+            "#when $unit(Huben Draknir) attacked $unit(PyroKnight), save $flag(area_hit)\n"
+            "<end 1>\n",
+            "area-hit.txt",
+        )
+        registration = runtime.execute_section(document, "1")
+        self.assertIsNone(registration.stopped_at, registration.diagnostics)
+        record = make_area_attack_result_record(
+            target.name,
+            self.result(damage=25, hit=True, critical=False, experience=31),
+        )
+
+        report = runtime.process_area_attack_result(document, record)
+
+        self.assertTrue(report.hit)
+        self.assertFalse(report.destroyed)
+        self.assertEqual(report.experience, 31)
+        self.assertEqual(target.current_hp, 75)
+        self.assertEqual(report.defender_hp_before, 100)
+        self.assertEqual(report.defender_hp_after, 75)
+        self.assertEqual(
+            [x["predicate"] for x in report.event_matches],
+            ["attacked"],
+        )
+        self.assertEqual(
+            [x["trigger_index"] for x in report.will_adjustment.applications],
+            [1, 5],
+        )
+        self.assertEqual(runtime.state.stage.live_units, [
+            "Huben Draknir", "PyroKnight"
+        ])
+        self.assertNotEqual(attacker_pilot.will_power_change, 0)
+        self.assertNotEqual(target_pilot.will_power_change, 0)
+
+    def test_miss_leaves_hp_unchanged_and_uses_missed_event_branch(self):
+        runtime, _attacker, target, _pilot, _target_pilot = self.make_runtime()
+        document = parse_scenario(
+            "<begin 1>\n"
+            "#when $unit(Huben Draknir) missed $unit(PyroKnight), save $flag(area_miss)\n"
+            "<end 1>\n",
+            "area-miss.txt",
+        )
+        registration = runtime.execute_section(document, "1")
+        self.assertIsNone(registration.stopped_at, registration.diagnostics)
+        record = make_area_attack_result_record(
+            target.name,
+            self.result(damage=0, hit=False, critical=False, experience=7),
+        )
+
+        report = runtime.process_area_attack_result(document, record)
+
+        self.assertFalse(report.hit)
+        self.assertEqual(report.experience, 7)
+        self.assertIsNone(report.defender_hp_before)
+        self.assertIsNone(report.defender_hp_after)
+        self.assertEqual(target.current_hp, 100)
+        self.assertEqual(
+            [x["predicate"] for x in report.event_matches],
+            ["missed"],
+        )
+        self.assertEqual(
+            [x["trigger_index"] for x in report.will_adjustment.applications],
+            [0, 3],
+        )
+
+    def test_destroyed_target_processes_kill_adds_reward_and_excludes_target_from_ally_will_scan(self):
+        runtime, attacker, target, attacker_pilot, target_pilot = self.make_runtime()
+        target.current_hp = 50
+        target.stored_item = "Fire Ore"
+        target.stored_item_id = 0
+        document = parse_scenario("<begin 1>\n<end 1>\n", "area-kill.txt")
+        record = make_area_attack_result_record(
+            target.name,
+            self.result(damage=100, hit=True, critical=True, destroyed=True, experience=70),
+        )
+
+        report = runtime.process_area_attack_result(document, record)
+
+        self.assertTrue(report.destroyed)
+        self.assertEqual(target.current_hp, 0)
+        self.assertIsNotNone(report.kill_event)
+        self.assertTrue(report.kill_event.completed)
+        self.assertIn(target.name, runtime.state.stage.destroyed_units)
+        self.assertNotIn(target.name, runtime.state.stage.live_units)
+        self.assertEqual(attacker_pilot.kill_count, 1)
+        self.assertEqual(report.temporary_item_name, "Fire Ore")
+        self.assertTrue(report.temporary_item_added)
+        self.assertEqual(runtime.state.stage.temp_item_bag, ["Fire Ore"])
+        self.assertEqual(
+            [(x.unit_name, x.trigger_index) for x in report.will_adjustment.applications],
+            [("Huben Draknir", 7)],
+        )
+        self.assertEqual(target_pilot.will_power_change, 0)
+        self.assertIn(attacker.name, runtime.state.stage.live_units)
+
+
+if __name__ == "__main__":
+    unittest.main()
