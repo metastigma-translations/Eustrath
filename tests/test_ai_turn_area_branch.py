@@ -1,0 +1,214 @@
+from __future__ import annotations
+
+import unittest
+
+from tools.headless_runtime import HeadlessScenarioRuntime
+from tools.runtime_state import Position
+from tools.unit_movement_stats import resolve_unit_info
+from tools.pilot_info import resolve_pilot_info
+from tools.validate_maps import FieldTypeGrid
+
+
+class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
+    def make_runtime(self, *, attack_preference: int = 2, move_pattern: int = 1):
+        runtime = HeadlessScenarioRuntime()
+        attacker = runtime._unit("Legnus")
+        attacker.cell_position = Position(10, 10)
+        attacker.pilot_name = "Tiana"
+        attacker.attack_type = 2
+        attacker.attack_preference = attack_preference
+        attacker.move_pattern = move_pattern
+        attacker.repair_module = 0
+        resolve_unit_info(attacker)
+        attacker.current_hp = 3000
+        attacker.current_energy = 5000
+        ammo = list(attacker.ammo)
+        ammo[-1] = 2
+        attacker.ammo = tuple(ammo)
+
+        pilot = runtime._pilot("Tiana")
+        resolve_pilot_info(pilot)
+        pilot.unit_name = attacker.name
+        pilot.level = 11
+        pilot.experience = 0
+        pilot.will_power = 300
+        pilot.will_power_change = 0
+        pilot.faction = 1
+        pilot.player_controlled = False
+        pilot.pp_levels = (0,) * 15
+        pilot.pp_flags = (0,) * 15
+
+        targets = []
+        for name, position in (
+            ("Inishiard", Position(10, 9)),
+            ("PyroKnight", Position(11, 10)),
+            ("HydroKnight", Position(10, 11)),
+        ):
+            unit = runtime._unit(name)
+            unit.cell_position = position
+            resolve_unit_info(unit)
+            unit.current_hp = 3000
+            unit.current_energy = 1000
+            unit.min_hp = 0
+            targets.append(unit)
+
+        stage = runtime.state.stage
+        stage.active_unit = attacker.name
+        stage.live_units[:] = [attacker.name, *(unit.name for unit in targets)]
+        stage.map_units[:] = [attacker.name, *(unit.name for unit in targets)]
+        stage.active_weapon = None
+        stage.did_attack = False
+        stage.turn_finished_condition_signaled = False
+        stage.area_attack_results.clear()
+        stage.area_attack_resources_consumed = False
+
+        grid = FieldTypeGrid(
+            path="<ai-area-branch-test>",
+            width=21,
+            height=21,
+            field_types=(1,) * (21 * 21),
+        )
+        rolls = {unit.name: (0, 99) for unit in targets}
+        return runtime, attacker, targets, grid, rolls
+
+    def execute(self, runtime, grid, rolls):
+        return runtime.execute_non_player_turn_area_attack_branch(
+            [0] * (21 * 21),
+            21,
+            21,
+            field_grid=grid,
+            rolls_by_target=rolls,
+            terrain_costs={0: (1, 1, 1)},
+        )
+
+    def test_native_ai_area_branch_runs_big_bang_and_returns_after_signal(self):
+        runtime, attacker, targets, grid, rolls = self.make_runtime()
+
+        report = self.execute(runtime, grid, rolls)
+
+        self.assertFalse(report.repair_branch.can_repair)
+        self.assertTrue(report.pathfinding_preparation_requested)
+        self.assertEqual(report.move_pattern, 1)
+        self.assertEqual(report.attack_preference, 2)
+        self.assertEqual(report.area_weapon_index, 5)
+        self.assertEqual(report.area_weapon_id, 4)
+        self.assertTrue(report.weapon_available)
+        self.assertIsNotNone(report.aim_selection)
+        self.assertTrue(report.aim_selection.selected)
+        self.assertEqual(report.aim_selection.gain, 3)
+        self.assertIsNotNone(report.area_attack)
+        self.assertEqual(report.area_attack.area_weapon_id, 4)
+        self.assertTrue(report.callback_returned_early)
+        self.assertFalse(report.ai_policy_continues)
+        self.assertTrue(runtime.state.stage.did_attack)
+        self.assertTrue(runtime.state.stage.turn_finished_condition_signaled)
+        self.assertEqual(
+            [record.unit_name for record in runtime.state.stage.area_attack_results],
+            [unit.name for unit in targets],
+        )
+        methods = [
+            event.get("method")
+            for event in runtime.state.scene_events
+            if event.get("method")
+        ]
+        self.assertLess(
+            methods.index("Unit.canRepair"),
+            methods.index("Map.getShortestPathFromUnit:"),
+        )
+        self.assertLess(
+            methods.index("Unit.isWeaponAvailable:distance:moved:isCounter:"),
+            methods.index("aimAreaAttackByAI:target:nil"),
+        )
+        self.assertLess(
+            methods.index("aimAreaAttackByAI:target:nil"),
+            methods.index("areaAttackByAI:isEvent:damage:"),
+        )
+
+    def test_unavailable_area_ammo_leaves_callback_at_ai_policy_continuation(self):
+        runtime, attacker, _targets, grid, rolls = self.make_runtime()
+        ammo = list(attacker.ammo)
+        ammo[-1] = 0
+        attacker.ammo = tuple(ammo)
+
+        report = self.execute(runtime, grid, rolls)
+
+        self.assertFalse(report.weapon_available)
+        self.assertIsNone(report.aim_selection)
+        self.assertIsNone(report.area_attack)
+        self.assertFalse(report.callback_returned_early)
+        self.assertTrue(report.ai_policy_continues)
+        self.assertFalse(runtime.state.stage.did_attack)
+        self.assertFalse(runtime.state.stage.turn_finished_condition_signaled)
+        methods = [
+            event.get("method")
+            for event in runtime.state.scene_events
+            if event.get("method")
+        ]
+        self.assertNotIn("aimAreaAttackByAI:target:nil", methods)
+        self.assertNotIn("areaAttackByAI:isEvent:damage:", methods)
+
+    def test_native_aim_search_no_selection_continues_to_later_ai_policy(self):
+        runtime, _attacker, targets, grid, rolls = self.make_runtime()
+        runtime.state.stage.live_units[:] = [
+            runtime.state.stage.active_unit,
+            targets[0].name,
+            targets[1].name,
+        ]
+
+        report = self.execute(runtime, grid, {
+            targets[0].name: (0, 99),
+            targets[1].name: (0, 99),
+        })
+
+        self.assertTrue(report.weapon_available)
+        self.assertIsNotNone(report.aim_selection)
+        self.assertFalse(report.aim_selection.selected)
+        self.assertEqual(report.aim_selection.gain, 0)
+        self.assertIsNone(report.area_attack)
+        self.assertFalse(report.callback_returned_early)
+        self.assertTrue(report.ai_policy_continues)
+        self.assertFalse(runtime.state.stage.did_attack)
+        self.assertFalse(runtime.state.stage.turn_finished_condition_signaled)
+
+    def test_non_area_attack_preference_skips_area_weapon_gate(self):
+        runtime, _attacker, _targets, grid, rolls = self.make_runtime(
+            attack_preference=1
+        )
+
+        report = self.execute(runtime, grid, rolls)
+
+        self.assertEqual(report.attack_preference, 1)
+        self.assertEqual(report.area_weapon_index, -1)
+        self.assertFalse(report.weapon_available)
+        self.assertIsNone(report.aim_selection)
+        self.assertTrue(report.ai_policy_continues)
+        methods = [
+            event.get("method")
+            for event in runtime.state.scene_events
+            if event.get("method")
+        ]
+        self.assertNotIn("Unit.areaWeaponIndex", methods)
+
+    def test_zero_move_pattern_skips_attack_preference_and_area_weapon_checks(self):
+        runtime, _attacker, _targets, grid, rolls = self.make_runtime(
+            move_pattern=0
+        )
+
+        report = self.execute(runtime, grid, rolls)
+
+        self.assertEqual(report.move_pattern, 0)
+        self.assertIsNone(report.attack_preference)
+        self.assertEqual(report.area_weapon_index, -1)
+        self.assertFalse(report.callback_returned_early)
+        self.assertTrue(report.ai_policy_continues)
+        methods = [
+            event.get("method")
+            for event in runtime.state.scene_events
+            if event.get("method")
+        ]
+        self.assertNotIn("Unit.attackPreference", methods)
+        self.assertNotIn("Unit.areaWeaponIndex", methods)
+
+
+if __name__ == "__main__":
+    unittest.main()
