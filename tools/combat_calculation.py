@@ -884,6 +884,26 @@ def unit_attack_accuracy_thresholds(
     return UNIT_ATTACK_ACCURACY_THRESHOLDS[attack_type]
 
 
+def unit_attack_accuracy_expectation_multiplier(
+    state: RuntimeState,
+    attacker_unit_name: str,
+    hit_chance: int,
+) -> float:
+    """Select the native 1.5 / 1.2 / 1.0 / 0.5 expectation accuracy weight."""
+    if isinstance(hit_chance, bool) or not isinstance(hit_chance, int):
+        raise ValueError("hit_chance must be an integer")
+    excellent, good, poor = unit_attack_accuracy_thresholds(
+        state, attacker_unit_name
+    )
+    if hit_chance >= excellent:
+        return 1.5
+    if hit_chance >= good:
+        return 1.2
+    if hit_chance >= poor:
+        return 1.0
+    return 0.5
+
+
 def attack_expectation_with_weapon(
     state: RuntimeState,
     attacker_unit_name: str,
@@ -936,9 +956,6 @@ def attack_expectation_with_weapon(
         calculate_max_hp(state, attacker_unit_name),
         f"{attacker_unit_name}.maxHP",
     )
-    thresholds = unit_attack_accuracy_thresholds(state, attacker_unit_name)
-    excellent, good, poor = thresholds
-
     lethal = defender_hp <= calculation.normal_damage
     if lethal:
         damage_value = _signed_int32(
@@ -951,14 +968,9 @@ def attack_expectation_with_weapon(
         damage_value = calculation.normal_damage
         hit_chance = calculation.hit_chance
 
-    if hit_chance >= excellent:
-        accuracy_multiplier = 1.5
-    elif hit_chance >= good:
-        accuracy_multiplier = 1.2
-    elif hit_chance >= poor:
-        accuracy_multiplier = 1.0
-    else:
-        accuracy_multiplier = 0.5
+    accuracy_multiplier = unit_attack_accuracy_expectation_multiplier(
+        state, attacker_unit_name, hit_chance
+    )
 
     score = (float(hit_chance) * accuracy_multiplier) * float(damage_value)
     return AttackExpectation(
