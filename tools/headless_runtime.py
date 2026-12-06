@@ -412,6 +412,18 @@ class BattleSceneFinishReport:
     did_attack_after: bool | None
     turn_finished_condition_signaled: bool
 
+@dataclass
+class EventAttackFinishReport:
+    """Headless completion of GameStage.finishEventAttack after user touch."""
+
+    attacker_unit: str
+    opponent_unit: str
+    destroyed: bool
+    kill_event: KillEventReport | None
+    game_over_after: bool
+    battle_cleared: bool
+    completed: bool
+
 class HeadlessScenarioRuntime:
     """Executes the confirmed stage-setup subset without rendering/audio.
 
@@ -3381,6 +3393,73 @@ class HeadlessScenarioRuntime:
             turn_finished_condition_signaled=True,
         )
 
+
+    def finish_event_attack(
+        self, document: ScenarioDocument
+    ) -> EventAttackFinishReport | None:
+        """Mirror GameStage.finishEventAttack (ARMv7 0x1d4f0).
+
+        Native order after waitForUserTouch:
+        1. Read the stored Battle AttackResult.
+        2. If its destroyed byte is set, call GameStage.crashUnit: on
+           Battle.opponentUnit. crashUnit: returns its stored Item and runs
+           processKillWithSubject:object:; this is not Battle.finishBattle
+           and does not add the returned Item to tempItemBag.
+        3. Always call GameStage.checkGameOver.
+        4. Clear GameStage.battle.
+
+        Non-destroying event results are presentation-only at this boundary:
+        this method does not apply the projected AttackResult HP, ordinary
+        Battle result callbacks, finishBattle rewards/Will, or didAttack.
+        The UI wait is a nonblocking headless readiness check.
+        """
+        if not wait_for_user_touch_signal(self.state):
+            return None
+
+        stage = self.state.stage
+        battle = stage.battle
+        if not isinstance(battle, BattleState):
+            raise ValueError("finishEventAttack requires the active event Battle")
+        if battle.is_event is not True:
+            raise ValueError("finishEventAttack requires Battle.isEvent == YES")
+        if not isinstance(battle.attack_unit, str) or not battle.attack_unit:
+            raise ValueError("event Battle.attackUnit is unknown")
+        if not isinstance(battle.opponent_unit, str) or not battle.opponent_unit:
+            raise ValueError("event Battle.opponentUnit is unknown")
+        if not isinstance(battle.attack_result.destroyed, bool):
+            raise ValueError("event Battle AttackResult.destroyed is unknown")
+
+        attacker_name = battle.attack_unit
+        opponent_name = battle.opponent_unit
+        destroyed = battle.attack_result.destroyed
+        kill_report = None
+        if destroyed:
+            kill_report = self.process_kill_with_subject_object(
+                document, attacker_name, opponent_name
+            )
+
+        # The original finishEventAttack calls this even when the target
+        # survived; checkGameOver is independent of the current event result.
+        game_over = self.check_game_over()
+        stage.battle = None
+        self.state.scene_events.append({
+            "type": "event_attack_finished",
+            "method": "finishEventAttack",
+            "attacker": attacker_name,
+            "opponent": opponent_name,
+            "destroyed": destroyed,
+            "game_over": game_over,
+            "battle_cleared": True,
+        })
+        return EventAttackFinishReport(
+            attacker_unit=attacker_name,
+            opponent_unit=opponent_name,
+            destroyed=destroyed,
+            kill_event=kill_report,
+            game_over_after=game_over,
+            battle_cleared=stage.battle is None,
+            completed=kill_report is None or kill_report.completed,
+        )
 
     def _is_stage_over(self) -> bool:
         """Mirror isStageOver: endingName || nextScenarioName || gameOver || isGameStopped."""
