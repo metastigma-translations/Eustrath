@@ -494,26 +494,28 @@ def apply_game_stage_repair(
             raise ValueError(
                 f"Pilot {active_pilot_name!r}.willPowerChange is not signed 32-bit"
             )
+        assert experience_plan is not None
+        state.scene_events.append({
+            "type": "repair_player_pilot_save_requested",
+            "method": "FieldMapScreen.savePlayerPilot:",
+            "pilot": active_pilot_name,
+            "rendered": False,
+        })
+        experience_application = commit_pilot_experience_gain(
+            state, experience_plan
+        )
+        state.scene_events.append({
+            "type": "repair_experience_display_requested",
+            "method": "FieldMapScreen.setExperience:",
+            "pilot": active_pilot_name,
+            "experience": experience_application.gain_after_pp6,
+            "rendered": False,
+        })
         if active_pilot.pilot_id == 11:
             active_pilot.will_power_change = (
                 ((will_before + 2 + (1 << 31)) & 0xFFFFFFFF) - (1 << 31)
             )
         will_after = active_pilot.will_power_change
-        assert experience_plan is not None
-        experience_application = commit_pilot_experience_gain(
-            state, experience_plan
-        )
-        state.scene_events.append({
-            "type": "repair_experience_awarded",
-            "method": "GameStage.pilot:getExperience:",
-            "pilot": active_pilot_name,
-            "experience_base": experience_base,
-            "experience_adjusted_for_target": experience_gain,
-            "experience_after_pp6": experience_application.gain_after_pp6,
-            "saved_player_pilot": True,
-            "experience_display_requested": True,
-            "rendered": False,
-        })
         state.scene_events.append({
             "type": "repair_will_triggered",
             "method": "Pilot.triggerWillPowerChangeByRepair",
