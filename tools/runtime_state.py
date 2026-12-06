@@ -196,7 +196,8 @@ class GameStageState:
     phase: int | None = None
     next_scenario_name: str | None = None
     ending_name: str | None = None
-    is_game_over: bool | None = None
+    # Native GameStage BOOL ivar is zero-initialized until checkGameOver sets YES.
+    is_game_over: bool | None = False
     is_resuming: bool | None = None
     is_final_stage: bool | None = None
     stop_command: int | None = None
