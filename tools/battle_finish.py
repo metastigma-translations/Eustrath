@@ -391,3 +391,36 @@ def apply_battle_finish_will_adjustments(
     return BattleFinishWillReport(
         attacker_unit_name, opponent_unit_name, countered, primary, counter
     )
+
+
+def apply_area_attack_will_adjustment(
+    state: RuntimeState,
+    attacker_unit_name: str,
+    target_unit_name: str,
+    result: AttackResult,
+) -> BattleWillSideAdjustment:
+    """Mirror one GameStage.adjustWillAfterAttackBy:target:result: call.
+
+    Arch Thunder invokes this once for each per-target AttackResult, after any
+    hit/destroyed target has been processed and removed from liveUnits. It is
+    the same native trigger table/branch logic as one side of the ordinary
+    Battle primary/counter Will adjustment, but there is no reverse counter.
+    """
+    planned = _plan_side(
+        state, "area", attacker_unit_name, target_unit_name, result
+    )
+    # Validate all pending deltas before the first Will mutation.
+    for trigger in planned:
+        if trigger.pilot is not None:
+            _require_i32(
+                trigger.pilot.will_power_change,
+                f"Pilot {trigger.pilot.name!r}.willPowerChange",
+            )
+    applications = _commit_will_triggers(planned)
+    return BattleWillSideAdjustment(
+        "area",
+        attacker_unit_name,
+        target_unit_name,
+        bool(result.destroyed),
+        applications,
+    )
