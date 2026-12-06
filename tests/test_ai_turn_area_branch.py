@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 
 from tools.headless_runtime import HeadlessScenarioRuntime
-from tools.runtime_state import Position
+from tools.runtime_state import Position, Region
 from tools.unit_movement_stats import resolve_unit_info
 from tools.pilot_info import resolve_pilot_info
 from tools.validate_maps import FieldTypeGrid
@@ -58,6 +58,7 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
         stage.map_units[:] = [attacker.name, *(unit.name for unit in targets)]
         stage.active_weapon = None
         stage.did_attack = False
+        stage.attack_area = Region(0, 0, 20, 20)
         stage.turn_finished_condition_signaled = False
         stage.area_attack_results.clear()
         stage.area_attack_resources_consumed = False
@@ -103,6 +104,12 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
         self.assertTrue(runtime.state.stage.did_attack)
         self.assertTrue(runtime.state.stage.turn_finished_condition_signaled)
         self.assertEqual(
+            runtime.state.stage.attack_area,
+            Region(0, 0, 20, 20),
+            "areaAttackByAI does not clear GameStage.attackArea",
+        )
+        self.assertTrue(runtime.state.stage.area_attack_resources_consumed)
+        self.assertEqual(
             [record.unit_name for record in runtime.state.stage.area_attack_results],
             [unit.name for unit in targets],
         )
@@ -111,6 +118,13 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
             for event in runtime.state.scene_events
             if event.get("method")
         ]
+        self.assertNotIn(
+            "FieldMapScreen.savePlayerPilot:",
+            methods,
+            "the AI area wrapper does not run the manual areaAttack save step",
+        )
+        self.assertIn("FieldMapScreen.showAreaAttackSceneByUnit:", methods)
+        self.assertEqual(methods.count("Unit.areaWeaponIndex"), 2)
         self.assertLess(
             methods.index("Unit.canRepair"),
             methods.index("Map.getShortestPathFromUnit:"),
@@ -121,7 +135,31 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
         )
         self.assertLess(
             methods.index("aimAreaAttackByAI:target:nil"),
-            methods.index("areaAttackByAI:isEvent:damage:"),
+            methods.index("GameStage.activeWeapon"),
+        )
+        self.assertLess(
+            methods.index("GameStage.activeWeapon"),
+            methods.index("FieldMapScreen.showAreaAttackSceneByUnit:"),
+        )
+        self.assertLess(
+            methods.index("FieldMapScreen.showAreaAttackSceneByUnit:"),
+            methods.index("Unit.areaWeaponIndex", methods.index("FieldMapScreen.showAreaAttackSceneByUnit:")),
+        )
+        self.assertLess(
+            methods.index("Unit.areaWeaponIndex", methods.index("FieldMapScreen.showAreaAttackSceneByUnit:")),
+            methods.index("-[GameStage genericAreaAttackByUnit:weapon:isEvent:damage:]"),
+        )
+        self.assertLess(
+            methods.index("-[GameStage genericAreaAttackByUnit:weapon:isEvent:damage:]"),
+            methods.index("Unit.usedWeapon:"),
+        )
+        self.assertLess(
+            methods.index("Unit.usedWeapon:"),
+            methods.index("GameStage.didAttack"),
+        )
+        self.assertLess(
+            methods.index("GameStage.didAttack"),
+            methods.index("signalTurnFinished"),
         )
 
     def test_unavailable_area_ammo_leaves_callback_at_ai_policy_continuation(self):
