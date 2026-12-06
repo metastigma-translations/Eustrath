@@ -369,7 +369,7 @@ class DynamicWeaponInfoTests(unittest.TestCase):
     def test_generic_area_weapon_copy_uses_native_distance_scaling_table(self):
         self.assertEqual(
             AREA_WEAPON_DISTANCE_SCALING,
-            (True, False, False, False, True, True, False, False),
+            (True, False, False, False, True, True, False, True),
         )
 
         def make_area_state(model, *, cell_position):
@@ -415,10 +415,10 @@ class DynamicWeaponInfoTests(unittest.TestCase):
 
     def test_remaining_generic_area_ids_keep_base_power_and_area_ranges(self):
         cases = (
-            ("Ignar Trakhis", 2, 4),
-            ("Ignar Trakhis Optimus", 3, 4),
+            ("Ignar Trakhis", 2, 8),
+            ("Ignar Trakhis Optimus", 3, 8),
             ("Celtakroth", 6, 10),
-            ("Hekanticlus", 7, 10),
+            ("Hekanticlus", 7, 2),
         )
         for model, area_id, expected_range in cases:
             with self.subTest(model=model, area_id=area_id):
@@ -685,11 +685,11 @@ class ArchThunderAreaTests(unittest.TestCase):
 
     def test_native_arch_thunder_range_formula_and_area_range_sum(self):
         for will, attack_range, aim_range in (
-            (20, 1, 0),
-            (100, 3, 2),
-            (113, 4, 2),
-            (180, 6, 3),
-            (300, 10, 6),
+            (20, 0, 1),
+            (100, 2, 5),
+            (113, 3, 5),
+            (180, 4, 9),
+            (300, 7, 15),
         ):
             with self.subTest(will_power=will):
                 state, attacker = self.make_state(will_power=will)
@@ -697,14 +697,14 @@ class ArchThunderAreaTests(unittest.TestCase):
                 self.assertEqual(result.will_power, will)
                 self.assertEqual(result.attack_range, attack_range)
                 self.assertEqual(result.aim_range, aim_range)
-                self.assertEqual(result.area_weapon_range, attack_range + aim_range)
+                self.assertEqual(result.aim_plus_attack_range, attack_range + aim_range)
 
     def test_range_uses_current_pilot_will_not_pending_will_change(self):
         state, attacker = self.make_state(will_power=100, pending_will=80)
         result = arch_thunder_ranges(state, attacker.name)
         self.assertEqual(result.will_power, 100)
-        self.assertEqual(result.attack_range, 3)
-        self.assertEqual(result.aim_range, 2)
+        self.assertEqual(result.attack_range, 2)
+        self.assertEqual(result.aim_range, 5)
 
     def test_nil_pilot_follows_native_zero_message_result(self):
         state, attacker = self.make_state(with_pilot=False)
@@ -712,7 +712,7 @@ class ArchThunderAreaTests(unittest.TestCase):
         self.assertEqual(result.will_power, 0)
         self.assertEqual(result.attack_range, 0)
         self.assertEqual(result.aim_range, 0)
-        self.assertEqual(result.area_weapon_range, 0)
+        self.assertEqual(result.aim_plus_attack_range, 0)
 
     def test_unresolved_pilot_and_unverified_weapon_state_fail_closed(self):
         state, attacker = self.make_state()
@@ -739,7 +739,7 @@ class ArchThunderAreaTests(unittest.TestCase):
         )
 
     def test_target_selection_uses_focus_cell_live_order_and_no_faction_filter(self):
-        state, attacker = self.make_state(will_power=100)
+        state, attacker = self.make_state(will_power=130)
         attacker.cell_position = Position(0, 0)
         state.stage.live_units.extend(("Enemy", "Ally", "Outside"))
         state.units["Enemy"] = UnitState(
