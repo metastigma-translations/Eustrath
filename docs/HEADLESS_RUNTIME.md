@@ -547,7 +547,34 @@ The underlying Pilot helpers are reconstructed separately: `canUsePP:` checks Wi
 
 The replay API accepts an exact tuple of low four-bit random values (`random_nibbles`), consumed only when the corresponding branch reaches its `arc4random() & 0x0f` call. Missing or unused values fail before any state is committed; the operation uses a shadow state and commits atomically. Visual effects are requests only.
 
-This is not yet the complete `runNonPlayerTurn` callback. In addition to the PP prefix and isolated repair operation, `HeadlessScenarioRuntime.execute_non_player_turn_repair_branch(...)` now composes the native `Unit.canRepair` gate, conditional `Map.repairByAI:` call, and early `signalTurnFinished` path. Its input still uses deterministic injected PP random nibbles; the remaining movement/attack policy, weapon and target choice, battle orchestration, real random source, main-thread UI and blocking waits are not yet connected. `startPlayerTurn` and the complete player scripting callback also remain unexecuted.
+This is not yet the complete `runNonPlayerTurn` callback. In addition to the PP prefix and repair action, the first generic AI area-weapon branch is now composed through `HeadlessScenarioRuntime.execute_non_player_turn_area_attack_branch(...)`: after the repair branch declines, it checks the shortest-path request, `movePattern`, `attackPreference`, final area-weapon slot, native weapon availability, and nil-target area aim. A selected aim executes the separate `GameStage.areaAttackByAI:isEvent:damage:` wrapper, after which the outer callback sets `didAttack`, signals `turnFinishedCondition`, and returns. If any branch gate fails, the runtime stops at the explicit continuation boundary. The PP prefix still uses injected random nibbles; the shortest-path return value is not yet materialized, and ordinary single-target choice, movement, defend fallback, other weapon policy, real random generation, main-thread UI and blocking waits remain unimplemented. `startPlayerTurn` and the complete player scripting callback also remain unexecuted.
+
+### Native runNonPlayerTurn generic area-attack branch
+
+After the repair branch returns NO, ARMv7 `GameStage.runNonPlayerTurn` (IMP `0x1dc21` / Thumb `0x1dc20`) continues into the non-player action policy. The first generic area-weapon branch has now been reconstructed through the following gates:
+
+1. Request `Map.getShortestPathFromUnit:` for the active Unit (selector reference `0x54784`). The headless branch records the request, but does not yet materialize the returned path or execute the later movement fallback.
+2. Require `Unit.movePattern != 0`, then read `Unit.attackPreference` and continue to this area branch only for value `2`.
+3. Read `Unit.areaWeaponIndex`; a negative index skips the area branch.
+4. Call `Unit.isWeaponAvailable:distance:moved:isCounter:` (IMP `0x106f1`) with distance `0`, moved `NO`, and counter `NO`. Its helper `Unit.isWeaponAvailable:moved:` is IMP `0x10771`.
+5. Call `GameStage.aimAreaAttackByAI:target:nil` (IMP `0x1e17d`). The native nil-target aim search is already implemented in `select_ai_area_attack_aim_point(...)`; a result is usable only when the score is greater than one. The native method rejects Arch Thunder ID0; Hecatomb ID7 has no shape and is rejected as well. If the aim is not selected, the callback continues.
+6. On success, store the selected slot in `GameStage.activeWeapon`, then call `GameStage.areaAttackByAI:isEvent:damage:` (IMP `0x178bd`) with `isEvent=NO`, `damage=0`.
+
+`Unit.isWeaponAvailable:distance:moved:isCounter:` resolves the selected native WeaponInfo record. A zero minimum-range field (`+0x08`, values[1]) identifies an area weapon: it is unavailable as a counter, and its maximum range comes from `Unit.areaWeaponRange`. The available helper checks the Unit's current ammo slot is nonzero, current energy covers WeaponInfo `+0x1c`, mounted Pilot current Will meets WeaponInfo `+0x18`, a moved attack is permitted by the record's signed byte flag at `+0x3d`, and the requested distance is within the inclusive minimum/maximum bounds. The check is read-only and does not consume resources.
+
+The wrapper `HeadlessScenarioRuntime.execute_area_attack_by_ai(...)` is deliberately separate from the already reconstructed player/manual `GameStage.areaAttack` caller:
+
+1. `GameStage.areaAttackByAI:isEvent:damage:` first requests `FieldMapScreen.showAreaAttackSceneByUnit:`.
+2. It then re-reads `Unit.areaWeaponIndex` and invokes the shared `genericAreaAttackByUnit:weapon:isEvent:damage:` target producer with the aim selection already returned by `aimAreaAttackByAI:target:nil`.
+3. The generic producer walks a `liveUnits` snapshot, skips the active Unit, preserves native order, applies the selected shape to each cell, builds one AttackResult per target, and queues a copied 0x30-byte result record.
+4. After the complete target loop, the wrapper calls `Unit.usedWeapon:` once and records the stage-level resource handoff. It does **not** call `savePlayerPilot:`, set `didAttack`, clear `attackArea`, or signal `turnFinishedCondition`.
+5. Back in `runNonPlayerTurn`, the caller sets `didAttack=YES`, signals `turnFinishedCondition`, and returns early.
+
+The shared generic target producer accepts the caller's validated aim selection so the callback does not run the nil-target scan twice. The original `GameStage.areaAttack` manual/player route remains separate: it performs its own Pilot-save request, sets its weapon selection, and owns its own `didAttack` / `attackArea` / signal tail.
+
+`tests/test_combat_resources.py` adds six availability tests. `tests/test_ai_turn_area_branch.py` covers the callback's successful BigBang attack, unavailable ammo, no aim with too few live Units, non-area attack preference, and zero movePattern. Paired CI on head `72e749668b3978218b291fc05cb6c69b47654a06`: push [#1253](https://github.com/metastigma-translations/Eustrath/actions/runs/47667989491) and pull_request [#1254](https://github.com/metastigma-translations/Eustrath/actions/runs/47667994915) both passed **582 tests** and `python -m compileall -q tools tests`.
+
+Boundary: this connects the repair action and first generic area-attack branch only. It does not execute the rest of `runNonPlayerTurn`: ordinary single-target weapon/target choice, `attackRangeAfterMove` integration, regular attack, move/defend fallback, and callback continuation remain open. The `Map.getShortestPathFromUnit:` result is a recorded headless request, not yet a live path object. Rendering, animations, audio and blocking waits remain requests rather than real presentation.
 
 ### Native Map.repairByAI: target selection, movement and repair execution
 
