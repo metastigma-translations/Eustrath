@@ -14,7 +14,8 @@ from typing import Any
 try:
     from tools.runtime_state import RuntimeState, UnitState, PilotState, Position, AttackResult, BattleState, AreaAttackResultRecord
     from tools.attack_result import (apply_battle_scene_results, BattleSceneResultsApplication, adjusted_hp, PilotExperienceApplication, prepare_pilot_experience_gain, commit_pilot_experience_gain)
-    from tools.attack_result import attack_result_with_weapon
+    from tools.attack_result import attack_result_with_weapon, area_attack_result_with_weapon
+    from tools.combat_calculation import ArchThunderTargetSelection, select_arch_thunder_targets
     from tools.scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
     from tools.scenario_semantics import build_scenario_plan, semantic_command
     from tools.if_conditions import evaluate_condition
@@ -39,7 +40,8 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from runtime_state import RuntimeState, UnitState, PilotState, Position, AttackResult, BattleState, AreaAttackResultRecord
     from attack_result import (apply_battle_scene_results, BattleSceneResultsApplication, adjusted_hp, PilotExperienceApplication, prepare_pilot_experience_gain, commit_pilot_experience_gain)
-    from attack_result import attack_result_with_weapon
+    from attack_result import attack_result_with_weapon, area_attack_result_with_weapon
+    from combat_calculation import ArchThunderTargetSelection, select_arch_thunder_targets
     from scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
     from scenario_semantics import build_scenario_plan, semantic_command
     from if_conditions import evaluate_condition
@@ -278,6 +280,26 @@ class BattleFinishReport:
         return self.events.completed
 
 
+
+
+@dataclass(frozen=True)
+class ArchThunderProducedTarget:
+    """One native areaAttackResultWithWeapon:againstUnit: result and queued copy."""
+
+    unit_name: str
+    distance: int
+    result: AttackResult
+    record: AreaAttackResultRecord
+
+
+@dataclass(frozen=True)
+class ArchThunderAttackProductionReport:
+    """Headless output of GameStage.archThunderAttack's result-producing loop."""
+
+    attacker_unit_name: str
+    aim_point: Position
+    attack_range: int
+    targets: tuple[ArchThunderProducedTarget, ...]
 
 
 @dataclass
@@ -1716,6 +1738,128 @@ class HeadlessScenarioRuntime:
 
 
 
+
+    def set_arch_thunder_aim_point(self, aim_point: Position) -> None:
+        """Mirror +[Unit setArchThunderAimPoint:] at ARMv7 0x0e014.
+
+        The original stores a class-global CGPoint in _archThunderAimPoint;
+        this is not a GameStage.focusCell or a per-Unit property.
+        """
+        if not isinstance(aim_point, Position):
+            raise ValueError("Arch Thunder aim point must be a Position record")
+        self.state.arch_thunder_aim_point = aim_point
+        self.state.scene_events.append({
+            "type": "arch_thunder_aim_point_set",
+            "method": "+[Unit setArchThunderAimPoint:]",
+            "aim_point": {"x": aim_point.x, "y": aim_point.y},
+        })
+
+    def produce_arch_thunder_attack_results(
+        self,
+        field_grid: Any,
+        rolls_by_target: dict[str, tuple[int, int | None]],
+    ) -> ArchThunderAttackProductionReport:
+        """Mirror GameStage.archThunderAttack's per-live-Unit result producer.
+
+        The native method reads the active Unit, its archThunderAttackRange,
+        the class-global Unit.archThunderAimPoint, and liveUnits in current
+        order. It excludes the attacker, selects every Unit within Manhattan
+        range (without a faction filter), calls
+        Unit.areaAttackResultWithWeapon:againstUnit: for each selected target,
+        and stores the returned 0x30-byte result through
+        GameStage.areaAttackResult:withUnit:.
+
+        Rolls are injected per target for deterministic tests; the game binary
+        uses DLRollDice(100) for hit and (only after a hit) critical. All
+        results are built and validated before the first queue mutation so an
+        unknown target roll cannot leave a partial areaAttackResults set.
+        """
+        attacker_name = self.state.stage.active_unit
+        if not isinstance(attacker_name, str) or not attacker_name:
+            raise ValueError("GameStage.activeUnit is unknown during Arch Thunder attack")
+        aim_point = self.state.arch_thunder_aim_point
+        if not isinstance(aim_point, Position):
+            raise ValueError(
+                "Arch Thunder requires the class-global +[Unit archThunderAimPoint]"
+            )
+        if not isinstance(rolls_by_target, dict):
+            raise ValueError("rolls_by_target must map each selected Unit to deterministic dice")
+
+        selection: ArchThunderTargetSelection = select_arch_thunder_targets(
+            self.state, attacker_name, aim_point
+        )
+        produced: list[tuple[str, int, AttackResult, AreaAttackResultRecord]] = []
+        for target in selection.targets:
+            rolls = rolls_by_target.get(target.unit_name)
+            if (
+                not isinstance(rolls, tuple)
+                or len(rolls) != 2
+            ):
+                raise ValueError(
+                    f"Arch Thunder target {target.unit_name!r} has no (hit, critical) roll pair"
+                )
+            hit_roll, critical_roll = rolls
+            if (
+                isinstance(hit_roll, bool)
+                or not isinstance(hit_roll, int)
+                or not 0 <= hit_roll < 100
+            ):
+                raise ValueError(
+                    f"Arch Thunder target {target.unit_name!r} hit roll must be in 0..99"
+                )
+            if critical_roll is not None and (
+                isinstance(critical_roll, bool)
+                or not isinstance(critical_roll, int)
+                or not 0 <= critical_roll < 100
+            ):
+                raise ValueError(
+                    f"Arch Thunder target {target.unit_name!r} critical roll must be in 0..99"
+                )
+            result = area_attack_result_with_weapon(
+                self.state,
+                attacker_name,
+                target.unit_name,
+                5,
+                field_grid,
+                hit_die_roll=hit_roll,
+                critical_die_roll=critical_roll,
+                aim_point=aim_point,
+            )
+            record = make_area_attack_result_record(target.unit_name, result)
+            produced.append((target.unit_name, target.distance, result, record))
+
+        self.state.scene_events.append({
+            "type": "arch_thunder_attack_started",
+            "method": "-[GameStage archThunderAttack]",
+            "attacker": attacker_name,
+            "aim_point": {"x": aim_point.x, "y": aim_point.y},
+            "attack_range": selection.attack_range,
+            "selected_target_count": len(produced),
+        })
+        queued: list[ArchThunderProducedTarget] = []
+        for target_name, distance, result, _prevalidated_record in produced:
+            # Use the same public queue path used by external headless fixtures;
+            # it takes a fresh immutable 0x30-byte NSData-equivalent snapshot.
+            record = self.queue_area_attack_result(target_name, result)
+            queued.append(ArchThunderProducedTarget(
+                unit_name=target_name,
+                distance=distance,
+                result=result,
+                record=record,
+            ))
+        self.state.scene_events.append({
+            "type": "arch_thunder_attack_results_produced",
+            "method": "-[GameStage archThunderAttack]",
+            "attacker": attacker_name,
+            "queued_target_count": len(queued),
+            "target_order": [target.unit_name for target in queued],
+        })
+        return ArchThunderAttackProductionReport(
+            attacker_unit_name=attacker_name,
+            aim_point=aim_point,
+            attack_range=selection.attack_range,
+            targets=tuple(queued),
+        )
 
     def queue_area_attack_result(
         self,
