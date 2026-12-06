@@ -17,6 +17,11 @@ try:
     from tools.attack_result import (apply_battle_scene_results, BattleSceneResultsApplication, adjusted_hp, PilotExperienceApplication, prepare_pilot_experience_gain, commit_pilot_experience_gain)
     from tools.attack_result import attack_result_with_weapon, area_attack_result_with_weapon
     from tools.attack_result import EventAttackDamageReport, apply_event_attack_damage_argument
+    from tools.event_area_attack import (
+        EventAreaTargetHPApplication,
+        prepare_event_area_target_hp_application,
+        commit_event_area_target_hp_application,
+    )
     from tools.combat_calculation import ArchThunderTargetSelection, select_arch_thunder_targets
     from tools.event_attack_movement import EventAttackCellSelection, EventAttackMovementExecution, select_event_attack_cell
     from tools.scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
@@ -48,6 +53,11 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from attack_result import (apply_battle_scene_results, BattleSceneResultsApplication, adjusted_hp, PilotExperienceApplication, prepare_pilot_experience_gain, commit_pilot_experience_gain)
     from attack_result import attack_result_with_weapon, area_attack_result_with_weapon
     from attack_result import EventAttackDamageReport, apply_event_attack_damage_argument
+    from event_area_attack import (
+        EventAreaTargetHPApplication,
+        prepare_event_area_target_hp_application,
+        commit_event_area_target_hp_application,
+    )
     from combat_calculation import ArchThunderTargetSelection, select_arch_thunder_targets
     from event_attack_movement import EventAttackCellSelection, EventAttackMovementExecution, select_event_attack_cell
     from scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
@@ -254,6 +264,21 @@ class KillEventReport:
     @property
     def completed(self) -> bool:
         return self.pre_kill_flush is None or self.pre_kill_flush.completed
+
+
+@dataclass(frozen=True)
+class GenericEventAreaTargetReport:
+    """One direct eventAttackBy:opponent:withAreaWeapon:damage: target result."""
+
+    attacker_unit_name: str
+    target_unit_name: str
+    hit: bool
+    critical: bool | None
+    destroyed: bool | None
+    damage: int | None
+    defender_hp_before: int | None
+    defender_hp_after: int | None
+    kill_event: KillEventReport | None
 
 
 @dataclass
@@ -2256,6 +2281,112 @@ class HeadlessScenarioRuntime:
         self.killed_unit(object_unit_name)
         report.killed_matches = self.collect_pair_event("killed", subject_unit_name, object_unit_name)
         return report
+
+    def process_generic_event_area_target(
+        self,
+        document: ScenarioDocument,
+        attacker_unit_name: str,
+        target_unit_name: str,
+        result: AttackResult,
+    ) -> GenericEventAreaTargetReport:
+        """Mirror one direct generic event-area target call at ARMv7 0x1d40c.
+
+        The outer genericAreaAttackByUnit:isEvent:damage: caller selects
+        targets in liveUnits order. For each selected target, native code
+        builds an AttackResult, then:
+          - on hit: dismissFormationOfUnit:, showHitEffectWithDamage:isCritical:,
+            adjustHP: with negative damage, and crashUnit: if destroyed;
+          - on miss: showEvadeEffect only.
+
+        This is not a Battle scene, does not call Battle.applyAttackResult,
+        does not award EXP / kill count, and does not consume weapon resources.
+        The outer area caller's single Unit.usedWeapon: remains a separate
+        post-loop step. All visual requests and native waits remain headless.
+        """
+        if not isinstance(attacker_unit_name, str) or not attacker_unit_name:
+            raise ValueError("generic event-area attacker Unit name is unknown")
+        if not isinstance(target_unit_name, str) or not target_unit_name:
+            raise ValueError("generic event-area target Unit name is unknown")
+        if attacker_unit_name == target_unit_name:
+            raise ValueError("generic event-area target selection excludes the attacker")
+        if attacker_unit_name not in self.state.stage.live_units:
+            raise ValueError(
+                f"generic event-area attacker {attacker_unit_name!r} is not in GameStage.liveUnits"
+            )
+        if target_unit_name not in self.state.stage.live_units:
+            raise ValueError(
+                f"generic event-area target {target_unit_name!r} is not in GameStage.liveUnits"
+            )
+        if attacker_unit_name not in self.state.units:
+            raise ValueError(f"generic event-area attacker {attacker_unit_name!r} is not loaded")
+
+        # Preflight the Unit.adjustHP: projection before recording effects.
+        # This branch intentionally ignores AttackResult.hp: the native method
+        # consumes damage and critical/destroyed flags, then calls adjustHP:.
+        hp_application = prepare_event_area_target_hp_application(
+            self.state, target_unit_name, result
+        )
+        critical = result.critical if isinstance(result.critical, bool) else None
+        destroyed = (
+            hp_application.destroyed if hp_application.hit
+            else (result.destroyed if isinstance(result.destroyed, bool) else None)
+        )
+        kill_event = None
+
+        if hp_application.hit:
+            assert hp_application.damage is not None
+            assert critical is not None
+            self.state.scene_events.append({
+                "type": "unit_formation_dismiss_requested",
+                "method": "dismissFormationOfUnit:",
+                "unit": target_unit_name,
+                "rendered": False,
+            })
+            self.state.scene_events.append({
+                "type": "event_area_hit_effect_requested",
+                "method": "showHitEffectWithDamage:isCritical:",
+                "unit": target_unit_name,
+                "damage": hp_application.damage,
+                "critical": critical,
+                "rendered": False,
+                "wait_simulated": False,
+            })
+            commit_event_area_target_hp_application(self.state, hp_application)
+            native_delta = (-hp_application.damage) & 0xFFFFFFFF
+            if native_delta & 0x80000000:
+                native_delta -= 0x100000000
+            self.state.scene_events.append({
+                "type": "unit_hp_adjusted",
+                "method": "adjustHP:",
+                "unit": target_unit_name,
+                "delta": native_delta,
+                "before": hp_application.hp_before,
+                "after": hp_application.hp_after,
+            })
+            if hp_application.destroyed:
+                kill_event = self.process_kill_with_subject_object(
+                    document, attacker_unit_name, target_unit_name
+                )
+        else:
+            self.state.scene_events.append({
+                "type": "event_area_evade_effect_requested",
+                "method": "showEvadeEffect",
+                "unit": target_unit_name,
+                "rendered": False,
+                "wait_simulated": False,
+            })
+
+        return GenericEventAreaTargetReport(
+            attacker_unit_name=attacker_unit_name,
+            target_unit_name=target_unit_name,
+            hit=hp_application.hit,
+            critical=critical,
+            destroyed=destroyed,
+            damage=hp_application.damage,
+            defender_hp_before=hp_application.hp_before,
+            defender_hp_after=hp_application.hp_after,
+            kill_event=kill_event,
+        )
 
     def add_temp_item(self, item_name: str, item_id: int | None = None) -> bool:
         """Mirror GameStage.addTempItem: for the returned stored Item.
