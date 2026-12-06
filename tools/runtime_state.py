@@ -247,6 +247,8 @@ class GameStageState:
     # BooleanCondition predicate behind GameStage.userTouchCondition.
     user_touch_condition_signaled: bool = False
     user_touch_wait_prepared: bool = False
+    # True while an event-area #attack is waiting on the shared userTouchCondition.
+    event_area_user_touch_pending: bool = False
     turn_results_shown: bool = False
     turn_presentation_completed: bool = False
     battle: BattleState | None = None
