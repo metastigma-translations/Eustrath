@@ -14,7 +14,10 @@ from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
 
 
 class ScriptedEventAttackCommandTests(unittest.TestCase):
-    def make_runtime(self, directory: Path, *, target_hp: int | None = None):
+    def make_runtime(
+        self, directory: Path, *, target_hp: int | None = None,
+        target_model: str = "PyroKnight",
+    ):
         width, height = 9, 7
         (directory / "EventMove.fd").write_text(
             ("pl " * width + "\n") * height,
@@ -46,7 +49,7 @@ class ScriptedEventAttackCommandTests(unittest.TestCase):
         attacker.current_energy = calculate_max_energy(runtime.state, attacker.name)
 
         opponent = UnitState(name="Target")
-        opponent.unit_info_name = "PyroKnight"
+        opponent.unit_info_name = target_model
         resolve_unit_info(opponent)
         opponent.cell_position = Position(6, 3)
         opponent.min_hp = 0
@@ -158,7 +161,9 @@ class ScriptedEventAttackCommandTests(unittest.TestCase):
 
     def test_minus_one_hit_argument_forces_destroy_using_injected_die(self):
         with tempfile.TemporaryDirectory() as temp:
-            runtime, document, _line, _attacker, opponent, _pilot, source = self.make_runtime(Path(temp))
+            runtime, document, _line, _attacker, opponent, _pilot, source = self.make_runtime(
+                Path(temp), target_model="Legnus Optimus"
+            )
             source = source.replace("$hit(1)", "$hit(-1)")
             document = parse_scenario(source, document.source)
             section = next(item for item in document.sections if item.label == "1")
