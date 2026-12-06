@@ -12,8 +12,8 @@ from pathlib import Path
 from typing import Any
 
 try:
-    from tools.runtime_state import RuntimeState, UnitState, PilotState, Position, AttackResult, BattleState
-    from tools.attack_result import apply_battle_scene_results, BattleSceneResultsApplication
+    from tools.runtime_state import RuntimeState, UnitState, PilotState, Position, AttackResult, BattleState, AreaAttackResultRecord
+    from tools.attack_result import apply_battle_scene_results, BattleSceneResultsApplication, adjusted_hp
     from tools.attack_result import attack_result_with_weapon
     from tools.scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
     from tools.scenario_semantics import build_scenario_plan, semantic_command
@@ -25,7 +25,7 @@ try:
     from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
     from tools.combat_resources import WeaponResourceUse, use_weapon_resources
     from tools.pilot_info import find_pilot_info, resolve_pilot_info, apply_battle_pilot_pp_usage, BattlePilotPPUsage
-    from tools.battle_finish import BattleFinishExperienceReport, BattleFinishWillReport, apply_battle_finish_will_adjustments, prepare_battle_finish_experience
+    from tools.battle_finish import (BattleFinishExperienceReport, BattleFinishWillReport, BattleWillSideAdjustment, apply_battle_finish_will_adjustments, prepare_battle_finish_experience, prepare_area_attack_will_adjustment, commit_area_attack_will_adjustment)
     from tools.unit_movement_stats import (
         calculate_max_energy, calculate_max_hp, calculate_unit_movement_stats,
         calculate_mobility, calculate_movement_type, resolve_unit_info,
@@ -34,10 +34,11 @@ try:
     from tools.unit_equipment import unequip_item
     from tools.validate_maps import parse_field_type_grid
     from tools.event_dispatch import EVENT_CONDITION_IDS, UnsupportedEventMatch, _unit_is_enemy, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
+    from tools.area_attack import make_area_attack_result_record, decode_area_attack_result_record
     from tools.turn_progression import (ActiveUnitSelectionReport, FinishTurnUnitEffects, TurnStartReport, TurnResultsFlushReport, FinishTurnCombatBranchReport, prepare_active_unit_turn, select_next_active_unit, select_finish_turn_combat_branch, wait_for_turn_finished_signal, apply_signaled_finish_turn_effects, flush_live_unit_will_power_changes, prepare_waiting_user_touch, mark_turn_results_shown, signal_user_touch, wait_for_user_touch_signal)
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
-    from runtime_state import RuntimeState, UnitState, PilotState, Position, AttackResult, BattleState
-    from attack_result import apply_battle_scene_results, BattleSceneResultsApplication
+    from runtime_state import RuntimeState, UnitState, PilotState, Position, AttackResult, BattleState, AreaAttackResultRecord
+    from attack_result import apply_battle_scene_results, BattleSceneResultsApplication, adjusted_hp
     from attack_result import attack_result_with_weapon
     from scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
     from scenario_semantics import build_scenario_plan, semantic_command
@@ -49,7 +50,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from weapon_info import OPTIMUS_TIANERX_WEAPONS
     from combat_resources import WeaponResourceUse, use_weapon_resources
     from pilot_info import find_pilot_info, resolve_pilot_info, apply_battle_pilot_pp_usage, BattlePilotPPUsage
-    from battle_finish import BattleFinishExperienceReport, BattleFinishWillReport, apply_battle_finish_will_adjustments, prepare_battle_finish_experience
+    from battle_finish import (BattleFinishExperienceReport, BattleFinishWillReport, BattleWillSideAdjustment, apply_battle_finish_will_adjustments, prepare_battle_finish_experience, prepare_area_attack_will_adjustment, commit_area_attack_will_adjustment)
     from unit_movement_stats import (
         calculate_max_energy, calculate_max_hp, calculate_unit_movement_stats,
         calculate_mobility, calculate_movement_type, resolve_unit_info,
@@ -58,6 +59,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from unit_equipment import unequip_item
     from validate_maps import parse_field_type_grid
     from event_dispatch import EVENT_CONDITION_IDS, UnsupportedEventMatch, _unit_is_enemy, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
+    from area_attack import make_area_attack_result_record, decode_area_attack_result_record
     from turn_progression import (ActiveUnitSelectionReport, FinishTurnUnitEffects, TurnStartReport, TurnResultsFlushReport, FinishTurnCombatBranchReport, prepare_active_unit_turn, select_next_active_unit, select_finish_turn_combat_branch, wait_for_turn_finished_signal, apply_signaled_finish_turn_effects, flush_live_unit_will_power_changes, prepare_waiting_user_touch, mark_turn_results_shown, signal_user_touch, wait_for_user_touch_signal)
 
 
@@ -275,6 +277,26 @@ class BattleFinishReport:
     def completed(self) -> bool:
         return self.events.completed
 
+
+
+
+@dataclass
+class AreaAttackTargetReport:
+    """One processed dictionary entry from GameStage.areaAttackResults."""
+
+    attacker_unit_name: str
+    target_unit_name: str
+    hit: bool
+    destroyed: bool
+    damage: int
+    experience: int
+    defender_hp_before: int | None
+    defender_hp_after: int | None
+    kill_event: KillEventReport | None
+    event_matches: list[dict[str, object]]
+    temporary_item_name: str | None
+    temporary_item_added: bool
+    will_adjustment: BattleWillSideAdjustment
 
 @dataclass(frozen=True)
 class PrimaryBattleAttackReport:
@@ -1666,6 +1688,215 @@ class HeadlessScenarioRuntime:
             return False
         return self.add_temp_item(report.returned_item_name, report.returned_item_id)
 
+
+
+
+    def queue_area_attack_result(
+        self,
+        target_unit_name: str,
+        result: AttackResult,
+    ) -> AreaAttackResultRecord:
+        """Mirror GameStage.areaAttackResult:withUnit: and append its record.
+
+        The original copies all 0x30 bytes into NSData before retaining the
+        target Unit reference, so later mutation of the source result is not
+        reflected in the queued entry.
+        """
+        if not isinstance(target_unit_name, str) or not target_unit_name:
+            raise ValueError("area-attack target Unit name is unknown")
+        if target_unit_name not in self.state.units:
+            raise ValueError(f"area-attack target Unit {target_unit_name!r} is not loaded")
+        record = make_area_attack_result_record(target_unit_name, result)
+        self.state.stage.area_attack_results.append(record)
+        self.state.scene_events.append({
+            "type": "area_attack_result_queued",
+            "method": "areaAttackResult:withUnit:",
+            "target": target_unit_name,
+            "data_length": len(record.attack_result_data),
+            "keys": ["unit", "attackResult"],
+        })
+        return record
+
+    @staticmethod
+    def _area_result_int32(value: object, label: str) -> int:
+        if (
+            isinstance(value, bool) or not isinstance(value, int)
+            or not -(1 << 31) <= value <= (1 << 31) - 1
+        ):
+            raise ValueError(f"{label} must be a signed 32-bit integer")
+        return value
+
+    def process_area_attack_result(
+        self,
+        document: ScenarioDocument,
+        record: AreaAttackResultRecord,
+    ) -> AreaAttackTargetReport:
+        """Mirror one GameStage.processAreaAttackResult: invocation (0x17928).
+
+        This processes one previously copied 0x30-byte target record. A hit
+        dismisses the target's formation and applies Unit.adjustHP:. A kill
+        then runs processKillWithSubject:object:, increments the active Pilot's
+        kill count, and conditionally grants the returned stored Item. A
+        non-kill hit/miss collects its paired scenario event. Finally, one
+        adjustWillAfterAttackBy:target:result: call is committed. The result's
+        experience word is returned unchanged for finishAreaAttack aggregation.
+        """
+        result = decode_area_attack_result_record(record)
+        attacker_name = self.state.stage.active_unit
+        if not isinstance(attacker_name, str) or not attacker_name:
+            raise ValueError("GameStage.activeUnit is unknown during area-result processing")
+        attacker = self.state.units.get(attacker_name)
+        target = self.state.units.get(record.unit_name)
+        if attacker is None or target is None:
+            missing = attacker_name if attacker is None else record.unit_name
+            raise ValueError(f"area-attack result references unloaded Unit {missing!r}")
+
+        damage = self._area_result_int32(result.damage, "AttackResult.damage")
+        experience = self._area_result_int32(result.experience, "AttackResult.experience")
+        if not isinstance(result.hit, bool):
+            raise ValueError("AttackResult.hit flag is unknown")
+        if not isinstance(result.destroyed, bool):
+            raise ValueError("AttackResult.destroyed flag is unknown")
+        if result.damage != 0 and not result.destroyed and not isinstance(result.critical, bool):
+            raise ValueError("AttackResult.critical flag is unknown")
+
+        attacker_pilot = None
+        if attacker.pilot_name is not None:
+            attacker_pilot = self.state.pilots.get(attacker.pilot_name)
+            if attacker_pilot is None:
+                raise ValueError(
+                    f"active Unit {attacker_name!r} references unloaded Pilot {attacker.pilot_name!r}"
+                )
+
+        hp_before = None
+        hp_after = None
+        if result.hit:
+            hp_before = self._area_result_int32(
+                target.current_hp, f"{target.name}.current_hp"
+            )
+            # Unit.adjustHP: calls adjustedHP: and stores the clamped result.
+            hp_after = self._area_result_int32(
+                adjusted_hp(self.state, target.name, self._area_result_int32(
+                    -damage if damage != -(1 << 31) else -(1 << 31),
+                    "Unit.adjustHP delta",
+                )),
+                f"{target.name}.adjustedHP",
+            )
+
+        kill_count_after = None
+        grant_item = False
+        if result.hit and result.destroyed and attacker_pilot is not None:
+            kill_count_before = self._area_result_int32(
+                attacker_pilot.kill_count,
+                f"{attacker_pilot.name}.kill_count",
+            )
+            kill_count_after = (
+                ((kill_count_before + 1) & 0xFFFFFFFF)
+            )
+            if kill_count_after & 0x80000000:
+                kill_count_after -= 0x100000000
+            if target.stored_item is not None:
+                if not isinstance(attacker_pilot.player_controlled, bool):
+                    raise ValueError(
+                        f"{attacker_pilot.name}.player_controlled is unknown for area kill reward"
+                    )
+                if attacker_pilot.player_controlled:
+                    grant_item = _unit_is_enemy(self.state, target)
+
+        # Preflight the Will branch against the post-kill liveUnits list before
+        # any HP/event/collection mutation; commit occurs at native call order.
+        will_plan = prepare_area_attack_will_adjustment(
+            self.state,
+            attacker_name,
+            record.unit_name,
+            result,
+            target_will_be_removed=bool(result.hit and result.destroyed),
+        )
+
+        self.state.scene_events.append({
+            "type": "area_attack_effect_requested",
+            "method": "showEffectWithAttackResultData:",
+            "target": target.name,
+            "data_length": len(record.attack_result_data),
+            "rendered": False,
+        })
+
+        kill_event = None
+        event_matches: list[dict[str, object]] = []
+        temporary_item_name = None
+        temporary_item_added = False
+        if result.hit:
+            self.state.scene_events.append({
+                "type": "unit_formation_dismiss_requested",
+                "method": "dismissFormationOfUnit:",
+                "unit": target.name,
+                "rendered": False,
+            })
+            assert hp_after is not None and hp_before is not None
+            target.current_hp = hp_after
+            self.state.scene_events.append({
+                "type": "unit_hp_adjusted",
+                "method": "adjustHP:",
+                "unit": target.name,
+                "delta": -damage,
+                "before": hp_before,
+                "after": hp_after,
+            })
+            if result.destroyed:
+                kill_event = self.process_kill_with_subject_object(
+                    document, attacker_name, target.name
+                )
+                if attacker_pilot is not None:
+                    assert kill_count_after is not None
+                    attacker_pilot.kill_count = kill_count_after
+                    self.state.scene_events.append({
+                        "type": "pilot_kill_count_incremented",
+                        "method": "incrementKillCount",
+                        "pilot": attacker_pilot.name,
+                        "before": kill_count_before,
+                        "after": kill_count_after,
+                    })
+                if grant_item and kill_event.returned_item_name is not None:
+                    temporary_item_name = kill_event.returned_item_name
+                    temporary_item_added = self.add_temp_item(
+                        temporary_item_name, kill_event.returned_item_id
+                    )
+            else:
+                event_matches = self.collect_pair_event(
+                    "attacked", attacker_name, target.name
+                )
+        else:
+            event_matches = self.collect_pair_event(
+                "missed", attacker_name, target.name
+            )
+
+        will_adjustment = commit_area_attack_will_adjustment(will_plan)
+        self.state.scene_events.append({
+            "type": "area_attack_will_adjusted",
+            "method": "adjustWillAfterAttackBy:target:result:",
+            "attacker": attacker_name,
+            "target": target.name,
+            "destroyed": result.destroyed,
+            "trigger_indices": [
+                application.trigger_index
+                for application in will_adjustment.applications
+            ],
+        })
+        return AreaAttackTargetReport(
+            attacker_unit_name=attacker_name,
+            target_unit_name=target.name,
+            hit=result.hit,
+            destroyed=result.destroyed,
+            damage=damage,
+            experience=experience,
+            defender_hp_before=hp_before,
+            defender_hp_after=hp_after,
+            kill_event=kill_event,
+            event_matches=event_matches,
+            temporary_item_name=temporary_item_name,
+            temporary_item_added=temporary_item_added,
+            will_adjustment=will_adjustment,
+        )
 
     @staticmethod
     def _require_battle_result_flag(result: AttackResult, field_name: str) -> bool:
