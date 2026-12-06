@@ -59,11 +59,13 @@ class EventAttackMovementTests(unittest.TestCase):
         center = Position(3, 3)
         scores = {
             (3, 1): 8,  # top edge, offset 0: first candidate
-            (4, 0): 8,  # top edge, offset 1
-            (5, 1): 8,  # top edge, offset 2
-            (5, 3): 8,  # right edge, offset 0 (top-right duplicated)
-            (3, 5): 8,  # bottom edge
-            (1, 3): 8,  # left edge
+            (4, 2): 8,  # top edge, offset 1
+            (5, 3): 8,  # top-right corner / right edge offset 0
+            (4, 4): 8,  # right edge, offset 1
+            (3, 5): 8,  # bottom edge, offset 0
+            (2, 4): 8,  # bottom edge, offset 1
+            (1, 3): 8,  # left edge, offset 0
+            (2, 2): 8,  # left edge, offset 1
         }
         result = select_event_attack_cell(
             start, center, 2, 2,
