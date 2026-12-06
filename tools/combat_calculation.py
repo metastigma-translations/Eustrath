@@ -605,22 +605,32 @@ def calculate_attack_with_weapon(
 ) -> AttackCalculation:
     """Mirror Unit(Battle).calculationWithWeapon:againstUnit:counterWeapon:.
 
-    Supported evidence-backed path: Tianerx Optimus weapon entries 0..4,
-    plus Arch Thunder entry 5 when its native class-global aim point is known.
-    The area weapon copy scales attack power using the target Unit's
-    Manhattan distance from that aim point and archThunderAttackRange.
+    Uses the static WeaponInfo table for the attacker's native UnitInfo ID.
+    Dynamic ordinary and area WeaponInfo copies are handled by
+    weapon_info_against_unit(...), including Arch Thunder's class-global aim
+    point and the separate distance-scaling cases for generic area IDs 4/5.
 
     The returned record is a pure calculation result; this helper does not
     mutate Unit HP, ammunition, EN, Pilot will, battle state, or event queues.
     """
     counter = _require_int32(counter_weapon, "counter_weapon")
-    if (
-        isinstance(weapon_index, bool)
-        or not isinstance(weapon_index, int)
-        or not 0 <= weapon_index < len(OPTIMUS_TIANERX_WEAPONS)
-    ):
+    if isinstance(weapon_index, bool) or not isinstance(weapon_index, int):
+        raise ValueError("weapon index must be an integer")
+    attacker_state = state.units.get(attacker_unit_name)
+    if attacker_state is None:
+        raise ValueError(f"attacker unit {attacker_unit_name!r} is not loaded")
+    try:
+        native_weapon_table_for_unit(
+            attacker_state, require_exact_count=False
+        )
+    except ValueError as exc:
         raise ValueError(
-            f"weapon index {weapon_index!r} is outside the extracted Optimus table"
+            f"attacker unit {attacker_unit_name!r} has no initialized native WeaponInfo table"
+        ) from exc
+    if not 0 <= weapon_index < attacker_state.num_weapons:
+        raise ValueError(
+            f"weapon index {weapon_index} is outside native range "
+            f"0..{attacker_state.num_weapons - 1}"
         )
     attacker, attacker_info, attacker_element = _unit_info_and_element(
         state, attacker_unit_name
