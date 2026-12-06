@@ -2685,7 +2685,7 @@ class PrimaryBattleAttackCompositionTests(unittest.TestCase):
         self.assertEqual(defender.ammo, before)
         self.assertFalse(battle.counter_weapon_resources_consumed)
 
-    def test_counter_attack_fails_closed_for_unextracted_defender_weapon_table(self):
+    def_counter_attack_fails_closed_for_missing_energy_after_native_table_resolution(self):
         runtime, _attacker, defender, _pilot = self.make_runtime()
         runtime.state.stage.opponent_weapon = 0
         battle = runtime.state.stage.battle
@@ -2693,7 +2693,7 @@ class PrimaryBattleAttackCompositionTests(unittest.TestCase):
         battle.attack_result.destroyed = False
         before = (battle.counter_result, defender.ammo, defender.current_energy)
 
-        with self.assertRaisesRegex(ValueError, "no reconstructed weapon table"):
+        with self.assertRaisesRegex(ValueError, "current energy is unknown"):
             runtime.resolve_counter_battle_attack(
                 FieldTypeGrid("<unsupported-counter>", 2, 1, (1, 1)),
                 hit_die_roll=0,
