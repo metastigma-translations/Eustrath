@@ -50,7 +50,7 @@ try:
     )
     from tools.unit_attributes import apply_unit_attribute
     from tools.unit_equipment import unequip_item
-    from tools.validate_maps import parse_field_type_grid
+    from tools.validate_maps import FieldTypeGrid, parse_field_type_grid
     from tools.event_dispatch import EVENT_CONDITION_IDS, UnsupportedEventMatch, _unit_is_enemy, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
     from tools.area_attack import make_area_attack_result_record, decode_area_attack_result_record
     from tools.turn_progression import (ActiveUnitSelectionReport, FinishTurnUnitEffects, TurnStartReport, TurnResultsFlushReport, FinishTurnCombatBranchReport, prepare_active_unit_turn, select_next_active_unit, select_finish_turn_combat_branch, wait_for_turn_finished_signal, apply_signaled_finish_turn_effects, flush_live_unit_will_power_changes, prepare_waiting_user_touch, mark_turn_results_shown, signal_user_touch, wait_for_user_touch_signal)
@@ -92,7 +92,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     )
     from unit_attributes import apply_unit_attribute
     from unit_equipment import unequip_item
-    from validate_maps import parse_field_type_grid
+    from validate_maps import FieldTypeGrid, parse_field_type_grid
     from event_dispatch import EVENT_CONDITION_IDS, UnsupportedEventMatch, _unit_is_enemy, collect_pair_events, collect_destroyed_events, collect_moved_events, collect_timeelapsed_events
     from area_attack import make_area_attack_result_record, decode_area_attack_result_record
     from turn_progression import (ActiveUnitSelectionReport, FinishTurnUnitEffects, TurnStartReport, TurnResultsFlushReport, FinishTurnCombatBranchReport, prepare_active_unit_turn, select_next_active_unit, select_finish_turn_combat_branch, wait_for_turn_finished_signal, apply_signaled_finish_turn_effects, flush_live_unit_will_power_changes, prepare_waiting_user_touch, mark_turn_results_shown, signal_user_touch, wait_for_user_touch_signal)
@@ -4513,6 +4513,7 @@ class HeadlessScenarioRuntime:
         *,
         event_attack_rolls: Mapping[int, EventAttackRolls] | None = None,
         event_area_attack_rolls: Mapping[int, Mapping[str, EventAttackRolls]] | None = None,
+        event_area_attack_field_grids: Mapping[int, FieldTypeGrid] | None = None,
     ) -> ExecutionReport:
         report = ExecutionReport(document.source, section_label)
         plan = build_scenario_plan(document)
@@ -4633,6 +4634,10 @@ class HeadlessScenarioRuntime:
                             raise ValueError(
                                 f"per-target EventAttackRolls were not supplied for generic area #attack at line {node.line}"
                             )
+                        area_grid = (
+                            None if event_area_attack_field_grids is None
+                            else event_area_attack_field_grids.get(node.line)
+                        )
                         attack_report = self.execute_generic_event_area_attack_command(
                             document,
                             attacker_name,
@@ -4640,6 +4645,7 @@ class HeadlessScenarioRuntime:
                             weapon_index,
                             damage_argument,
                             rolls_by_target=area_rolls,
+                            field_grid=area_grid,
                         )
                         detail = (
                             f"generic event-area attack ID {attack_report.area_weapon_id}; "
