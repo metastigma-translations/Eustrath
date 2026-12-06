@@ -424,6 +424,9 @@ class DynamicWeaponInfoTests(unittest.TestCase):
             with self.subTest(model=model, area_id=area_id):
                 state = RuntimeState()
                 attacker = UnitState(name=model, unit_info_name=model)
+                # The ID 7 getter's dynamic copy has a distance-scaling
+                # branch even though its mass-area shape factory returns nil.
+                attacker.cell_position = Position(0, 0)
                 attacker.pilot_name = "Pilot"
                 resolve_unit_info(attacker)
                 state.units[model] = attacker
@@ -431,7 +434,10 @@ class DynamicWeaponInfoTests(unittest.TestCase):
                     name="Pilot", ability=PilotAbility(), level=11,
                     will_power=100, pp_levels=(0,) * 15, pp_flags=(0,) * 15,
                 )
-                defender = UnitState(name="Target", unit_info_name="Inishiard")
+                defender = UnitState(
+                    name="Target", unit_info_name="Inishiard",
+                    cell_position=Position(0, 0),
+                )
                 resolve_unit_info(defender)
                 state.units[defender.name] = defender
                 index = attacker.num_weapons - 1
