@@ -13,6 +13,10 @@ from pathlib import Path
 from typing import Any, Mapping
 
 try:
+    from tools.ai_expectation import (
+        NativeBattleExpectation, NativePPExpectationAttempt,
+        try_activate_pp_for_better_expectation,
+    )
     from tools.ai_repair import (
         AIRepairExecution, AIRepairSelection, GameStageRepairApplication,
         prepare_ai_repair_map, select_ai_repair_action, apply_game_stage_repair,
@@ -61,6 +65,10 @@ try:
     from tools.area_attack import make_area_attack_result_record, decode_area_attack_result_record
     from tools.turn_progression import (ActiveUnitSelectionReport, FinishTurnUnitEffects, TurnStartReport, TurnResultsFlushReport, FinishTurnCombatBranchReport, prepare_active_unit_turn, select_next_active_unit, select_finish_turn_combat_branch, wait_for_turn_finished_signal, apply_signaled_finish_turn_effects, flush_live_unit_will_power_changes, prepare_waiting_user_touch, mark_turn_results_shown, signal_user_touch, wait_for_user_touch_signal)
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
+    from ai_expectation import (
+        NativeBattleExpectation, NativePPExpectationAttempt,
+        try_activate_pp_for_better_expectation,
+    )
     from ai_repair import (
         AIRepairExecution, AIRepairSelection, GameStageRepairApplication,
         prepare_ai_repair_map, select_ai_repair_action, apply_game_stage_repair,
@@ -4568,6 +4576,53 @@ class HeadlessScenarioRuntime:
             movement_path=movement_path,
             repair=repair,
         )
+
+    def try_non_player_turn_pp_for_better_expectation(
+        self,
+        ability_index: int,
+        minimum_will: int,
+        current_expectation: NativeBattleExpectation,
+        evaluate_candidate,
+    ) -> NativePPExpectationAttempt:
+        """Expose GameStage.unit:mayUsePP:minWill:expectation: as a headless leaf.
+
+        The exact temporary-PP / cancellation / strict-improvement / permanent
+        activation sequence is modeled here. The expectation evaluator remains
+        an injected dependency until Map.battleExpectation: has been fully
+        reconstructed; this method therefore does not claim to execute the
+        complete defensive-PP policy in runNonPlayerTurn.
+        """
+        active_name = self.state.stage.active_unit
+        if not isinstance(active_name, str) or not active_name:
+            raise ValueError("GameStage.activeUnit is unknown during defensive PP evaluation")
+        report = try_activate_pp_for_better_expectation(
+            self.state,
+            active_name,
+            ability_index,
+            minimum_will,
+            current_expectation,
+            evaluate_candidate,
+        )
+        self.state.scene_events.append({
+            "type": "non_player_turn_pp_expectation_attempt",
+            "method": "GameStage.unit:mayUsePP:minWill:expectation:",
+            "active_unit": active_name,
+            "ability_index": ability_index,
+            "minimum_will": minimum_will,
+            "current_score": report.current_expectation.score,
+            "candidate_score": (
+                report.candidate_expectation.score
+                if report.candidate_expectation is not None
+                else None
+            ),
+            "can_use_pp": report.can_use_pp,
+            "will_gate_passed": report.will_gate_passed,
+            "temporary_activation_cancelled": report.temporary_activation_cancelled,
+            "expectation_improved": report.expectation_improved,
+            "activated": report.activated,
+            "map_expectation_evaluator_injected": True,
+        })
+        return report
 
     def execute_non_player_turn_repair_branch(
         self,
