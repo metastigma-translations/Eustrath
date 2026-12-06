@@ -26,8 +26,9 @@ try:
         ArchThunderTargetSelection, select_arch_thunder_targets, area_weapon_range,
     )
     from tools.attack_area_geometry import (
-        EventAreaTargetSelection, resolve_mass_attack_area_shape,
-        select_event_area_attack_targets,
+        EventAreaTargetSelection, NativeAIAreaAimSelection,
+        resolve_mass_attack_area_shape, select_event_area_attack_targets,
+        select_ai_area_attack_aim_point, select_ai_area_attack_targets,
     )
     from tools.event_attack_movement import EventAttackCellSelection, EventAttackMovementExecution, select_event_attack_cell
     from tools.scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
@@ -68,8 +69,9 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
         ArchThunderTargetSelection, select_arch_thunder_targets, area_weapon_range,
     )
     from attack_area_geometry import (
-        EventAreaTargetSelection, resolve_mass_attack_area_shape,
-        select_event_area_attack_targets,
+        EventAreaTargetSelection, NativeAIAreaAimSelection,
+        resolve_mass_attack_area_shape, select_event_area_attack_targets,
+        select_ai_area_attack_aim_point, select_ai_area_attack_targets,
     )
     from event_attack_movement import EventAttackCellSelection, EventAttackMovementExecution, select_event_attack_cell
     from scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
@@ -351,6 +353,20 @@ class ArchThunderAttackProductionReport:
 
 
 @dataclass(frozen=True)
+class GenericAreaAttackProductionReport:
+    """Headless output of the non-event generic area target/result loop."""
+
+    attacker_unit_name: str
+    area_weapon_id: int
+    area_class_name: str
+    aim_point: Position
+    area_reach: int
+    gain: int
+    candidate_points_tested: int
+    targets: tuple[ArchThunderProducedTarget, ...]
+
+
+@dataclass(frozen=True)
 class AreaAttackTurnReport:
     """Headless composition of GameStage.areaAttack at ARMv7 0x17a80."""
 
@@ -359,7 +375,7 @@ class AreaAttackTurnReport:
     player_controlled: bool
     weapon_index: int
     area_weapon_id: int
-    producer: ArchThunderAttackProductionReport
+    producer: ArchThunderAttackProductionReport | GenericAreaAttackProductionReport
     resources: WeaponResourceUse
     did_attack_set: bool
     attack_area_cleared: bool
@@ -2756,6 +2772,130 @@ class HeadlessScenarioRuntime:
 
 
 
+    def produce_generic_area_attack_results(
+        self,
+        field_grid: FieldTypeGrid,
+        rolls_by_target: dict[str, tuple[int, int | None]],
+    ) -> GenericAreaAttackProductionReport:
+        """Mirror the generic non-event branch called by GameStage.areaAttack.
+
+        GameStage.aimAreaAttackByAI:target:nil first chooses a shape aim point.
+        genericAreaAttackByUnit:weapon:isEvent:damage: then walks a snapshot of
+        liveUnits, skips activeUnit, tests each cell against that shape and
+        calls attackWithAreaWeaponBy:opponent: for every included target.
+        That wrapper builds one area AttackResult and queues its 0x30-byte copy.
+        The enclosing areaAttackByAI method consumes Unit.usedWeapon: once
+        after this method returns.
+        """
+        attacker_name = self.state.stage.active_unit
+        if not isinstance(attacker_name, str) or not attacker_name:
+            raise ValueError("GameStage.activeUnit is unknown during generic area attack")
+        weapon_index = self.state.stage.active_weapon
+        if isinstance(weapon_index, bool) or not isinstance(weapon_index, int):
+            raise ValueError("GameStage.activeWeapon is unresolved for generic area attack")
+        selection = unit_area_weapon_selection(self.state, attacker_name)
+        if selection.weapon_index != weapon_index:
+            raise ValueError("GameStage.activeWeapon does not match Unit.areaWeaponIndex")
+        area_id = selection.area_weapon_id
+        if area_id == 0:
+            raise ValueError("generic non-event producer does not accept Arch Thunder ID0")
+        shape = resolve_mass_attack_area_shape(area_id)
+        if not 1 <= area_id <= 6:
+            raise ValueError(
+                f"generic non-event area producer does not support areaWeaponId {area_id}"
+            )
+        if not isinstance(rolls_by_target, dict):
+            raise ValueError("generic area rolls must map target Unit names to (hit, critical) pairs")
+
+        aim_selection: NativeAIAreaAimSelection = select_ai_area_attack_aim_point(
+            self.state,
+            attacker_name,
+            area_id,
+            field_grid=field_grid,
+        )
+        target_selection = select_ai_area_attack_targets(self.state, aim_selection)
+        target_names = tuple(target.unit_name for target in target_selection.targets)
+        if set(rolls_by_target) != set(target_names):
+            missing = sorted(set(target_names) - set(rolls_by_target))
+            extra = sorted(set(rolls_by_target) - set(target_names))
+            raise ValueError(
+                f"generic AI area rolls must exactly match selected targets "
+                f"(missing={missing}, extra={extra})"
+            )
+
+        produced: list[tuple[str, int, AttackResult, AreaAttackResultRecord]] = []
+        for target in target_selection.targets:
+            rolls = rolls_by_target[target.unit_name]
+            if not isinstance(rolls, tuple) or len(rolls) != 2:
+                raise ValueError(
+                    f"generic AI area target {target.unit_name!r} requires (hit, critical) rolls"
+                )
+            hit_roll, critical_roll = rolls
+            if (
+                isinstance(hit_roll, bool) or not isinstance(hit_roll, int)
+                or not 0 <= hit_roll < 100
+            ):
+                raise ValueError(
+                    f"generic AI area target {target.unit_name!r} hit roll must be in 0..99"
+                )
+            if critical_roll is not None and (
+                isinstance(critical_roll, bool) or not isinstance(critical_roll, int)
+                or not 0 <= critical_roll < 100
+            ):
+                raise ValueError(
+                    f"generic AI area target {target.unit_name!r} critical roll must be in 0..99"
+                )
+            result = area_attack_result_with_weapon(
+                self.state,
+                attacker_name,
+                target.unit_name,
+                weapon_index,
+                field_grid,
+                hit_die_roll=hit_roll,
+                critical_die_roll=critical_roll,
+            )
+            record = make_area_attack_result_record(target.unit_name, result)
+            produced.append((
+                target.unit_name,
+                target.distance_from_attacker,
+                result,
+                record,
+            ))
+
+        queued: list[ArchThunderProducedTarget] = []
+        for target_name, distance, result, _prevalidated_record in produced:
+            record = self.queue_area_attack_result(target_name, result)
+            queued.append(ArchThunderProducedTarget(
+                unit_name=target_name,
+                distance=distance,
+                result=result,
+                record=record,
+            ))
+        self.state.scene_events.append({
+            "type": "generic_area_attack_results_produced",
+            "method": "-[GameStage genericAreaAttackByUnit:weapon:isEvent:damage:]",
+            "attacker": attacker_name,
+            "area_weapon_id": area_id,
+            "area_class_name": shape.class_name,
+            "aim_point": {"x": aim_selection.aim_point.x, "y": aim_selection.aim_point.y},
+            "gain": aim_selection.gain,
+            "candidate_points_tested": aim_selection.candidate_points_tested,
+            "queued_target_count": len(queued),
+            "target_order": [target.unit_name for target in queued],
+            "is_event": False,
+        })
+        return GenericAreaAttackProductionReport(
+            attacker_unit_name=attacker_name,
+            area_weapon_id=area_id,
+            area_class_name=shape.class_name,
+            aim_point=aim_selection.aim_point,
+            area_reach=aim_selection.reach,
+            gain=aim_selection.gain,
+            candidate_points_tested=aim_selection.candidate_points_tested,
+            targets=tuple(queued),
+        )
+
+    def area_attack(
     def area_attack(
         self,
         field_grid: Any,
@@ -2852,26 +2992,28 @@ class HeadlessScenarioRuntime:
             "rendered": False,
             "blocking_wait_simulated": False,
         })
-        if selection.area_weapon_id != 0:
-            raise ValueError(
-                f"generic areaWeaponId {selection.area_weapon_id} is not reconstructed"
-            )
-        if selection.weapon_index != 5:
-            raise ValueError(
-                "areaWeaponId 0 is only reconstructed for Tianerx Optimus Arch Thunder index 5"
-            )
-
-        # Validate Unit.usedWeapon: inputs on a private copy before committing
-        # any target records. The native resource mutation itself still occurs
-        # after archThunderAttack has queued all per-target NSData snapshots.
+        if not isinstance(rolls_by_target, dict):
+            raise ValueError("area-attack rolls must map target Unit names to deterministic dice")
+        # Validate Unit.usedWeapon: inputs on a private copy before target
+        # records are queued. Native resource mutation occurs after the entire
+        # per-target result producer returns.
         resource_preview_state = deepcopy(self.state)
         preview_resources = use_weapon_resources(
             resource_preview_state, active_name, selection.weapon_index
         )
 
-        producer = self.produce_arch_thunder_attack_results(
-            field_grid, rolls_by_target
-        )
+        if selection.area_weapon_id == 0:
+            if selection.weapon_index != 5:
+                raise ValueError(
+                    "areaWeaponId 0 is only reconstructed for Tianerx Optimus Arch Thunder index 5"
+                )
+            producer = self.produce_arch_thunder_attack_results(
+                field_grid, rolls_by_target
+            )
+        else:
+            producer = self.produce_generic_area_attack_results(
+                field_grid, rolls_by_target
+            )
         resources = use_weapon_resources(
             self.state, active_name, selection.weapon_index
         )
