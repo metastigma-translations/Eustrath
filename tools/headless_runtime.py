@@ -13,6 +13,10 @@ from pathlib import Path
 from typing import Any, Mapping
 
 try:
+    from tools.ai_repair import (
+        AIRepairExecution, AIRepairSelection, GameStageRepairApplication,
+        prepare_ai_repair_map, select_ai_repair_action, apply_game_stage_repair,
+    )
     from tools.ai_turn import NonPlayerTurnPPReport, prepare_non_player_turn_pp_activations as _prepare_non_player_turn_pp_activations
     from tools.runtime_state import RuntimeState, UnitState, PilotState, Position, AttackResult, BattleState, AreaAttackResultRecord
     from tools.attack_result import (apply_battle_scene_results, BattleSceneResultsApplication, adjusted_hp, PilotExperienceApplication, prepare_pilot_experience_gain, commit_pilot_experience_gain)
@@ -57,6 +61,10 @@ try:
     from tools.area_attack import make_area_attack_result_record, decode_area_attack_result_record
     from tools.turn_progression import (ActiveUnitSelectionReport, FinishTurnUnitEffects, TurnStartReport, TurnResultsFlushReport, FinishTurnCombatBranchReport, prepare_active_unit_turn, select_next_active_unit, select_finish_turn_combat_branch, wait_for_turn_finished_signal, apply_signaled_finish_turn_effects, flush_live_unit_will_power_changes, prepare_waiting_user_touch, mark_turn_results_shown, signal_user_touch, wait_for_user_touch_signal)
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
+    from ai_repair import (
+        AIRepairExecution, AIRepairSelection, GameStageRepairApplication,
+        prepare_ai_repair_map, select_ai_repair_action, apply_game_stage_repair,
+    )
     from ai_turn import NonPlayerTurnPPReport, prepare_non_player_turn_pp_activations as _prepare_non_player_turn_pp_activations
     from runtime_state import RuntimeState, UnitState, PilotState, Position, AttackResult, BattleState, AreaAttackResultRecord
     from attack_result import (apply_battle_scene_results, BattleSceneResultsApplication, adjusted_hp, PilotExperienceApplication, prepare_pilot_experience_gain, commit_pilot_experience_gain)
@@ -4280,6 +4288,107 @@ class HeadlessScenarioRuntime:
             "complete_ai_callback": False,
         })
         return report
+
+    def execute_map_repair_by_ai(
+        self,
+        terrain_types: list[int] | tuple[int, ...],
+        width: int,
+        height: int,
+        *,
+        terrain_costs: Mapping[int, tuple[int, ...] | list[int]] | None = None,
+    ) -> AIRepairExecution:
+        """Execute the complete native Map.repairByAI: action when a target exists.
+
+        The native Map method builds reachability, selects one ally and an
+        adjacent approach cell, moves the active Unit only when the chosen
+        cell differs from its start, then calls GameStage.repairUnit: and
+        returns YES. This does not execute the surrounding runNonPlayerTurn
+        policy/canRepair gate or its subsequent signalTurnFinished callback.
+        """
+        prepared = prepare_ai_repair_map(
+            self.state,
+            terrain_types,
+            width,
+            height,
+            terrain_costs=terrain_costs,
+        )
+        selection = select_ai_repair_action(
+            self.state,
+            prepared.mobility_map,
+            prepared.unit_placed,
+        )
+        if selection is None:
+            self.state.scene_events.append({
+                "type": "map_repair_by_ai_no_target",
+                "method": "Map.repairByAI:",
+                "active_unit": self.state.stage.active_unit,
+                "returned": False,
+            })
+            return AIRepairExecution(
+                selection=None,
+                movement_path=(),
+                repair=None,
+            )
+
+        movement_path: tuple[Position, ...] = ()
+        if selection.move_required:
+            # Map.moveUnit:toCell: first constructs the back-path and makes
+            # the moving Unit visible, then requests the move sound and
+            # animates each decoded waypoint. Rendering/audio are not run.
+            self.state.scene_events.append({
+                "type": "map_unit_visibility_requested",
+                "method": "Map.makeUnitVisible:",
+                "unit": selection.active_unit_name,
+                "rendered": False,
+            })
+            self.state.scene_events.append({
+                "type": "map_movement_sound_requested",
+                "method": "Map.playMoveSound",
+                "unit": selection.active_unit_name,
+                "played": False,
+            })
+            moved = self.apply_backpointer_movement_path(
+                selection.active_unit_name,
+                prepared.mobility_map.backpointers,
+                width,
+                height,
+                selection.destination,
+            )
+            movement_path = tuple(moved)
+            if movement_path:
+                self.state.scene_events.append({
+                    "type": "map_focus_cell_requested",
+                    "method": "FieldMapScreen.setFocusOnCell:",
+                    "position": {
+                        "x": selection.destination.x,
+                        "y": selection.destination.y,
+                    },
+                    "rendered": False,
+                })
+
+        repair = apply_game_stage_repair(
+            self.state,
+            selection.repair_unit_name,
+        )
+        self.state.scene_events.append({
+            "type": "map_repair_by_ai_completed",
+            "method": "Map.repairByAI:",
+            "active_unit": selection.active_unit_name,
+            "repair_unit": selection.repair_unit_name,
+            "destination": {
+                "x": selection.destination.x,
+                "y": selection.destination.y,
+            },
+            "moved": selection.move_required,
+            "repair_amount": repair.repair_amount,
+            "hp_restored": repair.hp_restored,
+            "returned": True,
+        })
+        return AIRepairExecution(
+            selection=selection,
+            movement_path=movement_path,
+            repair=repair,
+        )
 
     def prepare_active_unit_turn(
         self,
