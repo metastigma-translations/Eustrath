@@ -843,12 +843,17 @@ AREA_WEAPON_DISTANCE_SCALING: tuple[bool, ...] = (
 def area_weapon_range(state: RuntimeState, attacker_unit_name: str) -> int:
     """Mirror Unit.areaWeaponRange (ARMv7 0xe9c4) for native areaWeaponIds 0..7.
 
-    The native switch reads the final WeaponInfo record's areaWeaponId.
-    IDs 1, 2/3, 4 and 6 derive their range from the mounted Pilot's current
-    willPower using signed division toward zero; ID 5 is 256 and ID 7 is 10.
-    ID 0 is Arch Thunder's archThunderAimRange + archThunderAttackRange.
-    A Unit with no final area weapon returns zero. Nil Pilot messaging yields
-    willPower zero; an unresolved non-nil Pilot remains an error.
+    The native switch reads the final WeaponInfo record's areaWeaponId:
+      0 -> trunc(willPower / 25)
+      1 -> archThunderAimRange + archThunderAttackRange (both zero for ID 1)
+      2, 3 -> trunc(willPower / 12)
+      4 -> trunc(willPower / 25)
+      5 -> 256
+      6 -> 10
+      7 -> trunc((willPower + 10) / 40)
+
+    Nil Pilot messaging yields willPower zero; an unresolved non-nil Pilot
+    remains an error. A Unit with no final area weapon returns zero.
     """
     attacker = state.units.get(attacker_unit_name)
     if attacker is None:
@@ -867,13 +872,14 @@ def area_weapon_range(state: RuntimeState, attacker_unit_name: str) -> int:
     )
     if not 0 <= area_id <= 7:
         return 0
-    if area_id == 0:
-        return arch_thunder_ranges(state, attacker_unit_name).area_weapon_range
-
     if area_id == 5:
         return 256
-    if area_id == 7:
+    if area_id == 6:
         return 10
+    if area_id == 1:
+        # The two Objective-C getters used by this switch both return zero
+        # unless areaWeaponId itself is 0.
+        return 0
 
     will_power = 0
     if attacker.pilot_name is not None:
@@ -886,14 +892,13 @@ def area_weapon_range(state: RuntimeState, attacker_unit_name: str) -> int:
             pilot.will_power, f"{pilot.name}.will_power"
         )
 
-    divisor = {
-        1: 5,
-        2: 25,
-        3: 25,
-        4: 25,
-        6: 10,
-    }[area_id]
-    return _trunc_div(will_power, divisor)
+    if area_id in (0, 4):
+        return _trunc_div(will_power, 25)
+    if area_id in (2, 3):
+        return _trunc_div(will_power, 12)
+    if area_id == 7:
+        return _trunc_div(_signed_int32(will_power + 10), 40)
+    return 0
 
 
 @dataclass(frozen=True)
@@ -985,10 +990,12 @@ def arch_thunder_ranges(
             pilot.will_power, f"{pilot.name}.will_power"
         )
 
-    # The ARM multiply-high constants implement signed division with
-    # truncation toward zero: (willPower + 10) / 30 and willPower / 48.
-    attack_range = _trunc_div(_signed_int32(will_power + 10), 30)
-    aim_range = _trunc_div(will_power, 48)
+    # The ARM multiply-high sequences implement these signed divisions
+    # with truncation toward zero: (willPower + 10) / 40 and willPower / 20.
+    attack_range = _trunc_div(_signed_int32(will_power + 10), 40)
+    aim_range = _trunc_div(will_power, 20)
+    # This aggregate is informational only; Unit.areaWeaponRange is a
+    # separate native switch and returns willPower / 25 for areaWeaponId 0.
     area_range = _signed_int32(aim_range + attack_range)
     return ArchThunderRanges(
         attacker_unit_name=attacker_unit_name,
