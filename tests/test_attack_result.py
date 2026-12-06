@@ -6,6 +6,7 @@ from tools.attack_result import (
     apply_event_attack_damage_argument,
     attack_result_against_unit,
     attack_result_with_weapon,
+    area_attack_result_with_weapon,
     apply_attack_result,
     apply_battle_scene_results,
     calculate_attack_experience_award,
@@ -460,6 +461,87 @@ class AttackResultCalculationConsumerTests(unittest.TestCase):
 
 
 class AttackResultWithWeaponTests(unittest.TestCase):
+    def test_area_attack_result_wrapper_accepts_generic_native_area_weapon(self):
+        state = RuntimeState()
+        attacker = UnitState(
+            name="Legnus",
+            unit_info_name="Legnus",
+            cell_position=Position(0, 0),
+            pilot_name="Attacker Pilot",
+        )
+        attacker.attack_adjust = 0
+        resolve_unit_info(attacker)
+        state.units[attacker.name] = attacker
+        state.pilots[attacker.pilot_name] = PilotState(
+            name=attacker.pilot_name,
+            ability=PilotAbility(
+                offense_power=115, accuracy=117, wave_power=125,
+                min_critical=5, pilot_exp=500,
+            ),
+            level=11,
+            experience=850,
+            will_power=100,
+            pp_levels=(0,) * 15,
+            pp_flags=(1,) * 15,
+            unit_name=attacker.name,
+        )
+
+        defender = UnitState(
+            name="Defender",
+            unit_info_name="Inishiard",
+            cell_position=Position(1, 0),
+            pilot_name="Defender Pilot",
+        )
+        resolve_unit_info(defender)
+        defender.current_hp = 2800
+        defender.min_hp = 0
+        state.units[defender.name] = defender
+        state.pilots[defender.pilot_name] = PilotState(
+            name=defender.pilot_name,
+            ability=PilotAbility(
+                offense_power=80, defense_power=90, accuracy=100,
+                dexterity=92, agility=85, wave_power=94,
+                initial_will_power=91, min_critical=1, pilot_exp=300,
+            ),
+            level=8,
+            experience=700,
+            will_power=91,
+            pp_levels=(0,) * 15,
+            pp_flags=(1,) * 15,
+            unit_name=defender.name,
+        )
+        grid = FieldTypeGrid("<generic-area-result>", 2, 1, (1, 1))
+        before_hp = defender.current_hp
+        before_ammo = attacker.ammo
+
+        result = area_attack_result_with_weapon(
+            state,
+            attacker.name,
+            defender.name,
+            5,
+            grid,
+            hit_die_roll=0,
+            critical_die_roll=99,
+        )
+
+        self.assertTrue(result.hit)
+        self.assertIsInstance(result.damage, int)
+        self.assertEqual(result.experience, max(10, result.experience))
+        self.assertEqual(defender.current_hp, before_hp)
+        self.assertEqual(attacker.ammo, before_ammo)
+        with self.assertRaisesRegex(ValueError, "not a native area-weapon"):
+            area_attack_result_with_weapon(
+                state,
+                attacker.name,
+                defender.name,
+                0,
+                grid,
+                hit_die_roll=0,
+                critical_die_roll=99,
+            )
+
+
+
     def make_state(self, *, destroyed_target=False):
         state = RuntimeState()
         attacker = UnitState(name="Tianerx Optimus")
