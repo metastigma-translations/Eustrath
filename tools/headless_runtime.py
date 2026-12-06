@@ -22,7 +22,13 @@ try:
         prepare_event_area_target_hp_application,
         commit_event_area_target_hp_application,
     )
-    from tools.combat_calculation import ArchThunderTargetSelection, select_arch_thunder_targets
+    from tools.combat_calculation import (
+        ArchThunderTargetSelection, select_arch_thunder_targets, area_weapon_range,
+    )
+    from tools.attack_area_geometry import (
+        EventAreaTargetSelection, resolve_mass_attack_area_shape,
+        select_event_area_attack_targets,
+    )
     from tools.event_attack_movement import EventAttackCellSelection, EventAttackMovementExecution, select_event_attack_cell
     from tools.scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
     from tools.scenario_semantics import build_scenario_plan, semantic_command
@@ -58,7 +64,13 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
         prepare_event_area_target_hp_application,
         commit_event_area_target_hp_application,
     )
-    from combat_calculation import ArchThunderTargetSelection, select_arch_thunder_targets
+    from combat_calculation import (
+        ArchThunderTargetSelection, select_arch_thunder_targets, area_weapon_range,
+    )
+    from attack_area_geometry import (
+        EventAreaTargetSelection, resolve_mass_attack_area_shape,
+        select_event_area_attack_targets,
+    )
     from event_attack_movement import EventAttackCellSelection, EventAttackMovementExecution, select_event_attack_cell
     from scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
     from scenario_semantics import build_scenario_plan, semantic_command
@@ -460,6 +472,33 @@ class EventAttackRolls:
     hit_die_roll: int
     critical_die_roll: int | None = None
     force_destroy_die_roll: int | None = None
+
+
+@dataclass(frozen=True)
+class EventAreaAttackTargetCommandReport:
+    """One result/effect/HP application inside a scripted generic area attack."""
+
+    target_unit_name: str
+    attack_result: AttackResult
+    damage_override: EventAttackDamageReport
+    target_application: GenericEventAreaTargetReport
+
+
+@dataclass(frozen=True)
+class EventAreaAttackCommandReport:
+    """Composed scripted generic event-area attack, without a Battle scene."""
+
+    attacker_unit: str
+    opponent_unit: str
+    weapon_index: int
+    area_weapon_id: int
+    area_class_name: str
+    area_reach: int
+    target_selection: EventAreaTargetSelection
+    target_reports: tuple[EventAreaAttackTargetCommandReport, ...]
+    resources: WeaponResourceUse
+    battle_created: bool
+    waiting_for_user_touch: bool
 
 
 @dataclass(frozen=True)
@@ -2069,6 +2108,275 @@ class HeadlessScenarioRuntime:
             waiting_for_user_touch=True,
         )
 
+    def _execute_generic_event_area_attack_command_inplace(
+        self,
+        document: ScenarioDocument,
+        attacker_unit_name: str,
+        opponent_unit_name: str,
+        weapon_index: int,
+        damage_argument: int,
+        rolls_by_target: Mapping[str, EventAttackRolls],
+        *,
+        field_grid=None,
+    ) -> EventAreaAttackCommandReport:
+        """Mirror the non-nil-target generic event-area branch of #attack.
+
+        Each selected Unit receives its own native AttackResult and script
+        damage-argument adjustment. The direct event-area hit/evade/HP/crash
+        consumer is then run for that target. Native Unit.usedWeapon: is
+        consumed exactly once after the target loop; no Battle is created.
+        """
+        stage = self.state.stage
+        if stage.battle is not None:
+            raise ValueError(
+                "GameStage already has a Battle; scripted event-area attack cannot replace it"
+            )
+        if attacker_unit_name not in stage.live_units:
+            raise ValueError(
+                f"native GameStage.unitAttack liveUnits gate rejected attacker {attacker_unit_name!r}"
+            )
+        if opponent_unit_name not in stage.live_units:
+            raise ValueError(
+                f"native GameStage.unitAttack liveUnits gate rejected opponent {opponent_unit_name!r}"
+            )
+        if isinstance(weapon_index, bool) or not isinstance(weapon_index, int):
+            raise ValueError("scripted event-area weapon index must be an integer")
+        if isinstance(damage_argument, bool) or not isinstance(damage_argument, int):
+            raise ValueError("$hit argument must resolve to a signed integer")
+        if not -(1 << 31) <= damage_argument <= (1 << 31) - 1:
+            raise ValueError("$hit argument must fit a signed 32-bit native integer")
+        if not isinstance(rolls_by_target, Mapping):
+            raise ValueError("generic event-area rolls must map target Unit names to EventAttackRolls")
+
+        attacker = self.state.units.get(attacker_unit_name)
+        if attacker is None:
+            raise ValueError(f"generic event-area attacker {attacker_unit_name!r} is not loaded")
+        if attacker.weapon_info_set is None:
+            resolve_unit_info(attacker)
+
+        area_selection = unit_area_weapon_selection(self.state, attacker_unit_name)
+        if area_selection.weapon_index != weapon_index:
+            raise ValueError(
+                f"weapon {weapon_index} is not the attacker's final native area-weapon slot"
+            )
+        area_id = area_selection.area_weapon_id
+        if area_id == 0:
+            raise ValueError(
+                "Arch Thunder areaWeaponId 0 uses the separate active-turn path"
+            )
+        shape = resolve_mass_attack_area_shape(area_id)
+        if not 1 <= area_id <= 6:
+            raise ValueError(
+                f"generic scripted event-area attack does not support areaWeaponId {area_id}"
+            )
+
+        reach = area_weapon_range(self.state, attacker_unit_name)
+        selection = select_event_area_attack_targets(
+            self.state,
+            attacker_unit_name,
+            opponent_unit_name,
+            area_id,
+            reach,
+        )
+        expected_targets = set(selection.target_unit_names)
+        supplied_targets = set(rolls_by_target)
+        if supplied_targets != expected_targets:
+            missing = sorted(expected_targets - supplied_targets)
+            extra = sorted(supplied_targets - expected_targets)
+            raise ValueError(
+                f"generic event-area deterministic rolls must exactly match selected targets "
+                f"(missing={missing}, extra={extra})"
+            )
+        for target_name, rolls in rolls_by_target.items():
+            if not isinstance(target_name, str) or not target_name:
+                raise ValueError("generic event-area target roll keys must be non-empty Unit names")
+            if not isinstance(rolls, EventAttackRolls):
+                raise ValueError(
+                    f"generic event-area rolls for {target_name!r} must be EventAttackRolls"
+                )
+            for label, value in (
+                ("hit_die_roll", rolls.hit_die_roll),
+                ("critical_die_roll", rolls.critical_die_roll),
+                ("force_destroy_die_roll", rolls.force_destroy_die_roll),
+            ):
+                if value is not None and (
+                    isinstance(value, bool) or not isinstance(value, int) or not 0 <= value < 100
+                ):
+                    raise ValueError(
+                        f"{target_name} {label} must be an integer in 0..99"
+                    )
+
+        resolved_grid = field_grid
+        if selection.target_unit_names and resolved_grid is None:
+            resolved_grid = self._load_current_map_grid()
+
+        self.state.scene_events.append({
+            "type": "generic_event_area_attack_aim_requested",
+            "method": "aimAreaAttackBy:target:",
+            "attacker": attacker_unit_name,
+            "opponent_aim_unit": opponent_unit_name,
+            "weapon_index": weapon_index,
+            "area_weapon_id": area_id,
+            "area_class_name": shape.class_name,
+            "attack_position": (selection.attack_position.x, selection.attack_position.y),
+            "aim_point": (selection.aim_point.x, selection.aim_point.y),
+            "reach": reach,
+            "rendered": False,
+        })
+        self.state.scene_events.append({
+            "type": "generic_event_area_scene_requested",
+            "method": "FieldMapScreen.showAreaAttackSceneByUnit:",
+            "unit": attacker_unit_name,
+            "area_weapon_id": area_id,
+            "rendered": False,
+            "wait_simulated": False,
+        })
+
+        target_reports: list[EventAreaAttackTargetCommandReport] = []
+        for target_name in selection.target_unit_names:
+            rolls = rolls_by_target[target_name]
+            result = attack_result_with_weapon(
+                self.state,
+                attacker_unit_name,
+                target_name,
+                weapon_index,
+                resolved_grid,
+                hit_die_roll=rolls.hit_die_roll,
+                critical_die_roll=rolls.critical_die_roll,
+                counter_weapon=-1,
+            )
+            damage_report = apply_event_attack_damage_argument(
+                self.state,
+                target_name,
+                result,
+                damage_argument,
+                force_destroy_die_roll=rolls.force_destroy_die_roll,
+            )
+            self.state.scene_events.append({
+                "type": "generic_event_area_target_result_built",
+                "method": "Unit.attackResultWithWeapon:againstUnit:damage:",
+                "attacker": attacker_unit_name,
+                "target": target_name,
+                "weapon_index": weapon_index,
+                "area_weapon_id": area_id,
+                "hit": result.hit,
+                "critical": result.critical,
+                "damage": result.damage,
+                "destroyed": result.destroyed,
+                "damage_argument": damage_argument,
+                "damage_override_branch": damage_report.branch,
+            })
+            target_application = self.process_generic_event_area_target(
+                document, attacker_unit_name, target_name, result
+            )
+            target_reports.append(EventAreaAttackTargetCommandReport(
+                target_unit_name=target_name,
+                attack_result=result,
+                damage_override=damage_report,
+                target_application=target_application,
+            ))
+
+        # Native areaAttackByAI:isEvent:damage: consumes Unit.usedWeapon:
+        # once, after genericAreaAttackByUnit: has completed the whole loop.
+        resources = use_weapon_resources(
+            self.state, attacker_unit_name, weapon_index
+        )
+        self.state.scene_events.append({
+            "type": "generic_event_area_weapon_resources_consumed",
+            "method": "Unit.usedWeapon:",
+            "unit": attacker_unit_name,
+            "weapon_index": weapon_index,
+            "ammo_after": resources.ammo_after,
+            "energy_after": resources.energy_after,
+            "will_power_change_delta": resources.will_power_change_delta,
+            "after_target_count": len(target_reports),
+        })
+
+        stage.active_weapon = weapon_index
+        stage.did_attack = True
+        stage.user_touch_condition_signaled = False
+        stage.user_touch_wait_prepared = True
+        stage.event_area_user_touch_pending = True
+        self.state.scene_events.append({
+            "type": "generic_event_area_waiting_for_user_touch",
+            "method": "GameStage.waitForUserTouch",
+            "condition": "userTouchCondition",
+            "nonblocking": True,
+        })
+        return EventAreaAttackCommandReport(
+            attacker_unit=attacker_unit_name,
+            opponent_unit=opponent_unit_name,
+            weapon_index=weapon_index,
+            area_weapon_id=area_id,
+            area_class_name=shape.class_name,
+            area_reach=reach,
+            target_selection=selection,
+            target_reports=tuple(target_reports),
+            resources=resources,
+            battle_created=False,
+            waiting_for_user_touch=True,
+        )
+
+    def execute_generic_event_area_attack_command(
+        self,
+        document: ScenarioDocument,
+        attacker_unit_name: str,
+        opponent_unit_name: str,
+        weapon_index: int,
+        damage_argument: int,
+        *,
+        rolls_by_target: Mapping[str, EventAttackRolls],
+        field_grid=None,
+    ) -> EventAreaAttackCommandReport:
+        """Atomically compose a complete scripted generic event-area attack.
+
+        The clone protects target HP, kill/event queues, attacker resources and
+        the user-touch handoff from partial mutation if any target calculation
+        or required native input is unresolved.
+        """
+        if not isinstance(rolls_by_target, Mapping):
+            raise ValueError("rolls_by_target must be a mapping")
+        starting_event_count = len(self.state.scene_events)
+        shadow = HeadlessScenarioRuntime(
+            state=deepcopy(self.state),
+            allow_placeholders=self.allow_placeholders,
+            map_directory=self.map_directory,
+        )
+        report = shadow._execute_generic_event_area_attack_command_inplace(
+            document,
+            attacker_unit_name,
+            opponent_unit_name,
+            weapon_index,
+            damage_argument,
+            rolls_by_target,
+            field_grid=field_grid,
+        )
+
+        # Commit the validated clone while preserving references held by callers.
+        for unit_name, shadow_unit in shadow.state.units.items():
+            original_unit = self.state.units.get(unit_name)
+            if original_unit is None:
+                self.state.units[unit_name] = deepcopy(shadow_unit)
+                continue
+            for field_name, value in vars(shadow_unit).items():
+                setattr(original_unit, field_name, deepcopy(value))
+        for pilot_name, shadow_pilot in shadow.state.pilots.items():
+            original_pilot = self.state.pilots.get(pilot_name)
+            if original_pilot is None:
+                self.state.pilots[pilot_name] = deepcopy(shadow_pilot)
+                continue
+            for field_name, value in vars(shadow_pilot).items():
+                setattr(original_pilot, field_name, deepcopy(value))
+        for field_name, value in vars(shadow.state.stage).items():
+            setattr(self.state.stage, field_name, deepcopy(value))
+        self.state.flags = deepcopy(shadow.state.flags)
+        self.state.arch_thunder_aim_point = deepcopy(shadow.state.arch_thunder_aim_point)
+        self.state.scene_events.extend(
+            deepcopy(shadow.state.scene_events[starting_event_count:])
+        )
+        return report
+
+    def execute_event_attack_command(
     def execute_event_attack_command(
         self,
         document: ScenarioDocument,
@@ -2140,21 +2448,28 @@ class HeadlessScenarioRuntime:
         return report
 
     def signal_event_user_touch(self) -> None:
-        """Mirror the event-Battle UI callback that signals userTouchCondition."""
-        battle = self.state.stage.battle
-        if not isinstance(battle, BattleState) or battle.is_event is not True:
-            raise ValueError("event user-touch signal requires an active event Battle")
+        """Signal userTouchCondition for an event Battle or generic area event."""
         stage = self.state.stage
         if stage.user_touch_wait_prepared is not True:
-            raise ValueError("event Battle has no pending user-touch wait")
+            raise ValueError("event attack has no pending user-touch wait")
         if stage.user_touch_condition_signaled is True:
-            raise ValueError("event Battle user-touch condition is already signaled")
+            raise ValueError("event attack user-touch condition is already signaled")
+        battle = stage.battle
+        is_event_battle = isinstance(battle, BattleState) and battle.is_event is True
+        is_event_area = stage.event_area_user_touch_pending is True and battle is None
+        if not (is_event_battle or is_event_area):
+            raise ValueError(
+                "event user-touch signal requires an event Battle or pending generic area attack"
+            )
         stage.user_touch_condition_signaled = True
+        if is_event_area:
+            stage.event_area_user_touch_pending = False
         self.state.scene_events.append({
             "type": "native_condition_signaled",
             "method": "signalUserTouch",
             "condition": "userTouchCondition",
-            "event_battle": True,
+            "event_battle": is_event_battle,
+            "event_area_attack": is_event_area,
             "predicate": True,
         })
 
@@ -4198,6 +4513,7 @@ class HeadlessScenarioRuntime:
         section_label: str,
         *,
         event_attack_rolls: Mapping[int, EventAttackRolls] | None = None,
+        event_area_attack_rolls: Mapping[int, Mapping[str, EventAttackRolls]] | None = None,
     ) -> ExecutionReport:
         report = ExecutionReport(document.source, section_label)
         plan = build_scenario_plan(document)
@@ -4303,24 +4619,53 @@ class HeadlessScenarioRuntime:
                         damage_argument = int(refs[3].argument or "", 10)
                     except ValueError as exc:
                         raise ValueError("#attack $weapon and $hit arguments must be decimal integers") from exc
-                    rolls = None if event_attack_rolls is None else event_attack_rolls.get(node.line)
-                    if rolls is None:
-                        raise ValueError(
-                            f"deterministic EventAttackRolls were not supplied for #attack at line {node.line}"
+                    attacker_name = refs[0].argument or ""
+                    opponent_name = refs[1].argument or ""
+                    attacker_state = self.state.units.get(attacker_name)
+                    if attacker_state is not None and attacker_state.weapon_info_set is None:
+                        resolve_unit_info(attacker_state)
+                    area_selection = unit_area_weapon_selection(self.state, attacker_name)
+                    if area_selection.weapon_index == weapon_index:
+                        area_rolls = (
+                            None if event_area_attack_rolls is None
+                            else event_area_attack_rolls.get(node.line)
                         )
-                    attack_report = self.execute_event_attack_command(
-                        document,
-                        refs[0].argument or "",
-                        refs[1].argument or "",
-                        weapon_index,
-                        damage_argument,
-                        rolls=rolls,
-                    )
-                    detail = (
-                        f"ordinary event Battle created for weapon {weapon_index}; "
-                        f"damage branch={attack_report.damage_override.branch}; "
-                        "waiting for external user touch (UI/animation not rendered)"
-                    )
+                        if area_rolls is None:
+                            raise ValueError(
+                                f"per-target EventAttackRolls were not supplied for generic area #attack at line {node.line}"
+                            )
+                        attack_report = self.execute_generic_event_area_attack_command(
+                            document,
+                            attacker_name,
+                            opponent_name,
+                            weapon_index,
+                            damage_argument,
+                            rolls_by_target=area_rolls,
+                        )
+                        detail = (
+                            f"generic event-area attack ID {attack_report.area_weapon_id}; "
+                            f"targets={len(attack_report.target_reports)}; "
+                            f"resources consumed once; waiting for external user touch"
+                        )
+                    else:
+                        rolls = None if event_attack_rolls is None else event_attack_rolls.get(node.line)
+                        if rolls is None:
+                            raise ValueError(
+                                f"deterministic EventAttackRolls were not supplied for #attack at line {node.line}"
+                            )
+                        attack_report = self.execute_event_attack_command(
+                            document,
+                            attacker_name,
+                            opponent_name,
+                            weapon_index,
+                            damage_argument,
+                            rolls=rolls,
+                        )
+                        detail = (
+                            f"ordinary event Battle created for weapon {weapon_index}; "
+                            f"damage branch={attack_report.damage_override.branch}; "
+                            "waiting for external user touch (UI/animation not rendered)"
+                        )
                 elif name == "join" and len(refs) == 1 and refs[0].name == "pilot":
                     detail = self._apply_join(refs[0].argument or "")
                 elif name == "mount" and len(refs) == 2 and refs[0].name == "unit" and refs[1].name == "pilot":
