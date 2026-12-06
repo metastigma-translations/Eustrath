@@ -5,7 +5,7 @@ from tools.area_attack import (
     make_area_attack_result_record,
 )
 from tools.headless_runtime import HeadlessScenarioRuntime
-from tools.runtime_state import Position
+from tools.runtime_state import Position, Region
 from tools.validate_maps import FieldTypeGrid
 from tools.unit_movement_stats import resolve_unit_info
 from tools.pilot_info import resolve_pilot_info
@@ -557,6 +557,104 @@ class AreaAttackRuntimeTests(unittest.TestCase):
             runtime.produce_arch_thunder_attack_results(grid, {})
 
         self.assertEqual(runtime.state.stage.area_attack_results, [])
+
+    def test_native_area_attack_orders_arch_thunder_results_resources_and_finish_turn_without_battle(self):
+        runtime = HeadlessScenarioRuntime()
+        attacker = runtime._unit("Tianerx Optimus")
+        attacker.weapon_info_set = "tianerx_optimus"
+        attacker.num_weapons = 6
+        attacker.ammo = (-1, -1, -1, -1, -1, 2)
+        attacker.attack_adjust = 0
+        attacker.cell_position = Position(0, 0)
+        attacker.pilot_name = "Tiana"
+        resolve_unit_info(attacker)
+
+        pilot = runtime._pilot("Tiana")
+        resolve_pilot_info(pilot)
+        pilot.unit_name = attacker.name
+        pilot.level = 11
+        pilot.experience = 0
+        pilot.will_power = 113
+        pilot.will_power_change = 0
+        pilot.faction = 0
+        pilot.player_controlled = True
+        pilot.pilot_id = 2
+        attacker.current_energy = calculate_max_energy(runtime.state, attacker.name)
+
+        stage = runtime.state.stage
+        stage.active_unit = attacker.name
+        stage.focus_cell = Position(1, 1)
+        stage.live_units[:] = [attacker.name]
+        stage.active_weapon = None
+        stage.did_attack = False
+        stage.attack_area = Region(0, 0, 3, 3)
+        stage.turn_finished_condition_signaled = False
+        stage.is_game_over = False
+
+        grid = FieldTypeGrid(
+            path="<native-area-attack-test>",
+            width=1,
+            height=1,
+            field_types=(1,),
+        )
+        energy_before = attacker.current_energy
+
+        area_report = runtime.area_attack(grid, {})
+
+        self.assertEqual(area_report.active_unit_name, attacker.name)
+        self.assertEqual(area_report.pilot_name, pilot.name)
+        self.assertTrue(area_report.player_controlled)
+        self.assertFalse(area_report.player_pilot_save_requested)
+        self.assertEqual(area_report.weapon_index, 5)
+        self.assertEqual(area_report.area_weapon_id, 0)
+        self.assertEqual(area_report.producer.targets, ())
+        self.assertEqual(area_report.resources.weapon_name, "Arch Thunder")
+        self.assertEqual(area_report.resources.energy_cost, 150)
+        self.assertEqual(area_report.resources.energy_before, energy_before)
+        self.assertEqual(area_report.resources.energy_after, max(0, energy_before - 150))
+        self.assertEqual(area_report.resources.ammo_before, 2)
+        self.assertEqual(area_report.resources.ammo_after, 1)
+        self.assertEqual(area_report.resources.will_power_change_delta, -15)
+        self.assertEqual(attacker.ammo[5], 1)
+        self.assertEqual(attacker.current_energy, max(0, energy_before - 150))
+        self.assertEqual(pilot.will_power_change, -15)
+        self.assertTrue(stage.area_attack_resources_consumed)
+        self.assertEqual(stage.area_attack_resource_unit, attacker.name)
+        self.assertEqual(stage.area_attack_resource_weapon, 5)
+        self.assertEqual(stage.active_weapon, 5)
+        self.assertTrue(stage.did_attack)
+        self.assertIsNone(stage.attack_area)
+        self.assertTrue(stage.turn_finished_condition_signaled)
+        self.assertEqual(stage.area_attack_results, [])
+
+        event_types = [event["type"] for event in runtime.state.scene_events]
+        produced_index = event_types.index("arch_thunder_attack_results_produced")
+        resource_index = event_types.index("area_attack_weapon_resources_consumed")
+        did_attack_index = event_types.index("area_attack_did_attack_set")
+        signal_index = event_types.index("turn_finished_condition_signaled")
+        self.assertLess(produced_index, resource_index)
+        self.assertLess(resource_index, did_attack_index)
+        self.assertLess(did_attack_index, signal_index)
+
+        document = parse_scenario(
+            "<begin 1>\\n<end 1>\\n",
+            "native-area-attack-turn.txt",
+        )
+        finish_report = runtime.finish_turn_combat_branch(document)
+
+        self.assertIsNotNone(finish_report)
+        self.assertTrue(finish_report.resource_costs_verified)
+        self.assertIsNone(finish_report.unsupported_reason)
+        self.assertIsNotNone(finish_report.area_attack_finish)
+        self.assertTrue(finish_report.area_attack_finish.completed)
+        self.assertEqual(finish_report.area_attack_finish.processed_targets, [])
+        self.assertIsNone(stage.battle, "native areaAttack does not use a Battle object")
+        self.assertFalse(stage.area_attack_resources_consumed)
+        self.assertIsNone(stage.area_attack_resource_unit)
+        self.assertIsNone(stage.area_attack_resource_weapon)
+        self.assertEqual(stage.area_attack_results, [])
+        self.assertEqual(pilot.will_power_change, 0)
+
 
 
 if __name__ == "__main__":
