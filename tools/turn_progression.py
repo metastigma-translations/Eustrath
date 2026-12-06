@@ -480,7 +480,7 @@ def select_finish_turn_combat_branch(
     When didAttack is false, GameStage skips its battle-finalization branch.
     Otherwise it sends activeUnit.isAreaWeapon:activeWeapon: area weapons go
     to finishAreaAttack; all other weapons send finishBattle to the active
-    Battle object. Only the Tianerx Optimus isAreaWeapon table is reconstructed.
+    Battle object. The Tianerx Optimus area selector and Arch Thunder caller are reconstructed.
     """
     did_attack = state.stage.did_attack
     if type(did_attack) is not bool:
@@ -510,12 +510,7 @@ def select_finish_turn_combat_branch(
             weapon_index=weapon_index,
             weapon_classification=classification,
             dispatch_selector="finishAreaAttack",
-            supported_here=False,
-            unsupported_reason=(
-                "finishAreaAttack requires the per-target native 0x30-byte "
-                "area-result dictionary; that result builder/consumer is not "
-                "yet connected to the headless runtime"
-            ),
+            supported_here=True,
         )
 
     return FinishTurnCombatBranchReport(
