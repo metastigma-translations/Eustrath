@@ -108,7 +108,7 @@ class AreaAttackRuntimeTests(unittest.TestCase):
             ["attacked"],
         )
         self.assertEqual(
-            [x["trigger_index"] for x in report.will_adjustment.applications],
+            [x.trigger_index for x in report.will_adjustment.applications],
             [1, 5],
         )
         self.assertEqual(runtime.state.stage.live_units, [
@@ -144,7 +144,7 @@ class AreaAttackRuntimeTests(unittest.TestCase):
             ["missed"],
         )
         self.assertEqual(
-            [x["trigger_index"] for x in report.will_adjustment.applications],
+            [x.trigger_index for x in report.will_adjustment.applications],
             [0, 3],
         )
 
