@@ -4,6 +4,8 @@ from tools.combat_calculation import (
     effective_pp_against_pilot,
     elemental_adjust_for_weapon,
     weapon_info_against_unit,
+    area_weapon_range,
+    AREA_WEAPON_DISTANCE_SCALING,
     calculate_attack_with_weapon,
     arch_thunder_ranges,
     arch_thunder_manhattan_distance,
@@ -12,7 +14,7 @@ from tools.combat_calculation import (
 )
 from tools.runtime_state import PilotAbility, PilotState, Position, RuntimeState, UnitState
 from tools.unit_info import UNIT_INFOS, find_unit_info_for_instance_name
-from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
+from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS, native_weapon_table_for_unit
 from tools.unit_movement_stats import resolve_unit_info
 from tools.validate_maps import FieldTypeGrid
 
@@ -91,6 +93,23 @@ class ElementalAdjustmentTests(unittest.TestCase):
         attacker.num_weapons = 5
         with self.assertRaises(ValueError):
             elemental_adjust_for_weapon(state, attacker.name, defender.name, 0)
+
+    def test_uses_static_weapon_table_for_non_optimus_attacker(self):
+        state = RuntimeState()
+        attacker = UnitState(name="Super Huben Draknir", unit_info_name="Super Huben Draknir")
+        resolve_unit_info(attacker)
+        state.units[attacker.name] = attacker
+        defender = UnitState(name="Inishiard", unit_info_name="Inishiard")
+        resolve_unit_info(defender)
+        state.units[defender.name] = defender
+
+        result = elemental_adjust_for_weapon(state, attacker.name, defender.name, 0)
+
+        self.assertEqual(result.defender_elemental_type, 0)
+        self.assertEqual(
+            result.adjustment,
+            native_weapon_table_for_unit(attacker)[0].values[9],
+        )
 
 
 
@@ -311,7 +330,112 @@ class DynamicWeaponInfoTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "cell position"):
             weapon_info_against_unit(state, attacker.name, defender.name, 5)
 
-    def test_other_weapon_tables_and_non_optimus_unitinfo_are_rejected(self):
+    def test_native_dynamic_weapon_copy_supports_other_static_tables(self):
+        state = RuntimeState()
+        attacker = UnitState(name="Tianerx", unit_info_name="Tianerx")
+        attacker.attack_adjust = 7
+        attacker.pilot_name = "Pilot B"
+        resolve_unit_info(attacker)
+        state.units[attacker.name] = attacker
+        state.pilots["Pilot B"] = PilotState(
+            name="Pilot B", ability=PilotAbility(), level=11,
+            pp_levels=(0,) * 15, pp_flags=(0,) * 15,
+        )
+        result = weapon_info_against_unit(state, attacker.name, None, 0)
+        self.assertEqual(result.attack_power, 1000 + 7 + 110)
+        self.assertEqual(result.current_ammo, attacker.ammo[0])
+        self.assertEqual(result.range_value, 3)
+
+    def test_mechanical_unit_uses_half_pilot_level_for_weapon_power(self):
+        state = RuntimeState()
+        attacker = UnitState(name="Centurion Altered", unit_info_name="Centurion Altered")
+        attacker.pilot_name = "Pilot C"
+        resolve_unit_info(attacker)
+        state.units[attacker.name] = attacker
+        state.pilots["Pilot C"] = PilotState(
+            name="Pilot C", ability=PilotAbility(), level=11,
+            pp_levels=(0,) * 15, pp_flags=(0,) * 15,
+        )
+        result = weapon_info_against_unit(state, attacker.name, None, 0)
+        self.assertEqual(result.attack_power, 1600 + 50)
+        self.assertEqual(result.current_ammo, attacker.ammo[0])
+
+    def test_generic_area_weapon_copy_uses_native_distance_scaling_table(self):
+        self.assertEqual(
+            AREA_WEAPON_DISTANCE_SCALING,
+            (True, False, False, False, True, True, False, False),
+        )
+
+        def make_area_state(model, *, cell_position):
+            state = RuntimeState()
+            attacker = UnitState(name=model, unit_info_name=model)
+            attacker.cell_position = cell_position
+            attacker.pilot_name = "Pilot"
+            resolve_unit_info(attacker)
+            state.units[model] = attacker
+            state.pilots["Pilot"] = PilotState(
+                name="Pilot", ability=PilotAbility(), level=11,
+                will_power=100, pp_levels=(0,) * 15, pp_flags=(0,) * 15,
+            )
+            defender = UnitState(
+                name="Target", unit_info_name="Inishiard",
+                cell_position=Position(3, 0),
+            )
+            resolve_unit_info(defender)
+            state.units[defender.name] = defender
+            return state, attacker, defender
+
+        # areaWeaponId 1 is not distance-scaled and does not need positions.
+        state, attacker, defender = make_area_state(
+            "Super Huben Draknir", cell_position=None
+        )
+        defender.cell_position = None
+        unscaled = weapon_info_against_unit(state, attacker.name, defender.name, 5)
+        self.assertEqual(unscaled.attack_power, 1200 + 110)
+
+        # areaWeaponId 4 uses areaWeaponRange = willPower / 25.
+        state, attacker, _ = make_area_state("Legnus", cell_position=Position(0, 0))
+        self.assertEqual(area_weapon_range(state, attacker.name), 4)
+        scaled_4 = weapon_info_against_unit(state, attacker.name, "Target", 5)
+        self.assertEqual(scaled_4.attack_power, (1000 + 110) * (5 - 3) // 5)
+
+        # areaWeaponId 5 has a fixed areaWeaponRange of 256.
+        state, attacker, _ = make_area_state(
+            "Legnus Optimus", cell_position=Position(0, 0)
+        )
+        self.assertEqual(area_weapon_range(state, attacker.name), 256)
+        scaled_5 = weapon_info_against_unit(state, attacker.name, "Target", 5)
+        self.assertEqual(scaled_5.attack_power, (1000 + 110) * (257 - 3) // 257)
+
+    def test_remaining_generic_area_ids_keep_base_power_and_area_ranges(self):
+        cases = (
+            ("Ignar Trakhis", 2, 4),
+            ("Ignar Trakhis Optimus", 3, 4),
+            ("Celtakroth", 6, 10),
+            ("Hekanticlus", 7, 10),
+        )
+        for model, area_id, expected_range in cases:
+            with self.subTest(model=model, area_id=area_id):
+                state = RuntimeState()
+                attacker = UnitState(name=model, unit_info_name=model)
+                attacker.pilot_name = "Pilot"
+                resolve_unit_info(attacker)
+                state.units[model] = attacker
+                state.pilots["Pilot"] = PilotState(
+                    name="Pilot", ability=PilotAbility(), level=11,
+                    will_power=100, pp_levels=(0,) * 15, pp_flags=(0,) * 15,
+                )
+                defender = UnitState(name="Target", unit_info_name="Inishiard")
+                resolve_unit_info(defender)
+                state.units[defender.name] = defender
+                index = attacker.num_weapons - 1
+                result = weapon_info_against_unit(state, model, defender.name, index)
+                static = native_weapon_table_for_unit(attacker)[index]
+                self.assertEqual(static.values[2], area_id)
+                self.assertEqual(area_weapon_range(state, model), expected_range)
+                self.assertEqual(result.attack_power, static.values[0] + 110)
+
+    def test_unknown_weapon_table_and_mismatched_unitinfo_fail_closed(self):
         state, attacker = self.make_state()
         attacker.weapon_info_set = None
         with self.assertRaises(ValueError):
