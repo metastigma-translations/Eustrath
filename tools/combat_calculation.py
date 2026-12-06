@@ -841,14 +841,14 @@ AREA_WEAPON_DISTANCE_SCALING: tuple[bool, ...] = (
 def area_weapon_range(state: RuntimeState, attacker_unit_name: str) -> int:
     """Mirror Unit.areaWeaponRange (ARMv7 IMP 0xe9c5, Thumb 0xe9c4).
 
-    The native switch reads the final WeaponInfo record's areaWeaponId:
+    The native TBB switch reads the final WeaponInfo record's areaWeaponId:
       0 -> archThunderAimRange + archThunderAttackRange
-      1 -> same two getters, which both return zero for nonzero area IDs
-      2, 3 -> trunc(willPower / 5)
-      4 -> trunc(willPower / 20)
+      1 -> trunc(willPower / 20)
+      2, 3 -> trunc(willPower / 6)
+      4 -> trunc(willPower / 25)
       5 -> 256
-      6 -> 10
-      7 -> trunc((willPower + 10) / 10)
+      6 -> trunc(willPower / 10)
+      7 -> 10
 
     Nil Pilot messaging yields willPower zero; an unresolved non-nil Pilot
     remains an error. A Unit with no final area weapon returns zero.
@@ -872,13 +872,9 @@ def area_weapon_range(state: RuntimeState, attacker_unit_name: str) -> int:
         return 0
     if area_id == 0:
         return arch_thunder_ranges(state, attacker_unit_name).aim_plus_attack_range
-    if area_id == 1:
-        # The switch sends both Arch Thunder getters; those getters return zero
-        # unless this Unit's final WeaponInfo areaWeaponId is exactly zero.
-        return 0
     if area_id == 5:
         return 256
-    if area_id == 6:
+    if area_id == 7:
         return 10
 
     will_power = 0
@@ -892,12 +888,14 @@ def area_weapon_range(state: RuntimeState, attacker_unit_name: str) -> int:
             pilot.will_power, f"{pilot.name}.will_power"
         )
 
-    if area_id in (2, 3):
-        return _trunc_div(will_power, 5)
-    if area_id == 4:
+    if area_id == 1:
         return _trunc_div(will_power, 20)
-    if area_id == 7:
-        return _trunc_div(_signed_int32(will_power + 10), 10)
+    if area_id in (2, 3):
+        return _trunc_div(will_power, 6)
+    if area_id == 4:
+        return _trunc_div(will_power, 25)
+    if area_id == 6:
+        return _trunc_div(will_power, 10)
     return 0
 
 
