@@ -2377,7 +2377,6 @@ class HeadlessScenarioRuntime:
         return report
 
     def execute_event_attack_command(
-    def execute_event_attack_command(
         self,
         document: ScenarioDocument,
         attacker_unit_name: str,
