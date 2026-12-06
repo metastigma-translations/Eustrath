@@ -84,7 +84,7 @@ def decode_area_attack_result_record(
         raise ValueError("native area AttackResult data must be exactly 0x30 bytes")
     (
         damage, hp, experience, level,
-        hit, critical, destroyed, _padding,
+        hit, critical, destroyed,
         word_0x14, word_0x18, word_0x1c, word_0x20,
         word_0x24, word_0x28, word_0x2c,
     ) = _AREA_RESULT.unpack(payload)
