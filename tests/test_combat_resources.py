@@ -145,7 +145,7 @@ class GenericNativeWeaponTableTests(unittest.TestCase):
         self.assertEqual(classification.native_area_marker, 0)
 
     def test_area_weapon_id_seven_is_loaded_but_shape_factory_still_returns_nil(self):
-        state, unit = self.make_unit_state("Celtakroth")
+        state, unit = self.make_unit_state("Hekanticlus")
         selection = unit_area_weapon_selection(state, unit.name)
         self.assertEqual(selection.area_weapon_id, 7)
         self.assertEqual(selection.weapon_name, "Hecatomb")
