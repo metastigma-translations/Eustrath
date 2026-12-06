@@ -642,15 +642,15 @@ class FinishTurnCombatBranchSelectionTests(unittest.TestCase):
         self.assertEqual(report.weapon_classification.weapon_name, "Thunder Pulse")
         self.assertFalse(report.weapon_classification.is_area_weapon)
 
-    def test_arch_thunder_selects_area_finish_but_stays_fail_closed(self):
+    def test_arch_thunder_selects_reconstructed_area_finish_branch(self):
         from tools.turn_progression import select_finish_turn_combat_branch
 
         state, unit = self.make_state(weapon_index=5)
         report = select_finish_turn_combat_branch(state)
 
         self.assertEqual(report.dispatch_selector, "finishAreaAttack")
-        self.assertFalse(report.supported_here)
-        self.assertIn("0x30-byte", report.unsupported_reason)
+        self.assertTrue(report.supported_here)
+        self.assertIsNone(report.unsupported_reason)
         self.assertTrue(report.weapon_classification.is_area_weapon)
 
     def test_attacking_unit_without_verified_weapon_table_fails_closed(self):
