@@ -535,7 +535,23 @@ The native caller sequence is now composed for the extracted ordinary Tianerx Op
 5. Battle.battleSceneFinished applies primary and optional reverse results to live HP / Pilot state and signals turnFinishedCondition.
 6. After that signal, GameStage.finishTurn checks didAttack. For an attack turn, it tests activeUnit.isAreaWeapon:activeWeapon: an ordinary weapon selects finishBattle; an area weapon selects finishAreaAttack. HeadlessScenarioRuntime.finish_turn_combat_branch(...) now executes the existing finish_battle(document) composition for a non-event ordinary attack after the primary resource step, and also requires reverse resource use when a counter result is present.
 
-Unit.isAreaWeapon: reads the signed WeaponInfo word at +0x08 and returns true when it is zero. In the extracted six-entry Tianerx Optimus table, only Arch Thunder (index 5) satisfies that predicate. The headless branch selector identifies it as finishAreaAttack but deliberately stops there: the native per-target 0x30-byte area-result dictionary, Arch Thunder aim-point/range calculation, and processAreaAttackResult: / finishAreaAttack aggregation are not yet reconstructed. Other weapon tables are also unsupported.
+Unit.isAreaWeapon: reads the signed WeaponInfo word at +0x08 and returns true when it is zero. In the extracted six-entry Tianerx Optimus table, only Arch Thunder (index 5) satisfies that predicate. The headless branch selector identifies it as finishAreaAttack but deliberately stops there: the Arch Thunder range, live-target selection, and target-distance attenuation are now reconstructed as isolated helpers, while the native per-target 0x30-byte area-result dictionary and processAreaAttackResult: / finishAreaAttack aggregation are still not reconstructed. Other weapon tables are also unsupported.
 
 This composition is still not the scenario #attack interpreter path. It exposes and tests the native caller edges for the ordinary primary / counter sequence, but player scripting, AI target selection, actual UI and blocking waits, scenario-level battle setup, and the complete area-weapon path remain open.
 
+
+
+### Arch Thunder area-attack calculation leaves (not yet composed)
+
+The original ARMv7 binary confirms these separate leaves:
+
+- `Unit.archThunderAttackRange` at `0xea94`: for `areaWeaponId == 0`, return signed integer truncation toward zero of `(Pilot.willPower + 10) / 30`; otherwise return zero.
+- `Unit.archThunderAimRange` at `0xead8`: for `areaWeaponId == 0`, return signed integer truncation toward zero of `Pilot.willPower / 48`; otherwise return zero. Both getters read the current `Pilot.willPower` directly, not the pending `willPowerChange`. A nil Pilot therefore yields zero through native Objective-C nil-message behavior.
+- `Unit.areaWeaponRange` at `0xe9c4`: Arch Thunder's `areaWeaponId == 0` case returns `archThunderAimRange + archThunderAttackRange`.
+- `_DLDistance` at `0x34278` computes Manhattan distance, `abs(dx) + abs(dy)`, not Euclidean distance.
+- `GameStage.archThunderAttack` at `0x1e03c` stores the chosen `focusCell` as the shared Arch Thunder aim point, then walks `liveUnits` in current order. It excludes the attacker and selects every remaining live Unit whose Manhattan distance from the aim point is less than or equal to `archThunderAttackRange`. No faction filter is present in this selector loop.
+- The area-weapon branch of `Unit.weaponInfo:againstUnit:` at `0x10ee4` scales the dynamic attack-power word by `(attackRange + 1 - distance) / (attackRange + 1)`, using signed 32-bit multiplication and signed integer division truncated toward zero.
+
+The isolated headless leaves are `arch_thunder_ranges(...)`, `arch_thunder_manhattan_distance(...)`, `select_arch_thunder_targets(...)`, and `arch_thunder_damage_power_for_distance(...)` in `tools/combat_calculation.py`. Nine focused tests cover the range formula, nil-Pilot behavior, exclusion of pending Will, Manhattan geometry, live-unit order/faction-neutral selection, and integer attenuation.
+
+These helpers do **not** make Arch Thunder playable or alter the existing `weapon_info_against_unit(...)` / battle-result path. They do not construct the native per-target 0x30-byte result record, call `processAreaAttackResult:`, aggregate `finishAreaAttack`, apply target HP/resources/Will/events, or connect scenario `#attack`. `finish_turn_combat_branch(...)` therefore remains fail-closed for Arch Thunder.
