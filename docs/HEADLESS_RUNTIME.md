@@ -232,6 +232,28 @@ The returned native fields are preserved:
 
 `tools/combat_calculation.py` exposes `calculate_attack_with_weapon(...)` against the attacker's resolved native WeaponInfo table (all 43 UnitInfo IDs). `attack_result_with_weapon(...)` composes the hit roll, critical result, projected HP and EXP record for those tables; it remains a pure result builder and does not mutate live HP, resources, Pilot EXP or event queues. The ordinary scripted event-movement/Battle route is still limited to Tianerx Optimus weapons 0..4. Generic event-area commands use this shared AttackResult builder and their separate direct HP/kill consumer, not `Battle.applyAttackResult:`.
 
+### Native per-weapon attack expectation: `attackExpectationWithWeapon:againstUnit:isCounter:`
+
+The native method begins at ARMv7 IMP `0x28885`. It calls the existing `calculationWithWeapon:againstUnit:` path (ordinary calculation sentinel `counterWeapon=-1`) and derives a binary64 expectation value from the normal-damage and hit-chance words.
+
+The three accuracy getters use the same four-row signed-int table at VA `0x6b908`, indexed by the attacking Unit's `attackType`. Each row is `(excellentAccuracy, goodAccuracy, poorAccuracy)`:
+- attackType 0: (95, 90, 50)
+- attackType 1: (90, 80, 40)
+- attackType 2: (85, 70, 30)
+- attackType 3: (70, 50, 15)
+
+The native score formula is:
+1. Start with `normalDamage` and the calculated hit chance.
+2. If `defender.hp <= normalDamage`, classify the attack as lethal: add the attacker's `maxHP` to normal damage; multiply that combined value by 10 when `isCounter == NO`, otherwise leave it at ×1; and double the hit chance.
+3. Choose an accuracy weight from the attacker's attackType profile: 1.5 when hit chance is at least excellentAccuracy, 1.2 when at least goodAccuracy, 1.0 when at least poorAccuracy, otherwise 0.5.
+4. Calculate `(weightedHitChance × accuracyWeight) × damageValue` in binary64, preserving the native floating-point operation order.
+
+`tools/combat_calculation.py` now exposes `unit_attack_accuracy_thresholds(...)`, `unit_attack_accuracy_expectation_multiplier(...)`, and `attack_expectation_with_weapon(...)`. The helper is a pure per-weapon scorer: it reuses `calculate_attack_with_weapon(..., counter_weapon=-1)`, includes the lethal-hit reward and the counter/non-counter distinction, and does not change HP, ammo, EN, Will or stage state. Five tests cover all four accuracy profiles, the four multiplier bands, nonlethal score, the tenfold non-counter lethal reward, the counter lethal reward and invalid inputs.
+
+This reconstructs the inner per-target score called by `Map.battleExpectationOfUnit:atPosition:moved:`; it does **not** yet reconstruct the Map-level sweep. That method still needs its liveUnits enemy scan, `weaponForAttackAgainst:hasMoved:isCounter:` selection for both sides, attackType-dependent attacker-vs-counter score combination, strict best-target update and restoration/iteration over candidate positions. Consequently the PP9/PP10/PP12 headless sequence still receives the actual `Map.battleExpectation:` result from an injected evaluator; it is not yet a complete AI expectation scorer.
+
+Paired CI on code/test head `fa8db4843552d32b5671ec0641b7011b2afcb3c2`: push [#1297](https://github.com/metastigma-translations/Eustrath/actions/runs/47671884858) and pull_request [#1298](https://github.com/metastigma-translations/Eustrath/actions/runs/47671890034) both passed **604 tests** and `python -m compileall -q tools tests`.
+
 ### Native AttackResult consumer: `attackResultAgainstUnit:withWeapon:calculation:`
 
 The native method begins at ARMv7 `0x2791c`. It zero-initializes a 0x30-byte AttackResult, copies the seven words of the 0x1c-byte AttackCalculation into offsets `+0x14..+0x2c`, then calls `rollCriticalWithWeapon:againstUnit:`:
@@ -553,14 +575,14 @@ The original ARMv7 has a separate `Pilot.tempPPFlag` byte array; it is not the o
 - `Pilot.cancelTempActPP:` (IMP `0xb7c1` / Thumb `0xb7c0`) checks the temporary flag and, if set, clears both corresponding flags. It leaves Will and PP levels untouched.
 - `GameStage.unit:mayUsePP:minWill:expectation:` (IMP `0x1d981` / Thumb `0x1d980`) reads the Unit's Pilot, checks `canUsePP:`, then requires current Will strictly greater than `minWill`. It enables temporary PP, evaluates the candidate `Map.battleExpectation:`, cancels the temporary state, and compares the returned binary64 score against the current expectation. Only a strictly greater score causes a permanent `Pilot.activatePP:` and replacement of the caller's full expectation struct.
 
-The native expectation struct's Objective-C encoding is `{?=di{?=ii}@i}` (28 bytes): the runtime interprets the leading binary64 score and preserves the remaining 20 bytes as opaque payload. `NativeBattleExpectation.to_native_bytes()` / `from_native_bytes()` round-trip the entire structure without guessing meanings for its remaining fields.
+The native expectation struct's Objective-C encoding is `{?=di{?=ii}@i}` (28 bytes): the runtime interprets the leading binary64 score and preserves the remaining 20 bytes as opaque payload. `NativeBattleExpectation.to_native_bytes()` / `from_native_bytes()` round-trip the entire structure without guessing meanings for its remaining fields. The inner per-target `Unit.attackExpectationWithWeapon:againstUnit:isCounter:` score is now reconstructed as a separate pure combat leaf; the enclosing Map live-unit scan, weapon-choice algorithm and position-candidate reduction are still not composed, so the complete Map expectation scorer remains injected.
 
 `tools/ai_expectation.py` implements this exact PP-probe / cancel / strict-improvement / real-activation sequence through `try_activate_pp_for_better_expectation(...)`. The first defensive PP priority block in `GameStage.runNonPlayerTurn` is also represented in native order by `evaluate_native_defensive_pp_sequence(...)`:
 1. PP9, minimum Will 110. If it improves the expectation, skip the next two probes.
 2. Otherwise PP10, minimum Will 110.
 3. Then PP12, minimum Will 125. Its candidate is compared with the expectation left by PP10, including a real PP10 activation if that improved the score.
 
-`HeadlessScenarioRuntime.try_non_player_turn_pp_for_better_expectation(...)` and `try_non_player_turn_defensive_pp_sequence(...)` expose these leaves. The initial and candidate expectation calculations are supplied by an evaluator: the native `Map.battleExpectation:` / `Map.battleExpectationOfUnit:atPosition:moved:` scorer has **not** yet been reconstructed. Thus this recovers the PP activation/cancellation contract and the PP9/10/12 thresholds/order, but does not claim that the defensive expectation policy is fully connected to the live AI callback.
+`HeadlessScenarioRuntime.try_non_player_turn_pp_for_better_expectation(...)` and `try_non_player_turn_defensive_pp_sequence(...)` expose these leaves. The initial and candidate expectation calculations are supplied by an evaluator: the per-target `Unit.attackExpectationWithWeapon:againstUnit:isCounter:` score leaf is now reconstructed, but the enclosing `Map.battleExpectation:` / `Map.battleExpectationOfUnit:atPosition:moved:` sweep is not. It still needs native enemy enumeration, both-side weapon selection, attackType-dependent score combination and candidate-position reduction. Thus the PP activation/cancellation contract, PP9/10/12 thresholds/order and per-target scoring are available as separate leaves, but the defensive expectation policy is not connected to the live AI callback.
 
 Five tests in `tests/test_pilot_info.py` cover temporary PP flags and cancellation. Twelve tests in `tests/test_ai_expectation.py` cover the native 28-byte expectation record, the strict comparison, temporary-state cleanup including exception paths, real activation, and PP9/10/12 priority / score chaining. Paired CI on code/test head `ed01bf4564b6dd7e1378110cc91c59dfcc1be850`: push [#1281](https://github.com/metastigma-translations/Eustrath/actions/runs/47671041662) and pull_request [#1282](https://github.com/metastigma-translations/Eustrath/actions/runs/47671050037) both passed **599 tests** and `python -m compileall -q tools tests`.
 
