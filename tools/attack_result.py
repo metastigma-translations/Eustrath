@@ -544,6 +544,7 @@ def attack_result_with_weapon(
     hit_die_roll: int,
     critical_die_roll: int | None = None,
     counter_weapon: int = -1,
+    aim_point: Position | None = None,
 ) -> AttackResult:
     """Mirror the verified ordinary path of attackResultWithWeapon:againstUnit:counterWeapon:.
 
@@ -553,10 +554,11 @@ def attack_result_with_weapon(
     AttackResult consumer, then applies the native target-dependent EXP award
     and Pilot.levelAfterExperience: projection.
 
-    Hit and critical rolls are injected for deterministic testing. The helper
-    remains limited to Tianerx Optimus weapons 0..4 and counterWeapon -1/-2/-3.
-    It does not mutate Unit HP, Unit ammo/EN, Pilot experience/level, or stage
-    kill-event queues.
+    Hit and critical rolls are injected for deterministic testing. It supports
+    the five ordinary Tianerx Optimus weapons and Arch Thunder when the native
+    class-global aim point is known; Arch Thunder's dedicated wrapper always
+    uses counterWeapon -1. It does not mutate Unit HP, Unit ammo/EN, Pilot
+    experience/level, or stage kill-event queues.
     """
     if counter_weapon not in (-1, -2, -3):
         raise ValueError("only native counterWeapon values -1, -2, and -3 are reconstructed")
@@ -567,6 +569,7 @@ def attack_result_with_weapon(
         weapon_index,
         field_grid,
         counter_weapon=counter_weapon,
+        aim_point=aim_point,
     )
     hit_roll = roll_attack_hit(calculation, hit_die_roll)
     copied_tail = dict(
@@ -608,6 +611,46 @@ def attack_result_with_weapon(
     )
     return result
 
+
+
+def area_attack_result_with_weapon(
+    state: RuntimeState,
+    attacker_unit_name: str,
+    defender_unit_name: str,
+    weapon_index: int,
+    field_grid: FieldTypeGrid,
+    *,
+    hit_die_roll: int,
+    critical_die_roll: int | None = None,
+    aim_point: Position | None = None,
+) -> AttackResult:
+    """Mirror Unit(Battle).areaAttackResultWithWeapon:againstUnit: (0x2885c).
+
+    The native wrapper is intentionally thin: it forwards the weapon index
+    and target Unit to attackResultWithWeapon:againstUnit:counterWeapon: with
+    counterWeapon fixed to -1. WeaponInfo +0x08 == 0 routes Arch Thunder
+    through its class-global aim-point / target-cell attenuation branch.
+    """
+    if (
+        isinstance(weapon_index, bool)
+        or not isinstance(weapon_index, int)
+        or weapon_index != 5
+    ):
+        raise ValueError("only the extracted Tianerx Optimus Arch Thunder area entry is supported")
+    weapon = OPTIMUS_TIANERX_WEAPONS[weapon_index]
+    if not weapon.is_area_weapon or weapon.values[2] != 0:
+        raise ValueError("weapon entry is not the reconstructed Arch Thunder area weapon")
+    return attack_result_with_weapon(
+        state,
+        attacker_unit_name,
+        defender_unit_name,
+        weapon_index,
+        field_grid,
+        hit_die_roll=hit_die_roll,
+        critical_die_roll=critical_die_roll,
+        counter_weapon=-1,
+        aim_point=aim_point,
+    )
 
 
 @dataclass(frozen=True)
