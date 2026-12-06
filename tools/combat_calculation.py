@@ -799,9 +799,9 @@ def arch_thunder_ranges(
         )
 
     # The ARM multiply-high constants implement signed division with
-    # truncation toward zero: (willPower + 10) / 30 and willPower / 20.
+    # truncation toward zero: (willPower + 10) / 30 and willPower / 48.
     attack_range = _trunc_div(_signed_int32(will_power + 10), 30)
-    aim_range = _trunc_div(will_power, 20)
+    aim_range = _trunc_div(will_power, 48)
     area_range = _signed_int32(aim_range + attack_range)
     return ArchThunderRanges(
         attacker_unit_name=attacker_unit_name,
