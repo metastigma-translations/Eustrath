@@ -463,3 +463,102 @@ def select_ai_area_attack_aim_point(
         selected=best_gain > 1,
         candidate_points_tested=tested,
     )
+
+
+@dataclass(frozen=True)
+class NativeAIAreaAttackTarget:
+    """One live Unit included by the native non-event generic area enumerator."""
+
+    unit_name: str
+    distance_from_attacker: int
+
+
+@dataclass(frozen=True)
+class NativeAIAreaAttackTargetSelection:
+    """Ordered victims from genericAreaAttackByUnit:isEvent:NO."""
+
+    attacker_unit_name: str
+    area_weapon_id: int
+    area_class_name: str
+    attack_position: Position
+    aim_point: Position
+    reach: int
+    targets: tuple[NativeAIAreaAttackTarget, ...]
+
+
+def select_ai_area_attack_targets(
+    state,
+    aim_selection: NativeAIAreaAimSelection,
+) -> NativeAIAreaAttackTargetSelection:
+    """Select non-event generic area victims after the nil-target AI aim search.
+
+    Mirror genericAreaAttackByUnit:weapon:isEvent:damage: target enumeration:
+    snapshot GameStage.liveUnits, skip active Unit, test each remaining
+    cellPosition against the current AttackArea, and preserve the original
+    array order. No faction filter is applied. If the AI aim method did not
+    select a shape (best gain <= 1 or the liveUnits guard), the target list is
+    empty, but the outer area caller still performs its one resource step.
+    """
+    from tools.runtime_state import RuntimeState
+
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    if not isinstance(aim_selection, NativeAIAreaAimSelection):
+        raise ValueError("aim_selection must be a NativeAIAreaAimSelection")
+    attacker_name = aim_selection.attacker_unit_name
+    if state.stage.active_unit != attacker_name:
+        raise ValueError("generic AI area target scan requires attacker to be activeUnit")
+    attacker = state.units.get(attacker_name)
+    if attacker is None:
+        raise ValueError(f"active Unit {attacker_name!r} is not loaded")
+    origin = _position(aim_selection.attack_position, "attack_position")
+    aim = _position(aim_selection.aim_point, "aim_point")
+    reach = _int32(aim_selection.reach, "reach")
+    shape = resolve_mass_attack_area_shape(aim_selection.area_weapon_id)
+    if shape.class_name != aim_selection.area_class_name:
+        raise ValueError("AI area aim selection class does not match native areaWeaponId")
+    if not aim_selection.selected:
+        return NativeAIAreaAttackTargetSelection(
+            attacker_name,
+            aim_selection.area_weapon_id,
+            shape.class_name,
+            origin,
+            aim,
+            reach,
+            (),
+        )
+    live_units = tuple(state.stage.live_units)
+    if len(live_units) <= 3:
+        raise ValueError("selected AI area attack violates the native liveUnits.count > 3 guard")
+    if attacker_name not in live_units:
+        raise ValueError("active Unit is missing from GameStage.liveUnits")
+
+    targets: list[NativeAIAreaAttackTarget] = []
+    for unit_name in live_units:
+        if unit_name == attacker_name:
+            continue
+        unit = state.units.get(unit_name)
+        if unit is None or unit.cell_position is None:
+            raise ValueError(f"live Unit {unit_name!r} has unresolved cellPosition")
+        position = _position(unit.cell_position, f"{unit_name}.cellPosition")
+        if can_attack_cell(
+            aim_selection.area_weapon_id,
+            origin,
+            aim,
+            reach,
+            position,
+        ):
+            targets.append(NativeAIAreaAttackTarget(
+                unit_name=unit_name,
+                distance_from_attacker=_distance(origin, position),
+            ))
+
+    return NativeAIAreaAttackTargetSelection(
+        attacker_unit_name=attacker_name,
+        area_weapon_id=aim_selection.area_weapon_id,
+        area_class_name=shape.class_name,
+        attack_position=origin,
+        aim_point=aim,
+        reach=reach,
+        targets=tuple(targets),
+    )
