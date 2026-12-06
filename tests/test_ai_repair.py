@@ -329,6 +329,24 @@ class AIRepairSelectionTests(unittest.TestCase):
         self.assertEqual(result.destination, origin)
         self.assertEqual(result.destination_mobility, 1)
 
+    def test_unpiloted_active_unit_cannot_repair_another_pilot(self):
+        origin = Position(5, 5)
+        target = Position(3, 3)
+        state = self.make_state(
+            active_position=origin,
+            candidates=(("Legnus-1", target, 100, 1),),
+        )
+        state.units["Scout-AI"].pilot_name = None
+        mobility = self.make_map({(2, 3): 5}, start=origin)
+
+        result = select_ai_repair_action(
+            state,
+            mobility,
+            self.occupancy(origin, target),
+        )
+
+        self.assertIsNone(result)
+
     def test_unknown_non_nil_pilot_faction_fails_closed(self):
         origin = Position(5, 5)
         target = Position(3, 3)
