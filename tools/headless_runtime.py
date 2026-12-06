@@ -7,13 +7,13 @@ being silently ignored or guessed.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 try:
     from tools.runtime_state import RuntimeState, UnitState, PilotState, Position, AttackResult, BattleState, AreaAttackResultRecord
-    from tools.attack_result import apply_battle_scene_results, BattleSceneResultsApplication, adjusted_hp
+    from tools.attack_result import (apply_battle_scene_results, BattleSceneResultsApplication, adjusted_hp, PilotExperienceApplication, prepare_pilot_experience_gain, commit_pilot_experience_gain)
     from tools.attack_result import attack_result_with_weapon
     from tools.scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
     from tools.scenario_semantics import build_scenario_plan, semantic_command
@@ -24,7 +24,7 @@ try:
     from tools.item_info import find_item_id, is_equipment_item
     from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
     from tools.combat_resources import WeaponResourceUse, use_weapon_resources
-    from tools.pilot_info import find_pilot_info, resolve_pilot_info, apply_battle_pilot_pp_usage, BattlePilotPPUsage
+    from tools.pilot_info import find_pilot_info, resolve_pilot_info, apply_battle_pilot_pp_usage, BattlePilotPPUsage, pilot_battle_pp_used
     from tools.battle_finish import (BattleFinishExperienceReport, BattleFinishWillReport, BattleWillSideAdjustment, apply_battle_finish_will_adjustments, prepare_battle_finish_experience, prepare_area_attack_will_adjustment, commit_area_attack_will_adjustment)
     from tools.unit_movement_stats import (
         calculate_max_energy, calculate_max_hp, calculate_unit_movement_stats,
@@ -38,7 +38,7 @@ try:
     from tools.turn_progression import (ActiveUnitSelectionReport, FinishTurnUnitEffects, TurnStartReport, TurnResultsFlushReport, FinishTurnCombatBranchReport, prepare_active_unit_turn, select_next_active_unit, select_finish_turn_combat_branch, wait_for_turn_finished_signal, apply_signaled_finish_turn_effects, flush_live_unit_will_power_changes, prepare_waiting_user_touch, mark_turn_results_shown, signal_user_touch, wait_for_user_touch_signal)
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from runtime_state import RuntimeState, UnitState, PilotState, Position, AttackResult, BattleState, AreaAttackResultRecord
-    from attack_result import apply_battle_scene_results, BattleSceneResultsApplication, adjusted_hp
+    from attack_result import (apply_battle_scene_results, BattleSceneResultsApplication, adjusted_hp, PilotExperienceApplication, prepare_pilot_experience_gain, commit_pilot_experience_gain)
     from attack_result import attack_result_with_weapon
     from scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
     from scenario_semantics import build_scenario_plan, semantic_command
@@ -49,7 +49,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from item_info import find_item_id, is_equipment_item
     from weapon_info import OPTIMUS_TIANERX_WEAPONS
     from combat_resources import WeaponResourceUse, use_weapon_resources
-    from pilot_info import find_pilot_info, resolve_pilot_info, apply_battle_pilot_pp_usage, BattlePilotPPUsage
+    from pilot_info import find_pilot_info, resolve_pilot_info, apply_battle_pilot_pp_usage, BattlePilotPPUsage, pilot_battle_pp_used
     from battle_finish import (BattleFinishExperienceReport, BattleFinishWillReport, BattleWillSideAdjustment, apply_battle_finish_will_adjustments, prepare_battle_finish_experience, prepare_area_attack_will_adjustment, commit_area_attack_will_adjustment)
     from unit_movement_stats import (
         calculate_max_energy, calculate_max_hp, calculate_unit_movement_stats,
@@ -297,6 +297,31 @@ class AreaAttackTargetReport:
     temporary_item_name: str | None
     temporary_item_added: bool
     will_adjustment: BattleWillSideAdjustment
+
+
+
+@dataclass
+class AreaAttackFinishReport:
+    """Effects and stop point of GameStage.finishAreaAttack."""
+
+    active_unit_name: str | None
+    active_pilot_name: str | None
+    processed_targets: list[AreaAttackTargetReport]
+    total_experience_before_pilot: int
+    experience_application: PilotExperienceApplication | None
+    will_power_change_before_clear: int | None
+    will_power_change_after_clear: int | None
+    pp_used_indices: tuple[int, ...]
+    stopped_for_game_over: bool
+    queue_cleared: bool
+    completed: bool
+    unsupported_reason: str | None = None
+
+    @property
+    def experience_gain_after_pp6(self) -> int | None:
+        if self.experience_application is None:
+            return None
+        return self.experience_application.gain_after_pp6
 
 @dataclass(frozen=True)
 class PrimaryBattleAttackReport:
@@ -1896,6 +1921,176 @@ class HeadlessScenarioRuntime:
             temporary_item_name=temporary_item_name,
             temporary_item_added=temporary_item_added,
             will_adjustment=will_adjustment,
+        )
+
+
+
+    @staticmethod
+    def _area_add_int32(left: int, right: int) -> int:
+        value = (left + right) & 0xFFFFFFFF
+        return value - 0x100000000 if value & 0x80000000 else value
+
+    def finish_area_attack(
+        self,
+        document: ScenarioDocument,
+    ) -> AreaAttackFinishReport:
+        """Mirror the native finishAreaAttack loop and final Pilot cleanup.
+
+        The function consumes the records previously queued by
+        areaAttackResult:withUnit:. For each record it calls
+        processAreaAttackResult:, adds the returned EXP word with ARM signed
+        32-bit wrap, then checks the already-resolved GameStage.isGameOver
+        state. An unknown game-over result is fail-closed before any record is
+        processed because this method cannot safely decide whether to continue.
+
+        After the enumeration (including a native game-over early stop), the
+        original clears only the active Unit Pilot's pending Will delta, calls
+        Pilot.addExperience: once with the aggregate, requests the experience
+        display for a player-controlled Pilot, calls Pilot.battlePPUsed, and
+        finally removes all areaAttackResults. The actual blocking/presentation
+        work remains represented as scene-event requests only.
+        """
+        records = list(self.state.stage.area_attack_results)
+        active_name = self.state.stage.active_unit
+        active_unit = self.state.units.get(active_name) if isinstance(active_name, str) else None
+        if records and active_unit is None:
+            raise ValueError("GameStage.activeUnit is required while area results are queued")
+        if records and not isinstance(self.state.stage.is_game_over, bool):
+            return AreaAttackFinishReport(
+                active_unit_name=active_name,
+                active_pilot_name=None if active_unit is None else active_unit.pilot_name,
+                processed_targets=[],
+                total_experience_before_pilot=0,
+                experience_application=None,
+                will_power_change_before_clear=None,
+                will_power_change_after_clear=None,
+                pp_used_indices=(),
+                stopped_for_game_over=False,
+                queue_cleared=False,
+                completed=False,
+                unsupported_reason=(
+                    "GameStage.isGameOver is unresolved; area records were left untouched"
+                ),
+            )
+
+        decoded_records = []
+        for record in records:
+            decoded = decode_area_attack_result_record(record)
+            if record.unit_name not in self.state.units:
+                raise ValueError(
+                    f"area-attack result target {record.unit_name!r} is not loaded"
+                )
+            decoded_records.append((record, decoded))
+
+        active_pilot = None
+        pilot_name = None
+        if active_unit is not None and active_unit.pilot_name is not None:
+            pilot_name = active_unit.pilot_name
+            active_pilot = self.state.pilots.get(pilot_name)
+            if active_pilot is None:
+                raise ValueError(
+                    f"active Unit {active_unit.name!r} references unloaded Pilot {pilot_name!r}"
+                )
+
+        # The native loop only stops after processing a record. If the
+        # resolved game-over value is already true, only the first entry can
+        # contribute EXP; otherwise the current list is consumed in order.
+        expected_count = min(1, len(records)) if records and self.state.stage.is_game_over else len(records)
+        expected_total = 0
+        for _record, decoded in decoded_records[:expected_count]:
+            expected_total = self._area_add_int32(expected_total, self._area_result_int32(
+                decoded.experience, "AttackResult.experience"
+            ))
+
+        experience_plan = prepare_pilot_experience_gain(
+            self.state, pilot_name, expected_total
+        )
+        pp_used_preview: tuple[int, ...] = ()
+        if active_pilot is not None:
+            # Preview on a dataclass copy so malformed PP state cannot leave
+            # partially processed area records behind.
+            pp_used_preview = pilot_battle_pp_used(replace(active_pilot))
+
+        target_reports: list[AreaAttackTargetReport] = []
+        total_experience = 0
+        stopped_for_game_over = False
+        for record, _decoded in decoded_records:
+            target_report = self.process_area_attack_result(document, record)
+            target_reports.append(target_report)
+            total_experience = self._area_add_int32(
+                total_experience, target_report.experience
+            )
+            if self.state.stage.is_game_over is True:
+                stopped_for_game_over = True
+                break
+            if self.state.stage.is_game_over is not False:
+                # The original checks after each processed result. If a
+                # callback left the condition unresolved, do not process more.
+                break
+
+        if total_experience != expected_total:
+            experience_plan = prepare_pilot_experience_gain(
+                self.state, pilot_name, total_experience
+            )
+
+        will_before = None
+        will_after = None
+        experience_application = None
+        pp_indices: tuple[int, ...] = ()
+        if active_pilot is not None:
+            will_before = self._area_result_int32(
+                active_pilot.will_power_change,
+                f"{active_pilot.name}.willPowerChange",
+            )
+            # Unit.clearWillPowerChange sends Pilot.clearWillPowerChange:
+            # it resets the pending field; it does not commit it to Will.
+            active_pilot.will_power_change = 0
+            will_after = active_pilot.will_power_change
+            experience_application = commit_pilot_experience_gain(
+                self.state, experience_plan
+            )
+            if active_pilot.player_controlled is True:
+                self.state.scene_events.append({
+                    "type": "area_attack_experience_display_requested",
+                    "method": "FieldMapScreen.setExperience:",
+                    "experience": experience_application.gain_after_pp6,
+                    "rendered": False,
+                })
+            elif active_pilot.player_controlled not in (False, None):
+                raise ValueError(
+                    f"Pilot {active_pilot.name!r}.player_controlled is not a Boolean"
+                )
+            pp_indices = pilot_battle_pp_used(active_pilot)
+            self.state.scene_events.append({
+                "type": "area_attack_pp_used",
+                "method": "battlePPUsed",
+                "pilot": active_pilot.name,
+                "cleared_indices": list(pp_indices),
+            })
+        else:
+            experience_application = commit_pilot_experience_gain(
+                self.state, experience_plan
+            )
+
+        self.state.stage.area_attack_results.clear()
+        self.state.scene_events.append({
+            "type": "area_attack_results_cleared",
+            "method": "removeAllObjects",
+            "count": len(records),
+            "processed_count": len(target_reports),
+        })
+        return AreaAttackFinishReport(
+            active_unit_name=active_name,
+            active_pilot_name=pilot_name,
+            processed_targets=target_reports,
+            total_experience_before_pilot=total_experience,
+            experience_application=experience_application,
+            will_power_change_before_clear=will_before,
+            will_power_change_after_clear=will_after,
+            pp_used_indices=pp_indices,
+            stopped_for_game_over=stopped_for_game_over,
+            queue_cleared=True,
+            completed=True,
         )
 
     @staticmethod
