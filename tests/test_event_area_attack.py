@@ -6,10 +6,11 @@ from tools.event_area_attack import (
     commit_event_area_target_hp_application,
     prepare_event_area_target_hp_application,
 )
-from tools.headless_runtime import HeadlessScenarioRuntime
-from tools.runtime_state import AttackResult
+from tools.headless_runtime import EventAttackRolls, HeadlessScenarioRuntime
+from tools.runtime_state import AttackResult, PilotAbility, Position
 from tools.scenario_parser import parse_scenario
 from tools.unit_movement_stats import calculate_max_hp
+from tools.validate_maps import FieldTypeGrid
 
 
 class EventAreaTargetHPTests(unittest.TestCase):
@@ -91,6 +92,196 @@ class EventAreaTargetHPTests(unittest.TestCase):
                 AttackResult(damage=10, hit=True, critical=False, destroyed=None),
             )
         self.assertEqual(target.current_hp, 100)
+
+
+class GenericEventAreaCommandTests(unittest.TestCase):
+    def make_runtime(self):
+        runtime = HeadlessScenarioRuntime()
+        attacker = runtime._unit("Legnus")
+        attacker.cell_position = Position(0, 0)
+        attacker.current_energy = 300
+        attacker.pilot_name = "Tiana"
+        pilot = runtime._pilot("Tiana")
+        pilot.unit_name = attacker.name
+        pilot.level = 10
+        pilot.experience = 0
+        pilot.will_power = 100
+        pilot.will_power_change = 0
+        pilot.ability = PilotAbility(
+            offense_power=120,
+            defense_power=80,
+            accuracy=100,
+            dexterity=90,
+            agility=100,
+            wave_power=100,
+            initial_will_power=100,
+            min_critical=0,
+            pilot_exp=100,
+        )
+
+        targets = []
+        for name, position in (
+            ("Inishiard", Position(2, 0)),
+            ("PyroKnight", Position(3, 0)),
+            ("HydroKnight", Position(4, 0)),
+            ("AeroKnight", Position(5, 5)),
+        ):
+            unit = runtime._unit(name)
+            unit.cell_position = position
+            unit.current_hp = 200
+            unit.min_hp = 0
+            targets.append(unit)
+
+        runtime.state.stage.live_units[:] = [
+            attacker.name, *(unit.name for unit in targets)
+        ]
+        grid = FieldTypeGrid(
+            path="<generic-area-test>",
+            width=6,
+            height=1,
+            field_types=(1, 1, 1, 1, 1, 1),
+        )
+        return runtime, attacker, pilot, targets, grid
+
+    @staticmethod
+    def rolls_for(targets):
+        return {
+            unit.name: EventAttackRolls(
+                hit_die_roll=0,
+                critical_die_roll=99,
+                force_destroy_die_roll=None,
+            )
+            for unit in targets
+        }
+
+    def test_generic_area_attack_builds_each_result_applies_hp_then_consumes_resources_once(self):
+        runtime, attacker, pilot, targets, grid = self.make_runtime()
+        before_energy = attacker.current_energy
+        before_ammo = attacker.ammo
+        document = parse_scenario("<begin 1>\n<end 1>\n", "generic-area-command.txt")
+
+        report = runtime.execute_generic_event_area_attack_command(
+            document,
+            attacker.name,
+            targets[0].name,
+            5,
+            100,
+            rolls_by_target=self.rolls_for(targets[:3]),
+            field_grid=grid,
+        )
+
+        self.assertEqual(report.area_weapon_id, 4)
+        self.assertEqual(report.area_class_name, "BigBangAttackArea")
+        self.assertEqual(report.area_reach, 5)
+        self.assertEqual(
+            report.target_selection.target_unit_names,
+            (targets[0].name, targets[1].name, targets[2].name),
+        )
+        self.assertEqual(
+            tuple(item.target_unit_name for item in report.target_reports),
+            report.target_selection.target_unit_names,
+        )
+        self.assertTrue(all(item.attack_result.hit for item in report.target_reports))
+        self.assertEqual(
+            tuple(target.current_hp for target in targets),
+            (100, 100, 100, 200),
+        )
+        self.assertFalse(report.battle_created)
+        self.assertTrue(report.waiting_for_user_touch)
+        self.assertIsNone(runtime.state.stage.battle)
+        self.assertTrue(runtime.state.stage.did_attack)
+        self.assertEqual(runtime.state.stage.active_weapon, 5)
+        self.assertTrue(runtime.state.stage.event_area_user_touch_pending)
+        used_weapon_events = [
+            event for event in runtime.state.scene_events
+            if event.get("method") == "Unit.usedWeapon:"
+        ]
+        self.assertEqual(len(used_weapon_events), 1)
+        self.assertEqual(used_weapon_events[0]["after_target_count"], 3)
+        self.assertEqual(used_weapon_events[0]["unit"], attacker.name)
+        self.assertEqual(attacker.ammo, before_ammo)
+        self.assertNotEqual(attacker.current_energy, before_energy)
+        self.assertEqual(report.resources.energy_after, attacker.current_energy)
+        hp_events = [
+            event for event in runtime.state.scene_events
+            if event.get("method") == "adjustHP:"
+        ]
+        self.assertEqual([event["unit"] for event in hp_events],
+                         [targets[0].name, targets[1].name, targets[2].name])
+        self.assertGreater(
+            runtime.state.scene_events.index(used_weapon_events[0]),
+            runtime.state.scene_events.index(hp_events[-1]),
+        )
+
+        runtime.signal_event_user_touch()
+        self.assertTrue(runtime.state.stage.user_touch_condition_signaled)
+        self.assertFalse(runtime.state.stage.event_area_user_touch_pending)
+        self.assertIsNone(runtime.state.stage.battle)
+
+    def test_missing_target_roll_fails_atomically_before_any_hp_or_resource_change(self):
+        runtime, attacker, _pilot, targets, grid = self.make_runtime()
+        before = (
+            tuple(unit.current_hp for unit in targets),
+            attacker.ammo,
+            attacker.current_energy,
+            list(runtime.state.scene_events),
+        )
+        document = parse_scenario("<begin 1>\n<end 1>\n", "generic-area-atomic.txt")
+
+        with self.assertRaisesRegex(ValueError, "must exactly match selected targets"):
+            runtime.execute_generic_event_area_attack_command(
+                document,
+                attacker.name,
+                targets[0].name,
+                5,
+                100,
+                rolls_by_target=self.rolls_for(targets[:2]),
+                field_grid=grid,
+            )
+
+        self.assertEqual(
+            (
+                tuple(unit.current_hp for unit in targets),
+                attacker.ammo,
+                attacker.current_energy,
+                runtime.state.scene_events,
+            ),
+            before,
+        )
+        self.assertIsNone(runtime.state.stage.battle)
+        self.assertFalse(runtime.state.stage.event_area_user_touch_pending)
+
+    def test_execute_section_routes_generic_area_weapon_to_per_target_rolls_not_event_battle(self):
+        runtime, attacker, _pilot, targets, grid = self.make_runtime()
+        runtime._load_current_map_grid = lambda: grid
+        document = parse_scenario(
+            "<begin 1>\n"
+            "#attack $unit(Legnus) $unit(Inishiard) $weapon(5) $hit(100)\n"
+            "<end 1>\n",
+            "generic-area-dispatch.txt",
+        )
+        line = next(
+            node.line for section in document.sections for node in section.nodes
+            if getattr(node, "name", None) == "attack"
+        )
+
+        report = runtime.execute_section(
+            document,
+            "1",
+            event_area_attack_rolls={
+                line: self.rolls_for(targets[:3]),
+            },
+        )
+
+        self.assertTrue(report.completed, report.diagnostics)
+        attack_records = [
+            record for record in report.executed if record.command == "attack"
+        ]
+        self.assertEqual(len(attack_records), 1)
+        self.assertEqual(attack_records[0].status, "executed")
+        self.assertIn("generic event-area attack ID 4", attack_records[0].detail)
+        self.assertIsNone(runtime.state.stage.battle)
+        self.assertEqual(tuple(unit.current_hp for unit in targets), (100, 100, 100, 200))
 
 
 class GenericEventAreaTargetRuntimeTests(unittest.TestCase):
