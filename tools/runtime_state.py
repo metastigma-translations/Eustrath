@@ -46,6 +46,9 @@ class PilotState:
     # Native activePPLevel:index = signed ppLevel[index] * ppFlag[index].
     pp_levels: tuple[int, ...] | None = field(default_factory=lambda: (0,) * 15)
     pp_flags: tuple[int, ...] | None = field(default_factory=lambda: (0,) * 15)
+    # Native Pilot.tempPPFlag is a separate 15-byte array. Temporary AI
+    # expectation checks set both this byte and ppFlag, then cancel them.
+    temp_pp_flags: tuple[int, ...] | None = field(default_factory=lambda: (0,) * 15)
     level: int | None = None
     experience: int | None = None
     will_power: int | None = None
