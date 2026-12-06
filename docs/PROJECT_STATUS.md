@@ -38,7 +38,7 @@ The Stage 2 estimate uses these functional work areas:
 | Scenario parsing, conditionals, event collection and dispatch | 15% | 90% | Verified grammar, predicates, collectors, queue, flush, and actions are implemented; some noun/predicate/value forms remain unsupported. |
 | Unit, pilot, item, stat, and scenario state transitions | 20% | 95% | Many verified state transitions and derived getters are tested; remaining attributes and stage-specific state are not complete. |
 | Map, terrain, mobility, and logical movement | 15% | 80% | Native field costs, occupancy, queue order, path decoding, `#move`, and `#place` are modeled; additional collision/terrain and full integration remain. |
-| Combat, AI, real time, full turn loop, win/lose evaluation | 25% | 27% | Ordinary Tianerx Optimus primary/counter combat and event-Battle path are composed. All 43 static WeaponInfo tables, dynamic WeaponInfo / AttackCalculation / AttackResult copies and generic resource getters are available. Arch Thunder ID0 is composed through the native active-turn area caller, 0x30-byte result queue and finishAreaAttack consumer. Generic scripted event-area IDs1–6 are composed through `execute_section` for non-nil opponents. Generic active-turn non-event IDs1–6 are now also composed through the AI nil-target aim search, ordered target fan-out, per-target 0x30-byte AttackResult queue, one post-loop `Unit.usedWeapon:`, turn-finished handoff and shared `finishAreaAttack` consumer. The actual `runNonPlayerTurn` callback, AI weapon/action decision policy, player scripting, real UI/animation/audio, blocking waits, broader victory/defeat conditions and a playable mission remain incomplete. The 27% work-area estimate is retained conservatively pending a broader functional re-score. |
+| Combat, AI, real time, full turn loop, win/lose evaluation | 25% | 27% | Ordinary Tianerx Optimus primary/counter combat and event-Battle path are composed. All 43 static WeaponInfo tables, dynamic WeaponInfo / AttackCalculation / AttackResult copies and generic resource getters are available. Arch Thunder ID0 is composed through the native active-turn area caller, 0x30-byte result queue and finishAreaAttack consumer. Generic scripted event-area IDs1–6 are composed through `execute_section` for non-nil opponents. Generic active-turn non-event IDs1–6 are now also composed through the AI nil-target aim search, ordered target fan-out, per-target 0x30-byte AttackResult queue, one post-loop `Unit.usedWeapon:`, turn-finished handoff and shared `finishAreaAttack` consumer. The PP activation prelude of `runNonPlayerTurn` is now reconstructed and callable: PP7 healing under Will/HP conditions, then attackType/movePattern-gated PP13/PP8 random activations, including `canUsePP:`, `ppDisabled:` and `activatePP:`. The rest of `runNonPlayerTurn` (repair selection, movement, target/weapon choice and attack/defend policy), `startPlayerTurn` / player scripting, real UI/animation/audio, blocking waits, broader victory/defeat conditions and a playable mission remain incomplete. The 27% work-area estimate is retained conservatively pending a broader functional re-score. |
 | Complete early-mission integration and deterministic replay | 15% | 0% | The Stage01 opening setup is verified, but a complete mission has not yet been executed headlessly from start to win/lose with deterministic regression coverage. |
 
 These are explicit engineering estimates, not measured percentages emitted by the software. Raise them only when behavior is implemented and supported by original-binary evidence, focused tests, and integrated scenario validation. Do not count a parser or helper as a finished subsystem when its native caller, required branches, or end-to-end integration are still missing.
@@ -225,3 +225,32 @@ After that signal, the existing `finish_turn_combat_branch(...)` recognizes the 
 Paired CI for HEAD `4877a1d8a90e3efac9548fd75511006fd1194020`: push run [#47655644722](https://github.com/metastigma-translations/Eustrath/actions/runs/47655644722) (**#1145**) and pull_request run [#47655650653](https://github.com/metastigma-translations/Eustrath/actions/runs/47655650653) (**#1146**) both succeeded with **542 tests** and `python -m compileall -q tools tests`. The current docs-only follow-up is validated on HEAD `ee9e8654aaf0f32e6c3eb3d4dde0a400d0818175` by push #1147 and pull_request #1148.
 
 Boundary: this composes the active-turn area action once selected, but does not execute `runNonPlayerTurn` or the AI's higher-level weapon choice / action policy. Player scripting, actual UI/animation/audio, blocking waits, broad victory/defeat evaluation and a complete playable mission remain outstanding. No weighted re-score: **36.3% overall** (Stage0 86%, Stage1 75%, Stage2 61.3%, Stage3 0%, Stage4 0%); Combat/AI work-area estimate remains 27% conservatively.
+
+
+## 2026-12-06 progress — verified runNonPlayerTurn PP activation prefix
+
+Reconstructed the initial Pilot PP activation portion of ARMv7 `GameStage.runNonPlayerTurn` and added the portable leaf implementations in `tools/pilot_info.py` / `tools/ai_turn.py`, exposed as `HeadlessScenarioRuntime.prepare_non_player_turn_pp_activations(random_nibbles=...)`.
+
+Verified native selectors and IMP / Thumb addresses:
+- `GameStage.runNonPlayerTurn`: IMP `0x1dc21`, Thumb `0x1dc20`.
+- `Pilot.activatePP:`: IMP `0xbe05`, Thumb `0xbe04`.
+- `Pilot.canUsePP:`: IMP `0xbf01`, Thumb `0xbf00`.
+- `Pilot.ppDisabled:`: IMP `0xbf4d`, Thumb `0xbf4c`.
+- `Pilot.adjustWillPower:`: IMP `0xcca5`, Thumb `0xcca4`.
+- `Unit.restoreByAbility:`: IMP `0xe82d`, Thumb `0xe82c`.
+- `Unit.repair:`: IMP `0xe871`, Thumb `0xe870`.
+- `Unit.isMaxHP`: IMP `0xf07d`, Thumb `0xf07c`.
+
+Recovered branch order:
+1. Repeated PP7 while `canUsePP:7`, Will >110 and current HP < ceil(maxHP/2). PP7 restores `maxHP * (ppLevel[7] + 1) / 10` through `restoreByAbility:` / `repair:`, then charges the PP7 ability cost directly from current Will without setting PP flag 7.
+2. Enter the offensive PP gate only when active Unit `attackType > 1` and `movePattern != 5`.
+3. PP13 requires Will >130 and `canUsePP:13`, then one random low nibble equal to 0.
+4. PP8 requires Will >120 and `canUsePP:8`, then one random low nibble less than `ppLevel[8]`. PP13 is evaluated first and its Will deduction affects PP8 eligibility.
+
+`Pilot.canUsePP:` checks current Will >49, positive PP level, then `ppDisabled:`. `ppDisabled:` special-cases PP7 as Unit.isMaxHP, PP11 as always enabled, and other PP slots by the current PP flag. `activatePP:` special-cases PP7 heal and PP11 no-effect, while ordinary PP slots request the Unit effect, set their PP flag and reduce/clamp current Will by `+[Pilot abilityCost:]`. No pending Will accumulator is used for this direct PP activation cost.
+
+The replay accepts an exact tuple of 4-bit values via `random_nibbles`, consumes them only at the two native random-call sites and fails atomically on missing or unused inputs. `HeadlessScenarioRuntime.prepare_non_player_turn_pp_activations(...)` exposes this prefix and records the summary with `complete_ai_callback=False`.
+
+Six native prelude tests plus the runtime wrapper test were added. Paired CI on HEAD `565085a1f58df4d4c956aa2aace6f3a23d48ccf0`: push [#47657237820](https://github.com/metastigma-translations/Eustrath/actions/runs/47657237820) (**#1170**) and pull_request [#47657242044](https://github.com/metastigma-translations/Eustrath/actions/runs/47657242044) (**#1171**) both passed **549 tests** and `python -m compileall -q tools tests`.
+
+Boundary: this does not execute the rest of `runNonPlayerTurn` (repair candidate selection, move/attack/defend decision, weapon/target choice or the actual callback dispatcher), nor `startPlayerTurn` / player scripting. Native random generation, rendering and blocking waits are represented by deterministic replay inputs and headless requests. No weighted re-score: **36.3% overall** (Stage0 86%, Stage1 75%, Stage2 61.3%, Stage3 0%, Stage4 0%); Combat/AI estimate remains 27% conservatively.
