@@ -46,7 +46,7 @@ try:
     from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
     from tools.combat_resources import (
         NativeAreaWeaponSelection, WeaponResourceUse,
-        unit_area_weapon_selection, use_weapon_resources,
+        unit_area_weapon_selection, unit_is_weapon_available, use_weapon_resources,
     )
     from tools.pilot_info import find_pilot_info, resolve_pilot_info, apply_battle_pilot_pp_usage, BattlePilotPPUsage, pilot_battle_pp_used
     from tools.battle_finish import (BattleFinishExperienceReport, BattleFinishWillReport, BattleWillSideAdjustment, apply_battle_finish_will_adjustments, prepare_battle_finish_experience, prepare_area_attack_will_adjustment, commit_area_attack_will_adjustment)
@@ -94,7 +94,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from weapon_info import OPTIMUS_TIANERX_WEAPONS
     from combat_resources import (
         NativeAreaWeaponSelection, WeaponResourceUse,
-        unit_area_weapon_selection, use_weapon_resources,
+        unit_area_weapon_selection, unit_is_weapon_available, use_weapon_resources,
     )
     from pilot_info import find_pilot_info, resolve_pilot_info, apply_battle_pilot_pp_usage, BattlePilotPPUsage, pilot_battle_pp_used
     from battle_finish import (BattleFinishExperienceReport, BattleFinishWillReport, BattleWillSideAdjustment, apply_battle_finish_will_adjustments, prepare_battle_finish_experience, prepare_area_attack_will_adjustment, commit_area_attack_will_adjustment)
@@ -536,6 +536,24 @@ class NonPlayerTurnRepairBranchReport:
     can_repair: bool
     repair_execution: AIRepairExecution | None
     turn_finished_condition_signaled: bool
+    callback_returned_early: bool
+    ai_policy_continues: bool
+
+
+@dataclass(frozen=True)
+class NonPlayerTurnAreaAttackBranchReport:
+    """Verified area-weapon branch reached after the first repair attempt."""
+
+    repair_branch: NonPlayerTurnRepairBranchReport
+    active_unit_name: str
+    pathfinding_preparation_requested: bool
+    move_pattern: int
+    attack_preference: int | None
+    area_weapon_index: int
+    area_weapon_id: int
+    weapon_available: bool
+    aim_selection: NativeAIAreaAimSelection | None
+    area_attack: AreaAttackTurnReport | None
     callback_returned_early: bool
     ai_policy_continues: bool
 
@@ -4496,6 +4514,248 @@ class HeadlessScenarioRuntime:
             can_repair=True,
             repair_execution=repair_execution,
             turn_finished_condition_signaled=True,
+            callback_returned_early=True,
+            ai_policy_continues=False,
+        )
+
+    def execute_non_player_turn_area_attack_branch(
+        self,
+        terrain_types: list[int] | tuple[int, ...],
+        width: int,
+        height: int,
+        *,
+        field_grid: FieldTypeGrid | None = None,
+        rolls_by_target: dict[str, tuple[int, int | None]] | None = None,
+        terrain_costs: Mapping[int, tuple[int, ...] | list[int]] | None = None,
+        random_nibbles: tuple[int, ...] = (),
+    ) -> NonPlayerTurnAreaAttackBranchReport:
+        """Execute the verified runNonPlayerTurn repair + generic area branch.
+
+        ARMv7 order after the PP prelude:
+        1. Try Unit.canRepair -> Map.repairByAI:. A successful repair has
+           already signaled turnFinishedCondition and returned from the AI
+           callback, so no attack work may follow it.
+        2. On the repair fallback, prepare the Map shortest-path query.
+        3. Require movePattern != 0 and attackPreference == 2.
+        4. Read Unit.areaWeaponIndex; require a nonnegative slot and
+           Unit.isWeaponAvailable:index distance:0 moved:NO isCounter:NO.
+        5. Call aimAreaAttackByAI:target:nil. Only a selected aim point
+           reaches areaAttackByAI:isEvent:NO damage:0.
+        6. The existing area_attack(...) composition queues native target
+           results, consumes resources once, sets didAttack and signals the
+           turn condition. runNonPlayerTurn then returns early.
+
+        Any false gate leaves the callback at the explicit continuation
+        boundary. Ordinary single-target selection, movement, defend fallback
+        and battle setup are deliberately not inferred here.
+        """
+        repair_branch = self.execute_non_player_turn_repair_branch(
+            terrain_types,
+            width,
+            height,
+            terrain_costs=terrain_costs,
+            random_nibbles=random_nibbles,
+        )
+        active_name = repair_branch.active_unit_name
+        if repair_branch.callback_returned_early:
+            move_pattern = self.state.units[active_name].move_pattern
+            if isinstance(move_pattern, bool) or not isinstance(move_pattern, int):
+                move_pattern = -1
+            return NonPlayerTurnAreaAttackBranchReport(
+                repair_branch=repair_branch,
+                active_unit_name=active_name,
+                pathfinding_preparation_requested=False,
+                move_pattern=move_pattern,
+                attack_preference=None,
+                area_weapon_index=-1,
+                area_weapon_id=-1,
+                weapon_available=False,
+                aim_selection=None,
+                area_attack=None,
+                callback_returned_early=True,
+                ai_policy_continues=False,
+            )
+
+        stage = self.state.stage
+        active_unit = self.state.units[active_name]
+        move_pattern = active_unit.move_pattern
+        if isinstance(move_pattern, bool) or not isinstance(move_pattern, int):
+            raise ValueError(f"active Unit {active_name!r} movePattern is unresolved")
+
+        # The native callback obtains the Map shortest-path result before its
+        # movePattern / attackPreference branches. This area-attack branch does
+        # not consume the returned path; it is retained as a named headless
+        # handoff rather than fabricating a path result.
+        self.state.scene_events.append({
+            "type": "non_player_turn_shortest_path_requested",
+            "method": "Map.getShortestPathFromUnit:",
+            "unit": active_name,
+            "result_materialized": False,
+        })
+        pathfinding_requested = True
+
+        if move_pattern == 0:
+            return NonPlayerTurnAreaAttackBranchReport(
+                repair_branch=repair_branch,
+                active_unit_name=active_name,
+                pathfinding_preparation_requested=pathfinding_requested,
+                move_pattern=move_pattern,
+                attack_preference=None,
+                area_weapon_index=-1,
+                area_weapon_id=-1,
+                weapon_available=False,
+                aim_selection=None,
+                area_attack=None,
+                callback_returned_early=False,
+                ai_policy_continues=True,
+            )
+
+        attack_preference = active_unit.attack_preference
+        if (
+            isinstance(attack_preference, bool)
+            or not isinstance(attack_preference, int)
+        ):
+            raise ValueError(
+                f"active Unit {active_name!r} attackPreference is unresolved"
+            )
+        self.state.scene_events.append({
+            "type": "non_player_turn_attack_preference_read",
+            "method": "Unit.attackPreference",
+            "unit": active_name,
+            "value": attack_preference,
+        })
+        if attack_preference != 2:
+            return NonPlayerTurnAreaAttackBranchReport(
+                repair_branch=repair_branch,
+                active_unit_name=active_name,
+                pathfinding_preparation_requested=pathfinding_requested,
+                move_pattern=move_pattern,
+                attack_preference=attack_preference,
+                area_weapon_index=-1,
+                area_weapon_id=-1,
+                weapon_available=False,
+                aim_selection=None,
+                area_attack=None,
+                callback_returned_early=False,
+                ai_policy_continues=True,
+            )
+
+        area_selection = unit_area_weapon_selection(self.state, active_name)
+        self.state.scene_events.append({
+            "type": "non_player_turn_area_weapon_checked",
+            "method": "Unit.areaWeaponIndex",
+            "unit": active_name,
+            "weapon_index": area_selection.weapon_index,
+            "area_weapon_id": area_selection.area_weapon_id,
+        })
+        if area_selection.weapon_index < 0:
+            return NonPlayerTurnAreaAttackBranchReport(
+                repair_branch, active_name, pathfinding_requested,
+                move_pattern, attack_preference, -1, -1, False, None, None,
+                False, True,
+            )
+
+        weapon_available = unit_is_weapon_available(
+            self.state,
+            active_name,
+            area_selection.weapon_index,
+            distance=0,
+            moved=False,
+            is_counter=False,
+        )
+        self.state.scene_events.append({
+            "type": "non_player_turn_area_weapon_availability_checked",
+            "method": "Unit.isWeaponAvailable:distance:moved:isCounter:",
+            "unit": active_name,
+            "weapon_index": area_selection.weapon_index,
+            "distance": 0,
+            "moved": False,
+            "is_counter": False,
+            "available": weapon_available,
+        })
+        if not weapon_available:
+            return NonPlayerTurnAreaAttackBranchReport(
+                repair_branch, active_name, pathfinding_requested,
+                move_pattern, attack_preference, area_selection.weapon_index,
+                area_selection.area_weapon_id, False, None, None, False, True,
+            )
+
+        # The native aim method returns NO for Arch Thunder ID0 and for a
+        # nil/unsupported shape. Those are normal branch fallbacks, not errors.
+        if area_selection.area_weapon_id not in range(1, 7):
+            self.state.scene_events.append({
+                "type": "non_player_turn_area_aim_rejected",
+                "method": "aimAreaAttackByAI:target:nil",
+                "area_weapon_id": area_selection.area_weapon_id,
+                "reason": "native area shape is separate or unsupported",
+            })
+            return NonPlayerTurnAreaAttackBranchReport(
+                repair_branch, active_name, pathfinding_requested,
+                move_pattern, attack_preference, area_selection.weapon_index,
+                area_selection.area_weapon_id, True, None, None, False, True,
+            )
+
+        if field_grid is None:
+            raise ValueError(
+                "a native FieldTypeGrid is required when the AI area-attack branch reaches aim selection"
+            )
+        aim_selection = select_ai_area_attack_aim_point(
+            self.state,
+            active_name,
+            area_selection.area_weapon_id,
+            field_grid=field_grid,
+        )
+        self.state.scene_events.append({
+            "type": "non_player_turn_area_aim_evaluated",
+            "method": "aimAreaAttackByAI:target:nil",
+            "unit": active_name,
+            "area_weapon_id": area_selection.area_weapon_id,
+            "aim_point": {
+                "x": aim_selection.aim_point.x,
+                "y": aim_selection.aim_point.y,
+            },
+            "gain": aim_selection.gain,
+            "selected": aim_selection.selected,
+            "candidate_points_tested": aim_selection.candidate_points_tested,
+        })
+        if not aim_selection.selected:
+            return NonPlayerTurnAreaAttackBranchReport(
+                repair_branch, active_name, pathfinding_requested,
+                move_pattern, attack_preference, area_selection.weapon_index,
+                area_selection.area_weapon_id, True, aim_selection, None,
+                False, True,
+            )
+        if rolls_by_target is None:
+            raise ValueError(
+                "deterministic per-target attack rolls are required after a successful AI area aim"
+            )
+
+        # This is the native areaAttackByAI:isEvent:NO damage:0 call. The
+        # existing method performs the entire caller/resource/signal sequence.
+        attack_report = self.area_attack(field_grid, rolls_by_target)
+        self.state.scene_events.append({
+            "type": "non_player_turn_area_attack_completed",
+            "method": "areaAttackByAI:isEvent:damage:",
+            "unit": active_name,
+            "weapon_index": attack_report.weapon_index,
+            "area_weapon_id": attack_report.area_weapon_id,
+            "did_attack": self.state.stage.did_attack is True,
+            "turn_finished_condition_signaled": (
+                self.state.stage.turn_finished_condition_signaled
+            ),
+            "callback_returned_early": True,
+        })
+        return NonPlayerTurnAreaAttackBranchReport(
+            repair_branch=repair_branch,
+            active_unit_name=active_name,
+            pathfinding_preparation_requested=pathfinding_requested,
+            move_pattern=move_pattern,
+            attack_preference=attack_preference,
+            area_weapon_index=area_selection.weapon_index,
+            area_weapon_id=area_selection.area_weapon_id,
+            weapon_available=True,
+            aim_selection=aim_selection,
+            area_attack=attack_report,
             callback_returned_early=True,
             ai_policy_continues=False,
         )
