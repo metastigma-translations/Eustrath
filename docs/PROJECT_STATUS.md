@@ -98,3 +98,10 @@ This section is intentionally written as a durable handoff instruction for futur
 8. **Be precise about limitations.** Separate binary-confirmed behavior, implemented behavior, test coverage, and unimplemented behavior. Never describe the game as playable until the applicable exit condition is actually met.
 
 **Next session opening line should contain:** `Overall port: 36.3% ≈ 36% — Stage 0: 86%, Stage 1: 75%, Stage 2: 61.3%, Stage 3: 0%, Stage 4: 0% (weighted; 2026-12-06).`
+
+
+## 2026-12-06 progress — native attack-range union
+
+Added `tools/attack_range.py` and eight tests for the range aggregation performed by `Unit.attackRangeAfterMove:` at ARMv7 `0x1112c`. The implementation preserves native NSRange semantics, including the enclosing interval produced by `NSUnionRange` when individual weapon intervals have gaps. It excludes the zero-minimum area-weapon entry and takes each weapon's moved-availability result as an explicit input.
+
+This is an isolated binary-confirmed leaf only. Dynamic weapon availability, the caller's complete event-attack candidate scan, reachable-cell scoring, and `Map.moveUnit:toCell:` execution are still not composed. The scripted `#attack` end-to-end blocker therefore remains open and the weighted project estimate stays **36.3%** (Stage 0 86%, Stage 1 75%, Stage 2 61.3%, Stage 3 0%, Stage 4 0%). PR #2 remains open Draft on `research/special-event-collectors`; no merge was performed.
