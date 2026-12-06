@@ -157,6 +157,17 @@ class AttackResult:
     native_word_0x2c: int | None = None
 
 
+@dataclass(frozen=True)
+class AreaAttackResultRecord:
+    """Copied native GameStage areaAttackResults dictionary payload.
+
+    areaAttackResult:withUnit: stores a Unit reference plus an NSData copy
+    containing exactly 0x30 bytes of AttackResult state.
+    """
+    unit_name: str
+    attack_result_data: bytes
+
+
 @dataclass
 class BattleState:
     attack_unit: str | None = None
@@ -217,6 +228,8 @@ class GameStageState:
     opponent_unit: str | None = None
     opponent_weapon: int | None = None
     attack_area: Region | None = None
+    # Native GameStage.areaAttackResults: Unit + copied 0x30-byte AttackResult.
+    area_attack_results: list[AreaAttackResultRecord] = field(default_factory=list)
     did_move: bool | None = None
     did_attack: bool | None = None
     did_repair: bool | None = None
