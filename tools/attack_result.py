@@ -869,6 +869,202 @@ def apply_attack_result(
         pilot_levelled_up=levelled_up,
     )
 
+
+@dataclass(frozen=True)
+class PilotExperienceApplication:
+    """State changes from one native Pilot.addExperience: call."""
+
+    pilot_name: str | None
+    gain_before_pp6: int
+    gain_after_pp6: int
+    experience_before: int | None
+    experience_after: int | None
+    level_before: int | None
+    level_after: int | None
+    levelled_up: bool
+    attached_unit_name: str | None
+    attached_hp_after: int | None
+    attached_energy_after: int | None
+
+
+@dataclass(frozen=True)
+class PilotExperiencePlan:
+    """Prevalidated Pilot.addExperience: changes, committed at native call order."""
+
+    application: PilotExperienceApplication
+    pilot_name: str | None
+    expected_experience: int | None
+    expected_level: int | None
+    pilot_experience_after: int | None
+    pilot_level_after: int | None
+    set_level_called: bool
+    pp_levels_after: tuple[int, ...] | None
+
+
+def prepare_pilot_experience_gain(
+    state: RuntimeState,
+    pilot_name: str | None,
+    experience_gain: int,
+) -> PilotExperiencePlan:
+    """Preflight Pilot.addExperience: without changing Pilot or attached Unit.
+
+    Uses the same activePPLevel:6 scaling, signed 32-bit arithmetic,
+    1000-EXP threshold, level cap, PP-level recalculation and full HP/EN
+    refill calculations as Battle.applyAttackResult:by:target:.
+    """
+    gain = _require_int32(experience_gain, "Pilot.addExperience gain")
+    if pilot_name is None:
+        application = PilotExperienceApplication(
+            None, gain, gain, None, None, None, None, False, None, None, None
+        )
+        return PilotExperiencePlan(
+            application, None, None, None, None, None, False, None
+        )
+    if not isinstance(pilot_name, str) or not pilot_name:
+        raise ValueError("Pilot.addExperience target name is invalid")
+    pilot = state.pilots.get(pilot_name)
+    if pilot is None:
+        raise ValueError(f"Pilot {pilot_name!r} is not loaded")
+    pilot_info = find_pilot_info(pilot.template_name or pilot.name)
+    if pilot_info is None:
+        raise ValueError(f"Pilot {pilot_name!r} has no resolved native PilotInfo")
+    if pilot.pilot_id is not None and pilot.pilot_id != pilot_info.pilot_id:
+        raise ValueError(f"Pilot {pilot_name!r} template and pilotId disagree")
+
+    level_before, experience_before, _pilot_exp = _pilot_combat_progress_by_name(
+        state, pilot_name
+    )
+    gain_after_pp6 = _pp6_adjusted_experience_gain(
+        state, pilot_name, gain
+    )
+    total_experience = _signed_int32(experience_before + gain_after_pp6)
+    experience_after = total_experience
+    level_after = level_before
+    set_level_called = total_experience >= 1000
+    pp_levels_after = None
+    attached_unit = None
+    attached_hp_after = None
+    attached_energy_after = None
+    levelled_up = False
+
+    if set_level_called:
+        level_delta = _trunc_div(total_experience, 1000)
+        level_after = min(99, _signed_int32(level_before + level_delta))
+        experience_after = _signed_int32(
+            total_experience - _signed_int32(level_delta * 1000)
+        )
+        levelled_up = level_after != level_before
+        attached_unit = _pilot_attached_unit(state, pilot_name)
+        if attached_unit is not None:
+            if attached_unit.current_hp is None:
+                raise ValueError(
+                    f"Unit {attached_unit.name!r} current HP is unknown during Pilot level transition"
+                )
+            if attached_unit.current_energy is None:
+                raise ValueError(
+                    f"Unit {attached_unit.name!r} current energy is unknown during Pilot level transition"
+                )
+            hp_max_before = _require_int32(
+                calculate_max_hp(state, attached_unit.name),
+                f"{attached_unit.name}.maxHP before Pilot level transition",
+            )
+            energy_max_before = _require_int32(
+                calculate_max_energy(state, attached_unit.name),
+                f"{attached_unit.name}.maxEnergy before Pilot level transition",
+            )
+            was_full_hp = attached_unit.current_hp == hp_max_before
+            was_full_energy = attached_unit.current_energy == energy_max_before
+            hp_increase = 0
+            energy_increase = 0
+            if attached_unit.pilot_name == pilot_name:
+                level_change = level_after - level_before
+                hp_increase = (
+                    30 if is_mechanical_unit(state, attached_unit.name) else 10
+                ) * level_change
+                energy_increase = level_change
+            hp_max_after = _require_int32(
+                _signed_int32(hp_max_before + hp_increase),
+                f"{attached_unit.name}.maxHP after Pilot level transition",
+            )
+            energy_max_after = _require_int32(
+                _signed_int32(energy_max_before + energy_increase),
+                f"{attached_unit.name}.maxEnergy after Pilot level transition",
+            )
+            attached_hp_after = (
+                hp_max_after if was_full_hp else attached_unit.current_hp
+            )
+            attached_energy_after = (
+                energy_max_after if was_full_energy else attached_unit.current_energy
+            )
+
+        pp_levels_after = tuple(
+            pilot_pp_level(pilot_info.pilot_id, index, level_after)
+            for index in range(15)
+        )
+
+    application = PilotExperienceApplication(
+        pilot_name=pilot_name,
+        gain_before_pp6=gain,
+        gain_after_pp6=gain_after_pp6,
+        experience_before=experience_before,
+        experience_after=experience_after,
+        level_before=level_before,
+        level_after=level_after,
+        levelled_up=levelled_up,
+        attached_unit_name=attached_unit.name if attached_unit is not None else None,
+        attached_hp_after=attached_hp_after,
+        attached_energy_after=attached_energy_after,
+    )
+    return PilotExperiencePlan(
+        application=application,
+        pilot_name=pilot_name,
+        expected_experience=pilot.experience,
+        expected_level=pilot.level,
+        pilot_experience_after=experience_after,
+        pilot_level_after=level_after if set_level_called else pilot.level,
+        set_level_called=set_level_called,
+        pp_levels_after=pp_levels_after,
+    )
+
+
+def commit_pilot_experience_gain(
+    state: RuntimeState,
+    plan: PilotExperiencePlan,
+) -> PilotExperienceApplication:
+    """Commit a previously prevalidated Pilot.addExperience: operation."""
+    if not isinstance(plan, PilotExperiencePlan):
+        raise ValueError("plan must be a PilotExperiencePlan")
+    if plan.pilot_name is None:
+        return plan.application
+    pilot = state.pilots.get(plan.pilot_name)
+    if pilot is None:
+        raise ValueError(f"Pilot {plan.pilot_name!r} is no longer loaded")
+    if (
+        pilot.experience != plan.expected_experience
+        or pilot.level != plan.expected_level
+    ):
+        raise ValueError(
+            f"Pilot {plan.pilot_name!r} EXP/level changed after addExperience preflight"
+        )
+    attached_unit = None
+    if plan.application.attached_unit_name is not None:
+        attached_unit = state.units.get(plan.application.attached_unit_name)
+        if attached_unit is None:
+            raise ValueError(
+                f"attached Unit {plan.application.attached_unit_name!r} is no longer loaded"
+            )
+    pilot.experience = plan.pilot_experience_after
+    if plan.set_level_called:
+        pilot.level = plan.pilot_level_after
+        if plan.pp_levels_after is None:
+            raise ValueError("level-up plan is missing native PP-level results")
+        pilot.pp_levels = plan.pp_levels_after
+        if attached_unit is not None:
+            attached_unit.current_hp = plan.application.attached_hp_after
+            attached_unit.current_energy = plan.application.attached_energy_after
+    return plan.application
+
+
 @dataclass(frozen=True)
 class BattleSceneResultsApplication:
     """Effects committed by Battle.battleSceneFinished (ARMv7 0x27ccc)."""
