@@ -1,8 +1,8 @@
-"""Verified native elemental WeaponInfo lookup for the extracted Optimus table.
+"""Native WeaponInfo copies and combat calculations from ARMv7 evidence.
 
-The ARMv7 Unit.elementalAdjust:ofWeapon: method reads the signed integer
-array at WeaponInfo +0x28 + elementalType * 4. Only Tianerx Optimus has a
-fully extracted WeaponInfo table in this repository; other tables fail closed.
+Static WeaponInfo records are extracted for all 43 UnitInfo IDs. Dynamic
+weapon-copy behavior and full damage/result generation are being generalized
+separately; unsupported call paths continue to fail closed.
 """
 from __future__ import annotations
 
@@ -12,7 +12,10 @@ from tools.runtime_state import Position, RuntimeState
 from tools.unit_movement_stats import active_pp_level
 from tools.unit_info import find_unit_info_for_instance_name
 from tools.pilot_info import find_pilot_info, resolve_pilot_info
-from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
+from tools.weapon_info import (
+    OPTIMUS_TIANERX_WEAPONS,
+    native_weapon_table_for_unit,
+)
 
 
 @dataclass(frozen=True)
@@ -46,15 +49,12 @@ def elemental_adjust_for_weapon(
     attacker = state.units.get(attacker_unit_name)
     if attacker is None:
         raise ValueError(f"attacker unit {attacker_unit_name!r} is not loaded")
-    if attacker.weapon_info_set != "tianerx_optimus":
+    try:
+        weapons = native_weapon_table_for_unit(attacker, require_exact_count=False)
+    except ValueError as exc:
         raise ValueError(
-            f"unit {attacker_unit_name!r} has no reconstructed weapon table; "
-            "only tianerx_optimus is supported"
-        )
-    if attacker.num_weapons != len(OPTIMUS_TIANERX_WEAPONS):
-        raise ValueError(
-            f"unit {attacker_unit_name!r} weapon count disagrees with Optimus table"
-        )
+            f"unit {attacker_unit_name!r} has no reconstructed native WeaponInfo table"
+        ) from exc
     if not 0 <= weapon_index < attacker.num_weapons:
         raise ValueError(
             f"weapon index {weapon_index} is outside native range "
@@ -79,7 +79,7 @@ def elemental_adjust_for_weapon(
             f"defender unit {defender_unit_name!r} has an invalid native elemental type"
         )
 
-    weapon = OPTIMUS_TIANERX_WEAPONS[weapon_index]
+    weapon = weapons[weapon_index]
     if len(weapon.values) != 14:
         raise ValueError(
             f"weapon {weapon.name!r} does not contain all 14 native integer fields"
@@ -210,15 +210,12 @@ def weapon_info_against_unit(
     attacker = state.units.get(attacker_unit_name)
     if attacker is None:
         raise ValueError(f"attacker unit {attacker_unit_name!r} is not loaded")
-    if attacker.weapon_info_set != "tianerx_optimus":
+    try:
+        weapons = native_weapon_table_for_unit(attacker, require_exact_count=False)
+    except ValueError as exc:
         raise ValueError(
-            f"unit {attacker_unit_name!r} has no reconstructed weapon table; "
-            "only tianerx_optimus is supported"
-        )
-    if attacker.num_weapons != len(OPTIMUS_TIANERX_WEAPONS):
-        raise ValueError(
-            f"unit {attacker_unit_name!r} weapon count disagrees with Optimus table"
-        )
+            f"unit {attacker_unit_name!r} has no reconstructed native WeaponInfo table"
+        ) from exc
     if not 0 <= weapon_index < attacker.num_weapons:
         raise ValueError(
             f"weapon index {weapon_index} is outside native range "
@@ -228,12 +225,20 @@ def weapon_info_against_unit(
     unit_info = find_unit_info_for_instance_name(
         attacker.unit_info_name or attacker.name
     )
-    if unit_info is None or unit_info.model_name != "Tianerx Optimus" or unit_info.unit_id != 1:
+    if unit_info is None:
         raise ValueError(
-            f"unit {attacker_unit_name!r} is not using the native Tianerx Optimus UnitInfo"
+            f"unit {attacker_unit_name!r} has no resolved native UnitInfo"
+        )
+    expected_tag = (
+        "tianerx_optimus" if unit_info.unit_id == 1
+        else f"native_unit_id_{unit_info.unit_id}"
+    )
+    if attacker.weapon_info_set != expected_tag:
+        raise ValueError(
+            f"unit {attacker_unit_name!r} WeaponInfo table does not match native UnitInfo ID {unit_info.unit_id}"
         )
 
-    weapon = OPTIMUS_TIANERX_WEAPONS[weapon_index]
+    weapon = weapons[weapon_index]
     if len(weapon.values) != 14 or len(weapon.flags) != 2:
         raise ValueError(f"weapon {weapon.name!r} has an incomplete native record")
     if any(
@@ -248,13 +253,14 @@ def weapon_info_against_unit(
     ):
         raise ValueError(f"weapon {weapon.name!r} has invalid byte flags")
 
-    # A zero WeaponInfo +0x08 marks an area weapon. In the extracted
-    # Optimus table, Arch Thunder is the sole such entry and has areaWeaponId
-    # (+0x0c) == 0. Its dynamic copy branch is target-position dependent.
+    # A zero WeaponInfo +0x08 marks an area weapon. The static records
+    # identify areaWeaponId +0x0c values 0..7. The generic shape factory
+    # rejects ID 7, but the WeaponInfo getter itself still has a defined copy.
     is_area_weapon = weapon.values[1] == 0
-    if is_area_weapon and weapon.values[2] != 0:
+    area_weapon_id = _require_int32(weapon.values[2], "WeaponInfo areaWeaponId")
+    if is_area_weapon and not 0 <= area_weapon_id <= 7:
         raise ValueError(
-            f"unsupported Optimus areaWeaponId {weapon.values[2]} for {weapon.name!r}"
+            f"unsupported native areaWeaponId {area_weapon_id} for {weapon.name!r}"
         )
 
     ammo = None
@@ -310,18 +316,26 @@ def weapon_info_against_unit(
     ):
         raise ValueError(f"unit {attacker_unit_name!r} attackAdjust is invalid")
 
+    # Unit.isMechanicalUnit is true for native UnitInfo ID 15 and IDs > 28.
+    # weaponInfo:againstUnit: uses ten times half the Pilot level for those
+    # mechanical Units; all other Units use ten times the full level.
+    level_contribution = (
+        (pilot_level // 2) * 10
+        if unit_info.unit_id == 15 or unit_info.unit_id > 28
+        else pilot_level * 10
+    )
     attack_power = _signed_int32(
         _signed_int32(weapon.values[0] + attack_adjust)
-        + _signed_int32(pilot_level * 10)
+        + _signed_int32(level_contribution)
     )
 
     if is_area_weapon:
-        # Unit.weaponInfo:againstUnit: only applies this distance adjustment
-        # when both the target Unit and a supported areaWeaponId are present.
-        # Native Arch Thunder gets its radius from the attacker's Pilot Will,
-        # but its aim point is the class-global Unit.archThunderAimPoint.
+        # Area WeaponInfo copies bypass ordinary PP9 / PP12 / PP14 and ammo
+        # replacement. ID 0 uses the class-global aim point; generic IDs
+        # 1..7 normally keep base power, except IDs 4 and 5, which scale by
+        # Manhattan distance from the attacker's own cellPosition.
+        values = list(weapon.values)
         if defender_unit_name is None:
-            values = list(weapon.values)
             values[0] = attack_power
             return AdjustedWeaponInfo(
                 attacker_unit_name=attacker_unit_name,
@@ -331,28 +345,49 @@ def weapon_info_against_unit(
                 values=tuple(values),
                 flags=weapon.flags,
             )
+
         defender = state.units.get(defender_unit_name)
         if defender is None:
             raise ValueError(f"defender unit {defender_unit_name!r} is not loaded")
         if defender.cell_position is None:
             raise ValueError(
-                f"defender unit {defender_unit_name!r} has no resolved cell position for Arch Thunder"
+                f"defender unit {defender_unit_name!r} has no resolved cell position"
             )
-        resolved_aim_point = (
-            aim_point if aim_point is not None else state.arch_thunder_aim_point
-        )
-        if not isinstance(resolved_aim_point, Position):
-            raise ValueError(
-                "Arch Thunder requires the native class-global aim point from +[Unit archThunderAimPoint]"
+
+        if area_weapon_id == 0:
+            resolved_aim_point = (
+                aim_point if aim_point is not None else state.arch_thunder_aim_point
             )
-        ranges = arch_thunder_ranges(state, attacker_unit_name)
-        distance = arch_thunder_manhattan_distance(
-            resolved_aim_point, defender.cell_position
-        )
-        attack_power = arch_thunder_damage_power_for_distance(
-            attack_power, distance, ranges.attack_range
-        )
-        values = list(weapon.values)
+            if not isinstance(resolved_aim_point, Position):
+                raise ValueError(
+                    "Arch Thunder requires the native class-global aim point from +[Unit archThunderAimPoint]"
+                )
+            ranges = arch_thunder_ranges(state, attacker_unit_name)
+            distance = arch_thunder_manhattan_distance(
+                resolved_aim_point, defender.cell_position
+            )
+            attack_power = arch_thunder_damage_power_for_distance(
+                attack_power, distance, ranges.attack_range
+            )
+        elif area_weapon_id in (4, 5):
+            if attacker.cell_position is None:
+                raise ValueError(
+                    f"area attacker {attacker_unit_name!r} has no resolved cell position"
+                )
+            range_value = area_weapon_range(state, attacker_unit_name)
+            denominator = _require_int32(
+                range_value + 1, "generic areaWeaponRange + 1"
+            )
+            if denominator <= 0:
+                raise ValueError("generic areaWeaponRange must be nonnegative")
+            distance = arch_thunder_manhattan_distance(
+                attacker.cell_position, defender.cell_position
+            )
+            numerator = _signed_int32(
+                attack_power * _signed_int32(denominator - distance)
+            )
+            attack_power = _trunc_div(numerator, denominator)
+
         values[0] = attack_power
         return AdjustedWeaponInfo(
             attacker_unit_name=attacker_unit_name,
