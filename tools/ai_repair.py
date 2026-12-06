@@ -1,12 +1,15 @@
-"""Native Map.repairByAI: candidate and repair-position selection.
+"""Headless reconstruction of the native Map.repairByAI: operation.
 
 Recovered from the original ARMv7 Eustrath executable:
-Map.repairByAI: (Thumb 0xa24c), Unit.aiMobility (0xe5a8),
-Unit.isAllyUnit: (0xe47c), and Unit.health (0xf5d8).
+Map.repairByAI: (IMP 0xa24d / Thumb 0xa24c), Unit.aiMobility (0xe5a9 /
+0xe5a8), Unit.isAllyUnit: (0xe47d / 0xe47c), Unit.health (0xf5d9 /
+0xf5d8), and GameStage.repairUnit: (0x1d7e1).
 
-This module reconstructs the decision/selection half only. It does not move
-the actor or invoke GameStage.repairUnit:; those are separate native side
-effects and remain explicit caller responsibilities.
+This module builds the native mobility/occupancy inputs, selects the repair
+target and approach cell, and models the action's conditional movement and
+repair side effects. The surrounding GameStage.runNonPlayerTurn canRepair
+gate and early signalTurnFinished branch are composed by HeadlessScenarioRuntime.
+Rendering, audio playback and blocking UI waits remain external requests.
 """
 from __future__ import annotations
 
