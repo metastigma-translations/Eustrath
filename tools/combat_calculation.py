@@ -349,12 +349,12 @@ def weapon_info_against_unit(
         defender = state.units.get(defender_unit_name)
         if defender is None:
             raise ValueError(f"defender unit {defender_unit_name!r} is not loaded")
-        if defender.cell_position is None:
-            raise ValueError(
-                f"defender unit {defender_unit_name!r} has no resolved cell position"
-            )
 
         if area_weapon_id == 0:
+            if defender.cell_position is None:
+                raise ValueError(
+                    f"defender unit {defender_unit_name!r} has no resolved cell position"
+                )
             resolved_aim_point = (
                 aim_point if aim_point is not None else state.arch_thunder_aim_point
             )
@@ -369,10 +369,14 @@ def weapon_info_against_unit(
             attack_power = arch_thunder_damage_power_for_distance(
                 attack_power, distance, ranges.attack_range
             )
-        elif area_weapon_id in (4, 5):
+        elif AREA_WEAPON_DISTANCE_SCALING[area_weapon_id]:
             if attacker.cell_position is None:
                 raise ValueError(
                     f"area attacker {attacker_unit_name!r} has no resolved cell position"
+                )
+            if defender.cell_position is None:
+                raise ValueError(
+                    f"defender unit {defender_unit_name!r} has no resolved cell position"
                 )
             range_value = area_weapon_range(state, attacker_unit_name)
             denominator = _require_int32(
@@ -815,6 +819,71 @@ def calculate_attack_with_weapon(
         effective_barrier=effective_barrier,
         weapon_flag_0x3c=weapon.flags[0],
     )
+
+
+# Binary table at VA 0x6b8c0 is indexed by areaWeaponId. A nonzero
+# entry activates target-distance attenuation inside weaponInfo:againstUnit:.
+# Values are {ID 0..7}; only Arch Thunder (0), The Abyss (4) and The Abyss (5)
+# use this branch. Other IDs keep their dynamically adjusted base power.
+AREA_WEAPON_DISTANCE_SCALING: tuple[bool, ...] = (
+    True, False, False, False, True, True, False, False,
+)
+
+
+def area_weapon_range(state: RuntimeState, attacker_unit_name: str) -> int:
+    """Mirror Unit.areaWeaponRange (ARMv7 0xe9c4) for native areaWeaponIds 0..7.
+
+    The native switch reads the final WeaponInfo record's areaWeaponId.
+    IDs 1, 2/3, 4 and 6 derive their range from the mounted Pilot's current
+    willPower using signed division toward zero; ID 5 is 256 and ID 7 is 10.
+    ID 0 is Arch Thunder's archThunderAimRange + archThunderAttackRange.
+    A Unit with no final area weapon returns zero. Nil Pilot messaging yields
+    willPower zero; an unresolved non-nil Pilot remains an error.
+    """
+    attacker = state.units.get(attacker_unit_name)
+    if attacker is None:
+        raise ValueError(f"unit {attacker_unit_name!r} is not loaded")
+    try:
+        table = native_weapon_table_for_unit(attacker, require_exact_count=False)
+    except ValueError as exc:
+        raise ValueError(
+            f"unit {attacker_unit_name!r} has no initialized native WeaponInfo table"
+        ) from exc
+    final_weapon = table[-1]
+    if final_weapon.values[1] != 0:
+        return 0
+    area_id = _require_int32(
+        final_weapon.values[2], f"{attacker_unit_name}.areaWeaponId"
+    )
+    if not 0 <= area_id <= 7:
+        return 0
+    if area_id == 0:
+        return arch_thunder_ranges(state, attacker_unit_name).area_weapon_range
+
+    if area_id == 5:
+        return 256
+    if area_id == 7:
+        return 10
+
+    will_power = 0
+    if attacker.pilot_name is not None:
+        pilot = state.pilots.get(attacker.pilot_name)
+        if pilot is None:
+            raise ValueError(
+                f"unit {attacker_unit_name!r} references unloaded Pilot {attacker.pilot_name!r}"
+            )
+        will_power = _require_int32(
+            pilot.will_power, f"{pilot.name}.will_power"
+        )
+
+    divisor = {
+        1: 5,
+        2: 25,
+        3: 25,
+        4: 25,
+        6: 10,
+    }[area_id]
+    return _trunc_div(will_power, divisor)
 
 
 @dataclass(frozen=True)
