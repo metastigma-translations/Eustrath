@@ -15,7 +15,10 @@ from tools.unit_movement_stats import (
     calculate_max_hp,
     is_mechanical_unit,
 )
-from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
+from tools.weapon_info import (
+    OPTIMUS_TIANERX_WEAPONS,
+    native_weapon_table_for_unit,
+)
 
 
 _INT32_MIN = -(1 << 31)
@@ -240,24 +243,27 @@ def _pilot_min_critical(state: RuntimeState, unit_name: str) -> int:
     )
 
 
-def _optimus_weapon(state: RuntimeState, unit_name: str, weapon_index: int):
+def _native_weapon(state: RuntimeState, unit_name: str, weapon_index: int):
     if isinstance(weapon_index, bool) or not isinstance(weapon_index, int):
         raise ValueError("weapon index must be an integer")
     unit = state.units.get(unit_name)
     if unit is None:
         raise ValueError(f"unit {unit_name!r} is not loaded")
-    if unit.weapon_info_set != "tianerx_optimus":
+    try:
+        table = native_weapon_table_for_unit(unit, require_exact_count=False)
+    except ValueError as exc:
         raise ValueError(
-            f"unit {unit_name!r} has no reconstructed weapon table; "
-            "only tianerx_optimus is supported"
-        )
-    if unit.num_weapons != len(OPTIMUS_TIANERX_WEAPONS):
-        raise ValueError(f"unit {unit_name!r} weapon count disagrees with Optimus table")
+            f"unit {unit_name!r} has no initialized native WeaponInfo table"
+        ) from exc
     if not 0 <= weapon_index < unit.num_weapons:
         raise ValueError(
             f"weapon index {weapon_index} is outside native range 0..{unit.num_weapons - 1}"
         )
-    return OPTIMUS_TIANERX_WEAPONS[weapon_index]
+    return table[weapon_index]
+
+
+# Kept as a private compatibility alias for callers from earlier checkpoints.
+_optimus_weapon = _native_weapon
 
 
 @dataclass(frozen=True)
@@ -278,10 +284,11 @@ def critical_ratio_with_weapon(
 ) -> int:
     """Mirror Unit(Battle).criticalRatioWithWeapon:againstUnit: (0x28c38).
 
-    For the only extracted weapon set (Tianerx Optimus), the method reads
-    WeaponInfo +0x14, adds the quartered effective-wave-power difference, then
-    clamps the result to [attacker Pilot.minCritical, 25]. The two successive
-    signed divisions by two in ARM both round toward zero.
+    The method reads the attacker's selected native WeaponInfo +0x14, adds
+    the quartered effective-wave-power difference, then clamps the result to
+    [attacker Pilot.minCritical, 25]. The two successive signed divisions by
+    two in ARM both round toward zero. Static records are available for all
+    43 UnitInfo IDs.
     """
     weapon = _optimus_weapon(state, attacker_unit_name, weapon_index)
     attacker_wave = _effective_wave_power(state, attacker_unit_name)
@@ -346,12 +353,7 @@ def attack_result_against_unit(
         raise ValueError("AttackCalculation attacker does not match the requested attacker")
     if calculation.defender_unit_name != defender_unit_name:
         raise ValueError("AttackCalculation defender does not match the requested defender")
-    if (
-        isinstance(calculation.weapon_index, bool)
-        or not isinstance(calculation.weapon_index, int)
-        or not 0 <= calculation.weapon_index < len(OPTIMUS_TIANERX_WEAPONS)
-    ):
-        raise ValueError("AttackCalculation weapon index is invalid")
+    _native_weapon(state, attacker_unit_name, calculation.weapon_index)
     for field_name in (
         "normal_damage",
         "critical_damage",
