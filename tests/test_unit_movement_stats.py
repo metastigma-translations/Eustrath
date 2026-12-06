@@ -115,6 +115,10 @@ class UnitMovementStatsTests(unittest.TestCase):
             (0, 0, 0, 0, 0, 0),
         )
 
+        self.assertEqual(unit.weapon_info_set, "native_unit_id_0")
+        self.assertEqual(unit.num_weapons, 4)
+        self.assertEqual(unit.ammo, (-1, -1, -1, -1))
+
     def test_unit_info_resolution_preserves_explicit_upgrade_slots(self):
         state = RuntimeState()
         unit = state.unit("Tianerx")
