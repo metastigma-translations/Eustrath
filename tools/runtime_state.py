@@ -246,7 +246,8 @@ class GameStageState:
 @dataclass
 class RuntimeState:
     # Native +[Unit archThunderAimPoint] class-global CGPoint at 0x91360.
-    arch_thunder_aim_point: Position | None = None
+    # The backing __bss global is zero-initialized by the Mach-O loader.
+    arch_thunder_aim_point: Position | None = Position(0, 0)
     stage: GameStageState = field(default_factory=GameStageState)
     units: dict[str, UnitState] = field(default_factory=dict)
     pilots: dict[str, PilotState] = field(default_factory=dict)
