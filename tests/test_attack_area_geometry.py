@@ -197,7 +197,9 @@ class AIAreaAttackSelectionTests(unittest.TestCase):
         self.assertEqual(selection.area_class_name, "LinearAttackArea")
         self.assertEqual(selection.reach, 20)
         self.assertEqual(selection.gain, 2)
-        self.assertEqual(selection.aim_point, Position(10, 0))
+        # Strict-greater tie handling preserves the first perimeter point
+        # that reaches the maximum gain; x=9 already covers this narrow line.
+        self.assertEqual(selection.aim_point, Position(9, 0))
         self.assertEqual(selection.candidate_points_tested, 84)
 
     def test_circular_and_bigbang_ai_paths_score_the_initial_area_without_scanning(self):
