@@ -2900,22 +2900,26 @@ class HeadlessScenarioRuntime:
         field_grid: Any,
         rolls_by_target: dict[str, tuple[int, int | None]],
     ) -> AreaAttackTurnReport:
-        """Mirror the supported Arch Thunder branch of GameStage.areaAttack.
+        """Mirror the supported native branches of GameStage.areaAttack.
 
         Native caller order at ARMv7 0x17a80:
           1. Read activeUnit.pilot.isPlayerControlled; save a non-player Pilot
              through FieldMapScreen.savePlayerPilot:.
           2. Read Unit.areaWeaponIndex and store it as GameStage.activeWeapon.
           3. Request showAreaAttackSceneByUnit:.
-          4. For areaWeaponId == 0 call GameStage.archThunderAttack, which
-             creates/queues every target AttackResult in liveUnits order.
-          5. Call activeUnit.usedWeapon:activeWeapon.
+          4. Branch on areaWeaponId: ID0 runs the dedicated Arch Thunder
+             producer; IDs1..6 run the AI nil-target aim search and generic
+             non-event target/result fan-out. Both queue copied 0x30-byte
+             AttackResults in liveUnits order.
+          5. Call activeUnit.usedWeapon:activeWeapon exactly once after the
+             selected producer has returned.
           6. Set didAttack, clear attackArea, then signal turnFinishedCondition.
 
-        The non-rendered FieldMapScreen request does not simulate its waits or
-        animation. Rolls are injected for deterministic headless replays. Only
-        the extracted Tianerx Optimus Arch Thunder case (areaWeaponId == 0) is
-        implemented; other generic area-weapon IDs fail closed.
+        The non-rendered FieldMapScreen request does not simulate waits or
+        animation. Rolls are injected for deterministic headless replays.
+        Hecatomb ID7 fails closed because its native shape factory returns nil.
+        The runNonPlayerTurn callback that chooses and invokes this path is
+        still a recorded request, not executed AI.
         """
         stage = self.state.stage
         active_name = stage.active_unit
