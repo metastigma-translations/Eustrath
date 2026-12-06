@@ -2360,25 +2360,87 @@ class BattleResourceAndFinishTurnIntegrationTests(unittest.TestCase):
             "finish_battle_completed_from_finish_turn",
         )
 
-    def test_area_attack_after_signal_is_classified_but_not_fabricated(self):
-        runtime, document, attacker, _opponent, pilot, _opponent_pilot = self.make_runtime(
+    def test_area_attack_after_signal_dispatches_native_finish_area_attack(self):
+        runtime, document, attacker, opponent, pilot, _opponent_pilot = self.make_runtime(
             weapon_index=5, did_attack=True
         )
         runtime.consume_primary_battle_weapon_resources()
+        runtime.state.stage.is_game_over = False
+        runtime.queue_area_attack_result(
+            opponent.name,
+            AttackResult(
+                damage=10, hp=990, experience=35, level=0,
+                hit=True, critical=False, destroyed=False,
+            ),
+        )
         runtime.state.stage.turn_finished_condition_signaled = True
-        before = (attacker.current_energy, attacker.ammo, pilot.will_power_change)
+
+        report = runtime.finish_turn_combat_branch(document)
+
+        self.assertIsNotNone(report)
+        self.assertEqual(report.branch.dispatch_selector, "finishAreaAttack")
+        self.assertTrue(report.branch.supported_here)
+        self.assertIsNone(report.battle_finish)
+        self.assertTrue(report.resource_costs_verified)
+        self.assertIsNotNone(report.area_attack_finish)
+        self.assertTrue(report.area_attack_finish.completed)
+        self.assertEqual(
+            report.area_attack_finish.total_experience_before_pilot, 35
+        )
+        self.assertEqual(opponent.current_hp, 990)
+        self.assertEqual(runtime.state.stage.area_attack_results, [])
+        self.assertEqual(pilot.will_power_change, 0)
+        self.assertEqual(
+            runtime.state.scene_events[-1]["type"],
+            "finish_area_attack_completed_from_finish_turn",
+        )
+
+    def test_area_finish_turn_stays_fail_closed_when_game_over_is_unknown(self):
+        runtime, document, _attacker, opponent, _pilot, _opponent_pilot = self.make_runtime(
+            weapon_index=5, did_attack=True
+        )
+        runtime.consume_primary_battle_weapon_resources()
+        runtime.queue_area_attack_result(
+            opponent.name,
+            AttackResult(
+                damage=10, hp=990, experience=35, level=0,
+                hit=True, critical=False, destroyed=False,
+            ),
+        )
+        runtime.state.stage.is_game_over = None
+        runtime.state.stage.turn_finished_condition_signaled = True
 
         report = runtime.finish_turn_combat_branch(document)
 
         self.assertIsNotNone(report)
         self.assertEqual(report.branch.dispatch_selector, "finishAreaAttack")
         self.assertFalse(report.branch.supported_here)
-        self.assertIsNone(report.battle_finish)
-        self.assertIn("0x30-byte", report.unsupported_reason)
-        self.assertEqual(
-            (attacker.current_energy, attacker.ammo, pilot.will_power_change),
-            before,
+        self.assertFalse(report.area_attack_finish.completed)
+        self.assertIn("isGameOver is unresolved", report.unsupported_reason)
+        self.assertEqual(runtime.state.stage.area_attack_results[0].unit_name, opponent.name)
+        self.assertEqual(opponent.current_hp, 1000)
+
+    def test_area_finish_turn_requires_primary_resource_step_before_dispatch(self):
+        runtime, document, _attacker, opponent, _pilot, _opponent_pilot = self.make_runtime(
+            weapon_index=5, did_attack=True
         )
+        runtime.queue_area_attack_result(
+            opponent.name,
+            AttackResult(
+                damage=10, hp=990, experience=35, level=0,
+                hit=True, critical=False, destroyed=False,
+            ),
+        )
+        runtime.state.stage.is_game_over = False
+        runtime.state.stage.turn_finished_condition_signaled = True
+
+        report = runtime.finish_turn_combat_branch(document)
+
+        self.assertIsNotNone(report)
+        self.assertFalse(report.branch.supported_here)
+        self.assertIn("Unit.usedWeapon", report.unsupported_reason)
+        self.assertEqual(len(runtime.state.stage.area_attack_results), 1)
+        self.assertEqual(opponent.current_hp, 1000)
 
     def test_countered_attack_is_not_finalized_without_reverse_resource_use(self):
         runtime, document, attacker, _opponent, pilot, _opponent_pilot = self.make_runtime(
