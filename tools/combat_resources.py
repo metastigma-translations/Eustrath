@@ -70,13 +70,11 @@ def unit_area_weapon_selection(
     if (
         isinstance(unit.num_weapons, bool)
         or not isinstance(unit.num_weapons, int)
-        or unit.num_weapons != len(OPTIMUS_TIANERX_WEAPONS)
+        or not 1 <= unit.num_weapons <= len(OPTIMUS_TIANERX_WEAPONS)
     ):
         raise ValueError(
-            f"unit {unit_name!r} weapon count disagrees with the extracted Optimus table"
+            f"unit {unit_name!r} weapon count is outside the extracted Optimus table"
         )
-    if unit.num_weapons <= 0:
-        raise ValueError(f"unit {unit_name!r} has no weapon records")
 
     last_index = unit.num_weapons - 1
     weapon = OPTIMUS_TIANERX_WEAPONS[last_index]
