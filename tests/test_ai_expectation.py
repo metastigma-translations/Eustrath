@@ -236,7 +236,8 @@ class NativeDefensivePPSequenceTests(unittest.TestCase):
         )
         resolve_pilot_info(pilot)
         levels = [0] * 15
-        levels[ability_index] = 2
+        for index in (9, 10, 12):
+            levels[index] = 2
         pilot.pp_levels = tuple(levels)
         pilot.pp_flags = (0,) * 15
         pilot.temp_pp_flags = (0,) * 15
