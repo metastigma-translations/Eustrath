@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Validate extracted Eustrath .fd grids and print a JSON inventory.
+"""Validate .fd grids and resolve native fieldType identifiers.
 
-This tool does not interpret tile identifiers. It checks that every non-empty
-row is a rectangular sequence of two-character tokens.
+The JSON inventory keeps original short codes intact. parse_field_type_grid()
+is the explicit bridge from those two-character codes to the native map
+fieldType numbers used by movement-cost lookup.
 """
 from __future__ import annotations
 
@@ -14,6 +15,11 @@ from collections import Counter
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+try:
+    from tools.field_info import FIELD_TYPE_BY_SHORT_NAME
+except ModuleNotFoundError:  # pragma: no cover - direct script execution
+    from field_info import FIELD_TYPE_BY_SHORT_NAME
+
 TOKEN_RE = re.compile(r"^[A-Za-z0-9]{2}$")
 
 
@@ -24,6 +30,14 @@ class MapSummary:
     height: int
     cells: int
     tile_counts: dict[str, int]
+
+
+@dataclass(frozen=True)
+class FieldTypeGrid:
+    path: str
+    width: int
+    height: int
+    field_types: tuple[int, ...]
 
 
 def parse_map_text(text: str, source: str = "<memory>") -> MapSummary:
@@ -58,6 +72,30 @@ def parse_map_text(text: str, source: str = "<memory>") -> MapSummary:
         cells=expected_width * len(rows),
         tile_counts=dict(sorted(counts.items())),
     )
+
+
+def parse_field_type_grid(text: str, source: str = "<memory>") -> FieldTypeGrid:
+    """Parse a .fd map and resolve each short code to the native fieldType ID.
+
+    The returned field_types tuple is row-major and can be passed directly to
+    tools.mobility_map.build_mobility_map(...).
+    """
+    summary = parse_map_text(text, source)
+    rows = [
+        line.strip().split()
+        for line in text.splitlines()
+        if line.strip()
+    ]
+    field_ids: list[int] = []
+    for row_index, row in enumerate(rows, start=1):
+        for column_index, short_name in enumerate(row, start=1):
+            field_type = FIELD_TYPE_BY_SHORT_NAME.get(short_name)
+            if field_type is None:
+                raise ValueError(
+                    f"{source}:{row_index}:{column_index}: unknown native field code {short_name!r}"
+                )
+            field_ids.append(field_type)
+    return FieldTypeGrid(summary.path, summary.width, summary.height, tuple(field_ids))
 
 
 def collect_maps(paths: list[Path]) -> list[Path]:

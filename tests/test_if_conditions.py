@@ -48,19 +48,116 @@ class IfConditionTests(unittest.TestCase):
         ))
 
     def test_boolean_connectors_short_circuit_unsupported_right_terms(self) -> None:
+        # The unrecognized legacy spelling is skipped when short-circuited.
         self.assertFalse(evaluate_condition(
-            "$unit(Phalarinx), $unit(PyroKnight) is $attr(hpisbelow=50)", self.state
+            "$unit(Phalarinx), $unit(PyroKnight) is $attr(hpinsbelow=50)", self.state
         ))
         self.assertTrue(evaluate_condition(
-            "$unit(PyroKnight) : $unit(Phalarinx) is $attr(hpisbelow=50)", self.state
+            "$unit(PyroKnight) : $unit(Phalarinx) is $attr(hpinsbelow=50)", self.state
         ))
 
-    def test_attributes_without_verified_runtime_values_fail_closed(self) -> None:
+    def test_hp_is_below_uses_strict_current_hp_percentage_against_native_maxhp(self) -> None:
+        unit = self.state.unit("Tianerx")
+        self.state.stage.live_units.append("Tianerx")
+        unit.current_hp = 1049
+        self.assertTrue(evaluate_condition("$unit(Tianerx) is $attr(hpisbelow=50)", self.state))
+        unit.current_hp = 1050  # exactly 50%; native comparison is strict
+        self.assertFalse(evaluate_condition("$unit(Tianerx) is $attr(hpisbelow=50)", self.state))
+        unit.current_hp = 1051
+        self.assertFalse(evaluate_condition("$unit(Tianerx) is $attr(hpisbelow=50)", self.state))
+
+    def test_hp_is_below_uses_pilot_level_and_equipped_item_in_maxhp_getter(self) -> None:
+        from tools.pilot_info import resolve_pilot_info
+
+        unit = self.state.unit("Tianerx")
+        self.state.stage.live_units.append("Tianerx")
+        pilot = self.state.pilot("Luke")
+        resolve_pilot_info(pilot)
+        pilot.level = 8
+        unit.pilot_name = pilot.name
+        unit.equipped_item = "Fire Jewel"
+        # Effective maxHP = 2100 + 80 pilot HP + 500 item increment = 2680.
+        unit.current_hp = 1339
+        self.assertTrue(evaluate_condition("$unit(Tianerx) is $attr(hpisbelow=50)", self.state))
+        unit.current_hp = 1340
+        self.assertFalse(evaluate_condition("$unit(Tianerx) is $attr(hpisbelow=50)", self.state))
+
+    def test_level_is_above_uses_mounted_pilot_level_and_strict_comparison(self) -> None:
+        from tools.pilot_info import resolve_pilot_info
+
+        unit = self.state.unit("Tianerx")
+        self.state.stage.live_units.append("Tianerx")
+        pilot = self.state.pilot("Luke")
+        resolve_pilot_info(pilot)
+        pilot.level = 60
+        unit.pilot_name = pilot.name
+        self.assertTrue(evaluate_condition("$unit(Tianerx) is $attr(levelisabove=59)", self.state))
+        self.assertFalse(evaluate_condition("$unit(Tianerx) is $attr(levelisabove=60)", self.state))
+        self.assertTrue(evaluate_condition("$unit(Tianerx) is $attr(levelisabove=60) not", self.state))
+
+    def test_side_condition_uses_mounted_pilot_faction_native_comparison(self) -> None:
+        unit = self.state.unit("Tianerx")
+        pilot = self.state.pilot("Luke")
+        unit.pilot_name = pilot.name
+        self.state.stage.live_units.append(unit.name)
+
+        # Unit.isAttribute reads Unit.pilot.faction, not Unit.faction.
+        unit.faction = 1
+        pilot.faction = 0
+        self.assertTrue(evaluate_condition("$unit(Tianerx) is $attr(side=ALLY)", self.state))
+        self.assertFalse(evaluate_condition("$unit(Tianerx) is $attr(side=enemy)", self.state))
+
+        # The original predicate uses -1 for enemy, despite #set side=enemy
+        # assigning faction 1. Preserve that native comparison exactly.
+        pilot.faction = 1
+        self.assertFalse(evaluate_condition("$unit(Tianerx) is $attr(side=enemy)", self.state))
+        pilot.faction = -1
+        self.assertTrue(evaluate_condition("$unit(Tianerx) is $attr(side=ENEMY)", self.state))
+        self.assertFalse(evaluate_condition("$unit(Tianerx) is $attr(side=ally)", self.state))
+
+    def test_unpiloted_unit_side_uses_native_nil_faction_default(self) -> None:
+        unit = self.state.unit("Unpiloted")
+        self.state.stage.live_units.append(unit.name)
+        self.assertTrue(evaluate_condition("$unit(Unpiloted) is $attr(side=ally)", self.state))
+        self.assertFalse(evaluate_condition("$unit(Unpiloted) is $attr(side=enemy)", self.state))
+
+    def test_missing_unit_state_and_pilot_state_fail_closed(self) -> None:
         self.state.stage.live_units.append("Phalarinx")
         with self.assertRaises(UnsupportedCondition):
             evaluate_condition("$unit(Phalarinx) is $attr(hpisbelow=50)", self.state)
+
+        unit = self.state.unit("Tianerx")
+        self.state.stage.live_units.append("Tianerx")
+        unit.pilot_name = "UnloadedPilot"
         with self.assertRaises(UnsupportedCondition):
-            evaluate_condition("$pilot(Evelin) is $attr(side=ally)", self.state)
+            evaluate_condition("$unit(Tianerx) is $attr(levelisabove=50)", self.state)
+
+    def test_pilot_side_ally_condition_uses_native_ally_roster(self) -> None:
+        # The type-4 Pilot path in ScriptInterpreter.ifStatement calls
+        # GameStage.pilotIsAlly:, so the predicate is roster membership.
+        # It does not require inventing a Pilot.faction value.
+        pilot = self.state.pilot("Evelin")
+        self.assertIsNone(pilot.faction)
+        self.assertTrue(evaluate_condition(
+            "$pilot(Evelin) is $attr(side=ally)", self.state
+        ))
+        self.assertFalse(evaluate_condition(
+            "$pilot(Elvin) is $attr(side=ally)", self.state
+        ))
+
+    def test_unverified_pilot_attribute_qualifiers_still_fail_closed(self) -> None:
+        with self.assertRaises(UnsupportedCondition):
+            evaluate_condition("$pilot(Evelin) is $attr(side=enemy)", self.state)
+        with self.assertRaises(UnsupportedCondition):
+            evaluate_condition("$pilot(Evelin) is $attr(levelisabove=10)", self.state)
+
+    def test_non_unit_and_unknown_attribute_qualifiers_fail_closed(self) -> None:
+        unit = self.state.unit("Tianerx")
+        self.state.stage.live_units.append("Tianerx")
+        with self.assertRaises(UnsupportedCondition):
+            evaluate_condition("$unit(Tianerx) is $attr(hpinsbelow=90)", self.state)
+        with self.assertRaises(UnsupportedCondition):
+            evaluate_condition("$unit(Tianerx) is $attr(equipable=false)", self.state)
 
     def test_unknown_attribute_fails_closed(self) -> None:
         self.state.stage.live_units.append("A")
@@ -75,11 +172,15 @@ class IfConditionTests(unittest.TestCase):
         with self.assertRaises(ConditionSyntaxError):
             parse_condition("$flag(name) garbage")
 
-    def test_wildcard_unit_nouns_are_not_treated_as_named_objects(self) -> None:
-        # Exact wildcard noun semantics are handled by Noun.matchesUnit:, not
-        # GameStage.unitIsLive:. Do not pretend these strings are roster names.
-        with self.assertRaises(UnsupportedCondition):
-            evaluate_condition("$unit(any-enemy)", self.state)
+    def test_wildcard_looking_unit_values_use_exact_native_live_membership(self) -> None:
+        # ScriptInterpreter.ifStatement calls GameStage.unitIsLive: for
+        # $unit(...); it does not use Noun.matchesUnit:, which is used by
+        # #when event collectors. Therefore these names do not match actual
+        # live Units in #if, and postfix not negates that false result.
+        for value in ("any-enemy", "any-ally", "any-Sniper", "all-enemies", "all-allies"):
+            with self.subTest(value=value):
+                self.assertFalse(evaluate_condition(f"$unit({value})", self.state))
+                self.assertTrue(evaluate_condition(f"$unit({value}) not", self.state))
 
 
 if __name__ == "__main__":

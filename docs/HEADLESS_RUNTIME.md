@@ -6,7 +6,7 @@ This milestone adds a conservative executor for the verified opening setup and e
 
 ### `#join $pilot(name)`
 
-`ScriptInterpreter.joinCommand` resolves a normal pilot and calls `GameStage.pilotJoin:`. The native method:
+`ScriptInterpreter.joinCommand` resolves a normal pilot and calls `GameStage.pilotJoin:`. method:
 
 1. sets `Pilot.faction` to `0`;
 2. sets `Pilot.playerControlled` to `YES`;
@@ -20,17 +20,80 @@ The headless implementation mirrors those state/collection changes.
 
 `ScriptInterpreter.mountCommand` resolves both references and dispatches to `GameStage.mountPilot:onUnit:`. The stage method calls `Pilot.mountOnUnit:`, `Unit.reset`, `Unit.fillHP`, and `Unit.fillEnergy`. If the pilot is already in `allyPilots`, the unit is added to `allyUnits` and removed from `departedUnits`.
 
-`Pilot.mountOnUnit:` maintains reciprocal `Pilot.unit` / `Unit.pilot` links and detaches the pilot from any prior unit. `GameStage.createOffStageUnit:` creates a unit by name, sets its map, and adds it to `offStageUnits`. `GameStage.createPilot:` allocates a Pilot with `initWithName:`. Since this archive contains no standalone unit/pilot data tables, the headless runner creates explicitly marked placeholder records when permitted. Repeated template-style pilot mounts receive distinct internal records; the original visible/template name is retained separately.
+`Pilot.mountOnUnit:` maintains reciprocal `Pilot.unit` / `Unit.pilot` links and detaches the pilot from any prior unit. `GameStage.createOffStageUnit:` creates a unit by name, sets its map, and adds it to `offStageUnits`. `GameStage.createPilot:` allocates a Pilot with `initWithName:`. The executable contains embedded `UnitInfo` and Pilot tables, now extracted into `tools/unit_info.py` and `tools/pilot_info.py`. On first materialization, the headless runtime mirrors `Unit.initWithName:`: it checks an exact model name first, then a `modelName + "-"` prefix (for example, `Scout-2` resolves to `Scout`), while preserving the complete scenario instance name as the Unit key. It immediately attaches the static record and base stats rather than waiting for a later mount or stat getter. The native `Unit.initWithIndex:` zeroes all six integers in `UnitUpgrade`; the resolver now initializes all six upgrade slots to zero while preserving any explicitly recovered value. Exact pilot names resolve to PilotInfo records. Unknown model/pilot names still become explicitly marked placeholders when permitted. Repeated template-style pilot mounts receive distinct internal records; the original visible/template name is retained separately.
 
-The native `Unit.reset` method has additional internal effects that are not fully reconstructed. The runtime records that it was invoked and only fills current HP/energy if corresponding max stats are already known. It does not invent missing unit stats.
+The native `Unit.reset` method has additional effects that are not fully reconstructed, but its `fillHP` and `fillEnergy` calls now use the recovered native getters. HP and energy are filled from UnitInfo, all six UnitUpgrade fields, the mounted pilot's level, and the equipped item's corresponding ability increment. If required model or equipment data is unknown, the headless runtime leaves the refill unresolved rather than substituting a guessed base-only value.
 
 ### `#set $unit(name) ...`
 
-The native `ScriptInterpreter.setCommand` routes position, attribute and item references to `Unit.setCellPositionValue:`, `Unit.setAttribute:value:withInterpreter:`, and `Unit.storeItem:`. The headless runner applies parsed positions and stored-item references. Attribute assignments are retained verbatim in `script_attributes`; their setter-specific side effects are not guessed, so those `#set` records are reported as partial.
+The native `ScriptInterpreter.setCommand` routes position, attribute and item references to `Unit.setCellPositionValue:`, `Unit.setAttribute:value:withInterpreter:`, and `Unit.storeItem:`. The headless runner applies positions and stores item references separately from equipment. Known scenario item names are resolved through `tools/item_info.py` to their native ItemInfo IDs (for example, `Fire Jewel` → item ID 2), retained as `stored_item_id`, and left distinct from `equipped_item`; a stored reference is not silently treated as an equipped item or granted equipment bonuses. `tools/unit_attributes.py` implements the verified setter paths for `maxhp`, `hp`, `maxen`, `mobility`, `armor`, `barrier`, `power`, `wpower`, `actcount`, `will`, `abwill`, `ablevel`, `attackpreference`, `attacktype`, `side`, `control`, `movepattern`, `bossunit`, `minhp`, and `repairmodule`. Native `maxhp` changes `UnitUpgrade.maxHP` and refills through the derived `Unit.maxHP` getter; it does not rewrite `UnitInfo.maxHP`. Native `hp` assigns the supplied current-HP value directly rather than applying a delta or clamping inside `Unit.adjustHP:`. Every assignment is also retained verbatim in `script_attributes`; unsupported attributes remain raw and cause the corresponding `#set` record to be reported as partial. The scenario-only `equipable=false` assignment has no matching selector or attribute string in the executable and is not modeled as a native Unit field. The native `side` setter sends `Pilot.setFaction:` to the mounted `Unit.pilot` (`ally` → 0, `enemy` → 1); a missing pilot is a nil-message no-op, and the headless model updates `PilotState.faction`, not a separate Unit faction.
+
+### Consumable upgrade limits
+
+`Unit.upgradeLimit` is a six-integer table indexed by the resolved `UnitInfo.unitId`. All 43 rows are extracted into `tools/unit_upgrade_limits.py` in native `UnitUpgrade` field order: maxHP, maxEnergy, armor, barrier, power, mobility. When `powerUp == 3`, the getter uses a separate fixed Optimus limit vector `(3000, 100, 100, 300, 30, 5)`.
+
+`Unit.upgradeStatusWithConsumable:` returns a preview structure. For each field it computes `min(current UnitUpgrade + Item.incrementForAbility:, Unit.upgradeLimit)`; ability IDs are applied in this order: maxHP 5, maxEnergy 6, armor 0, barrier 1, power 2, mobility 3. The headless helper `upgrade_status_with_consumable(...)` reproduces this calculation but deliberately does not consume an item or commit the returned values to UnitUpgrade; the game action/call site that commits the preview has not yet been reconstructed.
+
+## Native Unit stats and story transformations
+
+The six UnitUpgrade integers are ordered maxHP, maxEnergy, armor, barrier, power, and mobility. Unit.initWithIndex: zeroes the full 0x18-byte structure and initializes powerUp to 0. The adjustMaxHP:, adjustMaxEnergy:, adjustArmor:, adjustBarrier:, adjustPower:, and adjustMobility: methods add to the corresponding upgrade slot and clamp that slot at zero.
+
+The ARMv7 getters now resolve all six displayed combat stats:
+
+- maxHP = UnitInfo.maxHP + UnitUpgrade.maxHP + pilot.level * (isMechanicalUnit ? 30 : 10) + equippedItem.incrementForAbility:5
+- maxEnergy = UnitInfo.maxEnergy + UnitUpgrade.maxEnergy + pilot.level + equippedItem.incrementForAbility:6
+- armor = UnitInfo.armor + UnitUpgrade.armor + equippedItem.incrementForAbility:0 + (isMechanicalUnit ? pilot.level * 10 : 0)
+- barrier = UnitInfo.barrier + UnitUpgrade.barrier + equippedItem.incrementForAbility:1 + (isMechanicalUnit ? 0 : pilot.level * 5)
+- power = UnitInfo.power + UnitUpgrade.power + equippedItem.incrementForAbility:2 + (isMechanicalUnit ? 0 : ceil(pilot.level / 4))
+- mobility = UnitInfo.mobility + UnitUpgrade.mobility + equippedItem.incrementForAbility:3 + pilot.activePPLevel:10, unless bossUnit delegates mobility to its boss.
+
+Unit.isMechanicalUnit is the exact UnitInfo predicate unitId == 15 || unitId > 28. A missing pilot contributes level 0 through Objective-C nil messaging. Equipment bonuses come only from equippedItem; #set $item(...) stores a distinct storedItem reference and does not equip it.
+
+The #upgrade and #enhance commands reproduce the verified adjacent-record transformation. Native upgrade type 2 is accepted only for UnitInfo IDs 0, 2, and 12; enhancement type 1 is accepted only for ID 0. The operation advances the UnitInfo pointer by one 0x30-byte record, refreshes model-derived base stats and movement type, and sets powerUp to 2 or 1. Enhancement also decrements numWeapons when that count is known. Scenario instance names and all six UnitUpgrade values are preserved.
+
+The #optimus command is reconstructed from its separate ARMv7 path and static data. It accepts a UnitInfo unitId of 0 or 1, switches UnitInfo to a separate static Tianerx Optimus record (7,000 HP, 300 energy, 150 armor, 700 barrier, 40 power, 9 mobility, Fly), sets powerUp=3 and numWeapons=6, assigns the native six-entry WeaponInfo table, and copies each WeaponInfo +0x24 value into the active ammo prefix. This is separate from the sequential #upgrade/#enhance table. Sprite/weapon presentation and battle behavior remain outside headless scope, so the state mutation is marked partial.
+
+### `#depart $pilot(name)`
+
+`ScriptInterpreter.departCommand` resolves a normal Pilot and calls `GameStage.pilotDepart:`. The stage method acts only when the Pilot is in `allyPilots`: it removes that Pilot from `allyPilots` and adds it to `departedPilots`. If `Pilot.unit` is non-nil, it calls `Unit.equipItem:nil` (which clears the equipped-item link and refills current HP/EN from the getters), adds the Unit to `departedUnits`, and removes it from `allyUnits`, `liveUnits`, `destroyedUnits`, and `offStageUnits`. The native method does not call `Pilot.dismount` or `Map.removeUnit:`; the reciprocal `Pilot.unit` / `Unit.pilot` links and `Map.unitList` membership therefore remain unchanged. The headless implementation preserves these collection and equipment effects. It does not model the Item object's reciprocal `unit` pointer separately.
+
+### `#board $unit(host) $pilot(passenger)`
+
+The script handler resolves a host Unit and passenger Pilot, then dispatches to `GameStage.boardPassenger:onUnit:`. The native stage method invokes `Pilot.board:` with the passenger Pilot and host Unit. `Pilot.board:` detaches the Pilot from any previous Unit, dismounts an existing passenger from the new host, stores reciprocal `Unit.passenger` / `Pilot.unit` links, and adds the passenger to `allyPilots` only when the host Unit's primary Pilot is already in that ally roster. The headless implementation mirrors those relationship and roster changes without simulating boarding UI or animation.
+
+### `#dismount $pilot(name)`
+
+`ScriptInterpreter.dismountCommand` resolves a normal Pilot and calls `GameStage.dismountPilot:`, which calls `Pilot.dismount`. The native Pilot method clears the reciprocal `Unit.pilot` link when the Unit's primary pilot is the caller; otherwise it clears `Unit.passenger` when that is the caller. It then clears `Pilot.unit`. The headless operation preserves this exact primary-pilot/passenger distinction and does not change ally/departed rosters.
+
+### `#resurrect $unit(name)`
+
+`ScriptInterpreter.resurrectCommand` resolves a normal Unit and calls `GameStage.resurrectUnit:`. The stage method acts only when the Unit is in `destroyedUnits`; it then adds the Unit to `offStageUnits` and removes it from `destroyedUnits`. It does not add the Unit to `liveUnits` or `Map.unitList`. A subsequent `#appear` performs the separate off-stage → live transition and calls `Map.appearUnit:`. Unknown Unit references or Units not in the destroyed collection are no-ops.
+
+### `#retreat`
+
+`ScriptInterpreter.retreatCommand` takes no references and calls `GameStage.retreatAllEnemies`. The native method snapshots `liveUnits`, filters the snapshot through `Unit.isEnemyUnit`, removes the resulting enemy array from `liveUnits`, unions it into `offStageUnits`, then asks the map to run `disappearUnit:` for each selected Unit on the main thread. `Unit.isEnemyUnit` classifies an unpiloted Unit as enemy; a piloted Unit delegates to `Pilot.isEnemy` (`faction != 0`). The headless operation preserves the snapshot/filter-before-mutation order, removes selected Units from `Map.unitList`, and records the disappearance requests without rendering animation. Unknown/missing pilot faction data fails closed before any collection is mutated.
+
+### `#outburst $unit(name)`
+
+`ScriptInterpreter.outburstCommand` resolves a normal Unit and calls `GameStage.unitOutburst:`. The stage method checks the Unit against its map's `unitList`; only a Unit already attached to the map receives `Unit.doOutburst`. That method makes the Unit visible, requests effect ID 20, waits for the effect, and sends `setOutburst:YES` to the mounted Pilot. The headless implementation mirrors the visibility and Pilot outburst state and records the effect request. It does not render the effect or perform the native wait. An unpiloted Unit still becomes visible and requests the effect; the Objective-C nil-message to Pilot is a no-op.
 
 ### `#appear $unit(name)`
 
-`GameStage.unitAppear:` checks `liveUnits`, adds the unit to `liveUnits`, removes it from `offStageUnits`, calls `Pilot.allPPUsed` when a pilot is mounted, and requests `Map.appearUnit:`. The headless runner mirrors the collection and PP-state transitions and records the map-appearance request. It does not render the unit.
+`GameStage.unitAppear:` checks `liveUnits`, adds the unit to `liveUnits`, removes it from `offStageUnits`, calls `Pilot.allPPUsed` when a pilot is mounted, and requests `Map.appearUnit:`. The native `Map.appearUnit:` calls `Map.addUnit:`, which adds the Unit to the Map's `unitList` and sets `Unit.map`. The headless runner therefore tracks `GameStage.liveUnits` and `Map.unitList` separately; appearance adds to both. The map animation itself is not rendered.
+
+### `#disappear $unit(name)`
+
+`GameStage.unitDisappear:` acts only for a Unit in `liveUnits`. It calls `Map.disappearUnit:`, removes the Unit from `liveUnits`, and adds it to `offStageUnits`. `Map.disappearUnit:` calls `Unit.disappear` and `Map.removeUnit:`; the latter clears `Unit.map` when it points to this Map and removes the Unit from `unitList`. The headless runner mirrors these collection changes and records, but does not render, the disappearance animation.
+
+### \`#place $unit(actor) $unit(target)\`
+
+The only observed \`#place\` command is in Stage57 and uses two normal Unit references. \`ScriptInterpreter.placeCommand\` dispatches to \`GameStage.unit:placeNearUnit:\`. The ARMv7 method reads the actor's \`Unit.map\`, obtains the target's \`cellPosition\`, calls that Map's \`emptyCellNearCell:\`, and sends the returned point directly to the actor through \`Unit.setCellPosition:\`.
+
+The headless implementation therefore requires a loaded actor with a resolved Map reference and a target with a resolved cell position. It builds occupancy from the native \`Map.unitList\`, then uses the existing exact radius-1..99 Manhattan-ring search (top, right, bottom, left edge order) and directly updates the actor's logical position. Unlike \`#move\`, this method has no \`Map.includesUnit:\` actor-membership gate, does not calculate a mobility route, and does not create \`didMove\` or \`moved\` event callbacks. Rendering remains outside headless scope.
+
+### `#bluewing $pos(x y)` / `#movebluewing $pos(x y)`
+
+Both ScriptInterpreter handlers require one `$pos(x y)` reference. `#bluewing` calls `GameStage.showBlueWingAt:`, which converts the DLPoint to CGPoint and sends `setBlueWingPosition:` followed by `showBlueWing` to `WorldMapScreen`. `#movebluewing` calls `GameStage.moveBlueWingTo:`, which sends `moveBlueWingTo:` and then `showBlueWing`; the screen's `moveBlueWingTo:` method performs the animation and calls the native `_DLWaitTime` helper. These are world-map presentation operations, not Unit movement. The headless runner validates and records the requested coordinates and selector sequence; it does not change Unit positions, render the Blue Wing, animate it, or wait. Both commands are marked partial.
 
 ### `#ignite $unit(name)` / `#ignite $pilot(name)`
 
@@ -48,7 +111,7 @@ The ARMv7 `ScriptInterpreter.ifStatement` body dispatches the basic noun checks 
 
 The native expression scanner uses comma as AND and colon as OR. It folds the expression as it scans and short-circuits a false AND or true OR, so later terms are not evaluated after the result is determined. A postfix `not` negates its immediately preceding condition. The headless runtime implements those checks and executes nested conditional branches, including `#elseif` selection.
 
-Conditions qualified by `$attr(...)` are intentionally rejected while their native runtime-derived inputs are incomplete. This includes `hpisbelow` (which uses `hp` and the computed `maxHP` getter), `side` (which depends on faction resolution), and `levelisabove` (which reads a runtime level through the native object graph). These are separate from event noun matching. An unsupported active condition stops the section; an expression in an inactive parent branch is not evaluated.
+The verified Unit predicates `hpisbelow`, `levelisabove`, and `side` are evaluated using native-derived state. `hpisbelow=N` compares `currentHP * 100 < maxHP * N` (strictly below, so equality is false); maxHP uses the full Unit getter including UnitInfo, UnitUpgrade, pilot level, and equipped-item bonuses. `levelisabove=N` compares the mounted Pilot's level strictly greater than N; a nil pilot contributes level 0. `side` reads the mounted `Pilot.faction`: the native conditional maps `ally` to 0 and `enemy` to -1 (other values map to 1). This is distinct from the `#set side` setter's `enemy` value of 1, and the asymmetry is preserved rather than normalized. The observed `$pilot(name) is $attr(side=ally)` form is dispatched through `GameStage.pilotIsAlly:` and therefore checks ally-roster membership; it does not read or infer `Pilot.faction`. Other Pilot qualifiers (including `side=enemy`), unknown qualifiers such as the scenario typo `hpinsbelow`, and attribute qualifiers on flags remain unsupported. Wildcard-looking `$unit(...)` values in `#if` use exact `GameStage.unitIsLive:` membership and therefore evaluate false unless a Unit literally has that name; the native `ifStatement` path does not call `Noun.matchesUnit:`. The latter wildcard matcher belongs to `#when` event collection. An unsupported active condition stops the section; short-circuited or inactive-branch expressions are not evaluated.
 
 ### `#when ... , go N`
 
@@ -58,9 +121,328 @@ The headless runner retains the parsed subject, predicate, optional object, targ
 
 The native binary assigns paired predicates `provokedwith=1`, `foughtwith=2`, `missed=3`, `attacked=4`, `killing=5`, and `killed=6`. Their collectors filter `eventSet` by condition ID and test the registered nouns with `Noun.matchesUnit:` before adding matching event objects to the `sceneEvents` queue. The native helper's argument order is non-intuitive: `GameEvent.subject` is tested against the callback's `object` Unit, and `GameEvent.object` against the callback's `subject` Unit. The headless `collect_pair_event(...)` API reproduces this matching and queue insertion for these paired predicates.
 
-The Noun matcher reproduces exact named units, pilot-on-unit references, `any-enemy` / `any-ally`, and `any-<model>` when the needed facts are available. The original `Unit.isEnemyUnit` treats an unpiloted unit as enemy and otherwise asks the mounted Pilot; `Pilot.isEnemy` returns `faction != 0`. Therefore a missing pilot faction causes a fail-closed error rather than an invented classification. `any-<model>` requires an explicit `UnitState.model_name`; ambiguous template-pilot references also fail closed. `all-enemy(s)` and `all-ally(ies)` return false in `Noun.matchesUnit:` and are handled by a separate `collectDestroyed` path, which is not yet implemented.
+The Noun matcher reproduces exact named units, pilot-on-unit references, `any-enemy` / `any-ally`, and `any-<model>` when the needed facts are available. The original `Unit.isEnemyUnit` treats an unpiloted unit as enemy and otherwise asks the mounted Pilot; `Pilot.isEnemy` returns `faction != 0`. Therefore a missing pilot faction causes a fail-closed error rather than an invented classification. `any-<model>` requires an explicit `UnitState.model_name`; the native `Unit.isSameModel:` comparison is case-sensitive. Ambiguous template-pilot references also fail closed. `all-enemy(s)` and `all-ally(ies)` return false in `Noun.matchesUnit:` and are handled by the separate destruction collector.
 
-This is only the native registration-to-queue matching step. The runner does **not** yet generate these callbacks from combat/movement, run `collectDestroyed`, evaluate `timeelapsed`, reproduce the special moved-region collector, flush `sceneEvents`, or execute `go N` target sections. Unknown predicate spellings such as `foughtwithdb` and the misspelled `isdestoryed` remain stored without being reinterpreted.
+The separate native collectors use condition IDs `moved=0`, `isdestroyed=7`, and `timeelapsed=8`. `collect_destroyed_events()` mirrors `GameStage.collectDestroyed`: exact and `any-*` unit nouns are checked against the caller-maintained `destroyed_units` collection, while `all-enemies` / `all-allies` are checked against the post-destruction `live_units` collection. The caller must update those collections first; the collector does not simulate damage, death, or unit removal. Missing unit records or unknown factions fail closed.
+
+`GameStage.unit:moveToCell:` first calls `Map.includesUnit:`, which checks membership in `Map.unitList`; it does not use `GameStage.liveUnits` as its movement gate. If present, `GameStage.moveUnit:toCell:` invokes `Map.getShortestPathFromUnit:` to build the movement reachability map. The map method later reconstructs a selected route with `constructBackPath:toCell:` and calls `FieldMapScreen.animateUnit:toCell:duration:` for its resolved steps. At the start of each screen animation call, the binary invokes `Unit.setCellPosition:` for that step; the visual animation is configured afterward. The headless runner models `Map.unitList` separately in `GameStageState.map_units`; `#appear` adds to it, and `#disappear` removes from it. Both `apply_resolved_movement_path(...)` and `apply_backpointer_movement_path(...)` gate on that list.
+
+`Unit.mobility` is reconstructed from its ARMv7 getter. If `bossUnit` is non-null, it delegates to that Unit's `mobility`. Otherwise it adds `UnitInfo.mobility`, `UnitUpgrade.mobility`, `equippedItem.incrementForAbility:3`, and `pilot.activePPLevel:10`. `Pilot.activePPLevel:` returns the signed `ppLevel[index]` byte multiplied by the unsigned `ppFlag[index]` byte. The two 15-byte arrays are embedded in Pilot and begin zeroed for a newly allocated object. `Pilot.allPPUsed` sets `ppLevel[0]` to zero and clears `ppFlag[1..14]`; the headless `#appear` path mirrors those exact mutations. `Unit.movementType` first honors `movementTypeAsBoss` when it is not `-1`; otherwise `movementTypeWithEquipment:` reads `equippedItem.incrementForAbility:4` and uses that value only when it is greater than the UnitInfo base movement type. The movement-type getter does not use pilot PP index 4.
+
+`tools/unit_info.py` contains all 43 static UnitInfo records (0x30-byte stride): `modelName` NSString, unique elemental-type NSString, numeric `elementalType`, six base stat integers, `movementType`, one uninterpreted auxiliary integer, and `unitId`. The native getters confirm `modelName` at record offset `+0`, `uniqueElementalTypeString` at `+4`, `elementalType` at `+8`, `movementType` at `+0x24`, and `unitId` at `+0x2c`. `find_unit_info_for_instance_name()` mirrors `Unit.initWithName:`: exact modelName first, then a prefix match requiring `modelName + '-'` (e.g. `Scout-1` resolves to model `Scout`). The full scenario instance name is preserved on Unit while `model_name` and base stats are resolved from the matched record.
+
+`tools/item_info.py` contains the 29 named item records and their ability ID / increment pairs, plus the separate 32-value ability vector for special item ID 29. Ability IDs 3 and 4 are the mobility and movement-type inputs used by the Unit getters. The recovered names include Celerity Drive (+1 mobility), Lightning Drive (+2), Celestial Feather (Hover), and Celestial Wing (Fly). Unknown equipped item names fail closed unless a verified numeric item ID or explicit mobility increment is supplied.
+
+`tools/pilot_info.py` contains the 34 native Pilot name/common-name entries, all nine signed-short `PilotAbility` values, and the complete 34 × 15 × 5 PP unlock-threshold table. `resolve_pilot_info()` mirrors `Pilot.initWithName:` / `initializeWithPilotId:` for known names: assigns the native ID and ability record, initial will power, zero experience, and PP levels calculated from the native threshold table. `set_pilot_level()` caps the level at 99 and recalculates those PP levels. Doom Pilot (ID 9) and Mad Elemental (ID 33) flags are derived from the native IDs.
+
+`calculate_unit_mobility_map(...)` mirrors the data inputs to `Map.getShortestPathFromUnit:`. It rebuilds the `unitPlaced` byte grid from every `Map.unitList` member's `cellPosition`, requires all those positions to be known, and passes the grid to the native mobility-map propagation. When `mobility` or `movement_type` is omitted, the runtime now derives the missing value using the recovered UnitInfo, equipment, upgrade, pilot PP, and boss rules; callers may still pass explicit values for partial fixtures. `apply_mobility_map_path(...)` applies a selected path only when the destination has positive remaining mobility. These operations update logical positions but do not render animations or simulate sound.
+
+`GameStage.finishTurn` has the native `collectMovedWithUnit:toCell:` call site. It supplies the active Unit and that Unit's current `cellPosition`, so the moved collector evaluates the final position, not every intermediate route cell. `collect_moved_events_for_active_unit()` reads `GameStageState.active_unit` and the Unit's current position, then queues the matches. The caller must invoke this helper only when the corresponding native finish-turn branch is reached; it does not reproduce the remaining turn logic or its branch gates. The native method subsequently calls `flushSceneEvents`; the headless caller must invoke `flush_scene_events(document)` separately after any other modeled turn work. Registered unit/pilot nouns are matched against that Unit, and `$region(x y width height)` or `$pos(x y)` targets are checked against the final cell. The native rectangle check includes its origin and excludes its maximum x/y edges; point targets require exact coordinate equality. The separate native `all-*` movement branch remains unsupported and raises rather than guessing.
+
+### Scenario `#move` execution
+
+The native `ScriptInterpreter.moveCommand` accepts `$unit(actor) $pos(x y)` and `$unit(actor) $unit(target)`. It resolves the actor and destination noun, then calls `GameStage.unit:moveToCell:` or `GameStage.unit:moveToUnit:`. Both GameStage methods check `Map.includesUnit:`, which tests the actor against `Map.unitList`; a live unit that is not attached to the map is not moved. The unit-target form reads the target Unit's current `cellPosition` and forwards that point to the map movement path.
+
+`Map.moveUnit:toEmptyCellNearCell:` leaves an already-empty requested cell unchanged. For an occupied cell, `Map.emptyCellNearCell:` scans Manhattan-diamond rings from radius 1 through 99, testing each ring in the native top/right/bottom/left edge order and choosing the first in-bounds empty cell. The headless `empty_cell_near_cell(...)` helper reproduces this order using a placement grid rebuilt from `Map.unitList`. It then invokes the recovered mobility-map builder and back-pointer decoder; only logical waypoint positions are applied. Animation and move sound are not simulated.
+
+Pass the directory containing the original `.fd` files to `HeadlessScenarioRuntime(map_directory=...)`, or use the CLI option `--maps path/to/maps`. The stage's `#mapfield` header value selects the map file. A missing map file, missing Unit position, or malformed map stops the command rather than teleporting the Unit or guessing a route.
+
+
+`Map.preparePathFindingForUnit:` calls `clearUnitPlacement`, then `placeAllUnits`, before clearing the 32-bit `cellMobility` and byte `scratchPad` grids. `placeAllUnits` enumerates `Map.unitList`, reads every Unit's `cellPosition`, and marks its byte in `unitPlaced`. `Map.getShortestPathFromUnit:` obtains the Unit's current position, `mobility`, and `movementType`, then seeds the search with `mobility + 1`. The origin receives that score and back-pointer marker `1`.
+
+`Map.buildMobilityMap:mobility:movement:` propagates through the four cardinal neighbours. For a candidate cell, `Map.visitCell:direction:mobility:movementType:` subtracts the cell's cost from the current cell's remaining mobility and updates the destination only when the new remaining value is strictly greater than its previous value. The terrain cost is indexed by `fieldType * 16 + movementType` in `DLFieldInfoTable`; the matrix entries are signed 16-bit values. If the `unitPlaced` byte for a cell is nonzero, the native method substitutes the fixed cost `0x24` (36) instead of reading the normal field type. Accepted cells store their remaining score in `cellMobility`, their predecessor direction in `scratchPad`, and are added to the native `PointQueue`. The PointQueue inserts in ascending priority order, with newer equal-priority entries placed before older ones; the search drains the queue and expands each popped cell using its current `cellMobility` value.
+
+`tools/field_info.py` contains the recovered native `DLFieldInfoTable`: 37 terrain records, in native fieldType order, with their two-character field codes, resource/display names, and ten signed-short record values. `FieldInfoController.shortNames` builds an array in this same 37-record order, and `cellTypeOfShortName:` resolves scenario map codes to the native fieldType index. `parse_field_type_grid()` in `tools/validate_maps.py` performs that mapping for a complete `.fd` file and returns a row-major `FieldTypeGrid` whose `field_types` can be passed directly to `build_mobility_map()`. The first three signed-short values in each record are the path costs selected by `Unit.movementType`. `ImageManager.movementTypeIcon:` indexes the three movement icons in order: `0=Walk`, `1=Hover`, `2=Fly`. The remaining record values are field properties, not additional path-cost modes.
+
+`tools/mobility_map.py` now uses these extracted costs by default; callers can still inject a replacement three-value row per fieldType for focused tests. The native table stride is 16 signed shorts per field type, but only the first three slots are valid movement modes. The module validates movement type values 0..2, models occupied cells with native cost `36`, and returns both the remaining-mobility grid and native back-pointer bytes. `build_unit_placement_grid(...)` mirrors `clearUnitPlacement` / `placeAllUnits`: it creates a fresh byte array and marks every provided Map.unitList position, rejecting unknown or off-map cells.
+
+`Map.constructBackPath:toCell:` decoder reads one byte per cell from its predecessor grid. Marker `1` is the origin; values `2`, `3`, `4`, and `5` step to predecessor cells at `(x-1,y)`, `(x,y-1)`, `(x+1,y)`, and `(x,y+1)`, respectively. It writes these direction bytes while walking backward from the destination. `Map.moveUnit:toCell:` then consumes the bytes in reverse order to step forward from the unit's origin. `reconstruct_backpointer_path(...)` reproduces that decoding and returns forward waypoints, excluding the origin and including the destination. `apply_backpointer_movement_path(...)` feeds those waypoints into the same logical position updates. It validates bounds, the origin marker, malformed codes, incomplete chains, and cycles rather than following an invalid grid indefinitely. This only decodes a predecessor grid that another layer has already built.
+
+`collect_timeelapsed_events(time_tick)` mirrors the native `GameStage.timeElapsed` countdown step. The ARMv7 code reads `GameStage.timeTick`, subtracts that delta from the remaining numeric value stored in the `$time(N)` subject noun, writes the result back through `Noun.setValue:`, and adds the event to `sceneEvents` when the remaining value is zero or below. The caller supplies the measured delta; this API does not create a clock or assume wall-clock units. The separate `Unit.timeElapsed:` method updates unit action timing and is not part of this event collector.
+
+The battle callback `processKillWithSubject:object:` has a separately reconstructed sequence. The ARMv7 body calls `collectKillingWithSubject:object:`, then `flushSceneEvents`, then `crashUnit:` for the callback's second argument, and finally `collectKilledWithSubject:object:`. `crashUnit:` delegates the visual crash callback and then invokes `killedUnit:`. The latter adds the Unit to `destroyedUnits`, issues the `unitGotDestroyed:` effect request, and removes the Unit from `liveUnits`.
+
+`process_kill_with_subject_object(document, subject_unit_name, object_unit_name)` connects that verified order to the existing pair matcher and flush dispatcher. It does not calculate hit chance or damage, and it records rather than renders the crash / destroyed effects. The post-crash `killed` registration is queued after the first flush, so it is dispatched on the next flush; that later flush also runs `collectDestroyed` against the now-updated destroyed/live collections.
+`flush_scene_events(document)` mirrors the native event-dispatch loop. It first calls the destruction collector, then iterates a snapshot of `eventSet` and acts only on registrations also present in `sceneEvents`. Action `0` runs the target section named by the event argument; action `1` adds the argument to `GameStage.flagSet`. Before each action, the dispatcher removes `sys_preserveevent`; after the action, if the target section has re-added that flag, the event registration is retained. The flag remains set until the next event dispatch clears it. Otherwise the event is removed from `eventSet`. The loop repeats while queued scene events remain.
+
+The native `eventSet` and `sceneEvents` are `NSMutableSet` collections with unspecified enumeration order. The headless implementation uses a source-ordered snapshot for deterministic tests and adds a bounded dispatch-cycle guard. Unit base stats, known pilot abilities/PP progression, scenario-set movement attributes, terrain costs, and occupancy are reconstructed for the embedded definition tables; unknown definitions/items/attributes remain fail-closed or raw. Map animation is not simulated. Timer deltas are caller-supplied; this code does not yet create a real clock or simulate combat or full turn progression. Unknown predicate spellings such as `foughtwithdb` and the misspelled `isdestoryed` remain stored without reinterpretation.
+
+### `#earn $item(name) ...`
+
+`ScriptInterpreter.earnCommand` repeatedly calls `getItem` to collect the consecutive item references and, when at least one resolves, passes the temporary array to `GameStage.addItems:`. The latter reaches `GameStage.addItem:`. That method calls `Item.isEquipment`: equipment IDs 15–29 are added only when the bag does not already contain that item; non-equipment items are appended without this deduplication. Consequently consumables (IDs 0–14) can stack, while duplicate equipment including Divine Blessing (ID 29) is ignored.
+
+The regular item names resolve through `tools/item_info.py` (IDs 0–28). `Divine Blessing` is the separately encoded special item ID 29 and uses the extracted 32-entry ability vector; it is not incorrectly forced into the ordinary 16-byte `ItemInfo` table. The supplied scenario string `Repair Unit` has no matching embedded Item name, so the headless interpreter mirrors the native `getItem` loop termination at that reference rather than inventing a bag entry; later item references on that same directive are not read. The JSON state summary now exposes the ordered `GameStage.itemBag` contents. The native acquired-item popup (`showItemMessage:` and touch wait) is not rendered, so `#earn` records are marked partial even though the logical inventory update is modeled.
+
+### Adjusted HP and critical-roll calculation
+
+Two more native attack-result leaves are recovered from the ARMv7 executable:
+
+- `Unit.adjustedHP:` at `0x10650` reads `minHP` and `currentHP`, adds the signed delta, clamps upward to `minHP`, and clamps downward to the derived `maxHP`. This is a getter and does not change `currentHP`.
+- `Unit(Battle).criticalRatioWithWeapon:againstUnit:` at `0x28c38` obtains both Units' mounted Pilots, reads their `effectiveWavePower`, adds the quartered difference to the weapon record's raw signed field at `+0x14`, then clamps with the attacker's `Pilot.minCritical` as the lower bound and 25 as the upper bound. `Pilot.effectiveWavePower` is the native `PilotInfo.wavePower + Pilot.willPower` getter. ARM performs the two successive signed divisions by two toward zero.
+- `Unit(Battle).rollCriticalWithWeapon:againstUnit:` at `0x290e0` calls `DLRollDice(100)`; the native helper is `arc4random() % 100`, so the value is 0..99. Critical succeeds strictly when `criticalRatio > dieRoll`.
+
+`tools/attack_result.py` now exposes `adjusted_hp(...)`, `critical_ratio_with_weapon(...)`, and deterministic `roll_critical_with_weapon(..., die_roll)`. All three are standalone, and the critical methods support only the extracted Tianerx Optimus weapon table; unknown weapon sets and incomplete pilot data fail closed. Tests cover both HP clamps, signed arithmetic, weapon modifier and Pilot minimum/25 maximum, nil-Pilot Objective-C behavior, and the zero-based strict critical roll.
+
+**Boundary:** this does not yet reconstruct the full `calculationWithWeapon:againstUnit:counterWeapon:` damage formula, critical-damage multiplier application, counterattacks, elemental modifiers, or the `#attack` call path.
+
+### Dynamic WeaponInfo copy: `Unit.weaponInfo:againstUnit:`
+
+The native method begins at ARMv7 `0x10ee4` and returns a modified copy of a 0x40-byte WeaponInfo record. The static records for all 43 UnitInfo IDs are now extracted, and `weapon_info_against_unit(...)` applies the dynamic copy rules against the attacker's actual native table:
+
+- `+0x04` / `values[0]`: base weapon power + Unit.attackAdjust + a mounted-Pilot level contribution. Non-mechanical Units add `10 * Pilot.level`; `Unit.isMechanicalUnit` is true exactly for UnitInfo ID 15 and IDs greater than 28, and those Units add `10 * floor(Pilot.level / 2)`.
+- For ordinary records (nonzero signed `+0x08` marker): `+0x0c` / `values[2]` adds `activePPLevel:9` only when the original word is greater than 1; byte `+0x3d` / `flags[1]` becomes 1 when `activePPLevel:12` is nonzero; `+0x1c` / `values[6]` becomes zero when `activePPLevel:14` is nonzero; and `+0x24` / `values[8]` is replaced by the current ammo slot.
+- Area records bypass those ordinary PP/ammo substitutions. Their ID is the signed `+0x0c` word. ID 0 uses the Arch Thunder class-global aim point and `archThunderAttackRange`; IDs 4, 5 and 7 use the byte lookup table at VA `0x6b8c0` and scale power by Manhattan distance from the attacker's cellPosition to the target cellPosition; IDs 1–3 and 6 keep the dynamically adjusted base power. The native shape factory still returns nil for ID 7.
+
+All other words and byte flags are copied unchanged. This is a getter and does not mutate the static WeaponInfo table or Unit state. `tools/weapon_info.py` embeds all 151 records and the 43 native ID slices; `tools/combat_calculation.py` consumes those slices for dynamic copies and elemental adjustment.
+
+### Native ordinary attack calculation
+
+The ordinary path of `Unit(Battle).calculationWithWeapon:againstUnit:counterWeapon:` begins at ARMv7 `0x28cf8`. It fills a 0x1c-byte, seven-field `AttackCalculation` record. The current headless helper supports Tianerx Optimus WeaponInfo entries 0–5. Arch Thunder entry 5 uses its separate target-position / aim-point branch in `weaponInfo:againstUnit:`; callers pass the class-global aim point as `aim_point` or leave the default state value.
+
+The method obtains the attacker's and defender's cell terrain through the attacker's Map. The attacker/defender field records contribute:
+- signed short `FieldInfo +0x16` (`raw_values[9]`) to the damage and hit base;
+- elemental terrain values at `FieldInfo +0x0a + elementalType*2`, represented as `raw_values[1 + UnitInfo.elementalType]`.
+
+The native damage channels are reconstructed in this order:
+
+1. Build the signed damage term from attacker Pilot `offensePower` + attacker `effectiveWillPower` - defender field `raw_values[9]` + attacker `effectiveWavePower` + 10 × `Unit.elementalAdjust:ofWeapon:` - defender Pilot `defensePower` - defender `effectiveWillPower`.
+2. Multiply by adjusted WeaponInfo attack power and divide by 100 using signed ARM truncation toward zero.
+3. Apply the PP multiplier: `normalPre = trunc(baseDamage * (100 + 20 * (attackerPP2 - defenderPP3)) / 100)`. `criticalPre` is signed `trunc(normalPre * 5 / 4)`.
+4. Subtract defender `Unit.armor` only when WeaponInfo byte `+0x3c` is zero. Then subtract `Unit.effectiveBarrier` from both channels.
+5. Apply the terrain difference separately to normal and critical damage: `channel += trunc(channel * (attackerField[1 + attackerElement] - defenderField[1 + defenderElement]) / 5)`. Both final channels are clamped to zero or above.
+
+`Unit.effectiveBarrier` at `0xf260` returns the ordinary Unit.barrier when no Pilot is mounted; otherwise it returns signed `trunc(Unit.barrier * Pilot.effectiveWavePower / 100)`. Here `effectiveWavePower` is PilotInfo wave power + current Pilot will power, not pending will-power change.
+
+The native hit chance starts with WeaponInfo `values[3] + 75 - defenderField.raw_values[9] + attackerPilot.accuracy - defenderPilot.dexterity`. It adds the difference between attacker and defender stat terms, where each term is `trunc((trunc(Unit.power * Pilot.effectiveWavePower / 100) + Pilot.effectiveWillPower) / 3)`. It then adds `20 * (attackerPP0 - attackerPP1) + 10 * attackerPP2`, and clamps the final chance to 5..95.
+
+The `counterWeapon` argument has two exact modifier branches:
+- `-3`: double hit chance and divide both nonnegative damage channels by two.
+- `-2`: divide hit chance by two using signed truncation, and scale both nonnegative damage channels by ceil(5/4).
+
+The returned native fields are preserved:
+| Offset | Meaning |
+|---|---|
+| `+0x00` | Normal damage after armor/barrier/terrain/counter adjustment |
+| `+0x04` | Critical damage after the same adjustments |
+| `+0x08` | Hit chance |
+| `+0x0c` | Pre-mitigation normal damage |
+| `+0x10` | Pre-mitigation critical damage |
+| `+0x14` | Defender effectiveBarrier |
+| `+0x18` | WeaponInfo byte flag `+0x3c` |
+
+`tools/combat_calculation.py` exposes `calculate_attack_with_weapon(...)` against the attacker's resolved native WeaponInfo table (all 43 UnitInfo IDs). `attack_result_with_weapon(...)` composes the hit roll, critical result, projected HP and EXP record for those tables; it remains a pure result builder and does not mutate live HP, resources, Pilot EXP or event queues. The ordinary scripted event-movement/Battle route is still limited to Tianerx Optimus weapons 0..4. Generic event-area commands use this shared AttackResult builder and their separate direct HP/kill consumer, not `Battle.applyAttackResult:`.
+
+### Native AttackResult consumer: `attackResultAgainstUnit:withWeapon:calculation:`
+
+The native method begins at ARMv7 `0x2791c`. It zero-initializes a 0x30-byte AttackResult, copies the seven words of the 0x1c-byte AttackCalculation into offsets `+0x14..+0x2c`, then calls `rollCriticalWithWeapon:againstUnit:`:
+- when critical is false, `AttackResult.damage` is calculation `+0x00` and the selected raw damage word at AttackResult `+0x20` is calculation `+0x0c`;
+- when critical is true, `AttackResult.damage` is calculation `+0x04` and AttackResult `+0x20` is calculation `+0x10`;
+- the other copied tail values remain in place, including the hit-chance word at AttackResult `+0x1c`, defender `effectiveBarrier` at `+0x28`, and the weapon flag word at `+0x2c`.
+
+It then calls defender `Unit.adjustedHP:` with the negative selected damage and stores the returned projected HP at `+0x04`. The method sets hit byte `+0x10` to true, critical byte `+0x11` to the critical-roll result, and destroyed byte `+0x12` when the returned HP is not positive. Experience and level remain zero at this point; later battle-result processing fills them.
+
+`tools/attack_result.py` exposes this call as `attack_result_against_unit(..., die_roll)`. The critical die is injected for reproducible tests. The method is called only after the separate hit chance succeeds: it does not itself roll/check hit chance, perform the counterattack sequence, mutate the defender's live `current_hp`, or dispatch kill events. The returned `AttackResult` now preserves the copied words at `+0x14`, `+0x18`, `+0x1c`, `+0x20`, `+0x24`, `+0x28`, and `+0x2c`.
+
+### Complete ordinary attack-result wrapper: `attackResultWithWeapon:againstUnit:counterWeapon:`
+
+The native method begins at ARMv7 `0x29244`. It first builds the AttackCalculation at AttackResult offset `+0x14`, calls `DLRollDice(100)`, and compares the zero-based 0..99 result with the calculation hit chance at `+0x1c`. The branch at `0x292aa` is a miss when `dieRoll >= hitChance`; therefore a hit requires strict `dieRoll < hitChance`.
+
+On a miss, the top-level AttackResult fields stay zero: damage, projected HP, experience, level, hit, critical, and destroyed. The seven calculation words remain in the nested calculation at `+0x14..+0x2c`. It does not call `attackResultAgainstUnit:withWeapon:calculation:`, and therefore does not roll critical.
+
+On a hit, the method calls the previously reconstructed AttackResult consumer. It then calculates target-dependent experience and a projected attacker Pilot level:
+- Read the defender Unit's `unitExp` getter. ARMv7 `Unit.unitExp` at `0xde68` reads UnitInfo record `+0x28` (the field previously retained as `auxiliary_0`).
+- Read the defender Pilot's `pilotExp` getter. ARMv7 `Pilot.pilotExp` at `0xb600` reads the signed-short PilotAbility field at `+0x10`.
+- Let `diff = defenderPilot.level - attackerPilot.level`. If `diff >= 0`, raw experience is `unitExp + trunc((diff + 2) * defenderPilot.pilotExp / 3)`. If `diff < 0`, raw experience is `trunc((unitExp + defenderPilot.pilotExp) / (1 - diff))`.
+- If the AttackResult destroyed flag is false, divide the raw value by five using signed truncation toward zero. If destroyed is true, award the full raw value. In both cases the award is `max(10, value)`.
+- ARMv7 `Pilot.levelAfterExperience:` at `0xc24c` returns `min(100, currentLevel + trunc((currentExperience + adjustedGain) / 1000))`, where `adjustedGain = awardedExperience + trunc(awardedExperience * activePPLevel:6 / 2)`. This is a projection getter; it does not mutate Pilot.level or Pilot.experience. The later `Pilot.addExperience:` path applies that PP6-adjusted gain to live Pilot experience, calls `setLevel:clearExp:NO` when the accumulated total reaches 1000, caps the stored level at 99, and retains the remainder as current experience.
+
+`tools/attack_result.py` exposes the deterministic composition as `attack_result_with_weapon(..., hit_die_roll, critical_die_roll, counter_weapon)`. The hit die is required; the critical die is required only after a hit. It supports the five ordinary Tianerx Optimus weapons and the verified calculation values `counterWeapon=-1/-2/-3`. Both hit and critical outcomes are injectable so tests can reproduce the native branch boundaries exactly.
+
+**Boundary:** `attack_result_with_weapon(...)` returns a native projected AttackResult; it does not itself mutate live Unit HP, consume resources, mutate actual Pilot EXP/level, or dispatch kill events. The ordinary event-Battle route consumes it through its separate Battle flow. Generic scripted event-area IDs1..6 consume it through `HeadlessScenarioRuntime.process_generic_event_area_target(...)` and the connected outer area-command loop; the Arch Thunder wrapper `area_attack_result_with_weapon(...)` remains the separate ID0 caller.
+
+### Native Battle result application: `Battle.applyAttackResult:by:target:`
+
+The native method starts at ARMv7 `0x27d90`. Its argument order supplies the AttackResult, attacking Unit, and target Unit. It performs these operations in sequence:
+
+1. Send `adjustHP:` to the target with negative `AttackResult.damage`. `Unit.adjustHP:` updates live `currentHP` using the `adjustedHP:` bounds already reconstructed.
+2. Read the attacking Unit's mounted Pilot and send `addExperience:` with the address of the AttackResult experience word. `Pilot.addExperience:` scales the award by PP6 (`gain + trunc(gain * activePPLevel:6 / 2)`), writes the adjusted award back into the AttackResult, adds it to Pilot experience, and calls `setLevel:clearExp:NO` whenever the total reaches 1000. The experience remainder is retained, and the returned level replaces AttackResult.level.
+3. The level setter caps stored Pilot level at 99 and recalculates all 15 PP levels. It refills the mounted Unit's HP and EN only when each resource was full before the level transition; partially depleted values are preserved.
+4. If the AttackResult destroyed byte is set, the method sends `incrementKillCount` to the attacking Pilot.
+
+The headless `apply_attack_result(...)` helper commits those effects to RuntimeState. Its six focused tests cover target HP, PP6-adjusted gain, level transition and cap, PP recalculation, the conditional full-resource refill, kill-count increment, nil-Pilot behavior and fail-closed inputs.
+
+**Boundary:** this is the result-consumer method only. It does not run `Battle.finishBattle`'s later event collection, destruction dispatch, complete counter/area orchestration or scenario `#attack` caller. `Unit.usedWeapon:` resource costs are also still a separate helper and are not sequenced into this operation.
+
+### Native scene-finished result order: `Battle.battleSceneFinished`
+
+The native method starts at ARMv7 `0x27ccc`. It performs two result-consumer calls in this order:
+
+1. Always call `applyAttackResult:by:target:` with `Battle.attackResult`, `Battle.attackUnit`, and `Battle.opponentUnit`.
+2. Read `Battle.opponentCountered`. Its getter at `0x27750` tests the sign bit of the first word in `Battle.counterResult` using `MVN` followed by logical shift-right 31; therefore it is true when `counterResult.damage >= 0`. If true, call `applyAttackResult:by:target:` again with `Battle.counterResult`, `Battle.opponentUnit`, and `Battle.attackUnit` (the reverse direction). A negative first word is the no-counter sentinel; zero is still a present counter-result branch.
+
+`apply_battle_scene_results(...)` models the primary/counter result consumer and returns separate application records. Four tests cover the negative sentinel, the zero-damage counter branch, reverse attacker/target order, and an unknown counter-result word.
+
+### Native Battle.battleSceneFinished GameStage tail
+
+After the main and optional reverse-counter `applyAttackResult:by:target:` calls, the native method reads the signed byte `Battle.isEvent` at instance offset `+0x74`. If the byte is zero (ordinary battle), it calls `GameStage.setDidAttack:YES`; if nonzero (event battle), it skips that setter and leaves the existing `didAttack` value untouched. It then always calls `GameStage.signalTurnFinished`.
+
+`GameStage.signalTurnFinished` calls `_DLWaitTime` for the battle-screen transition, then sends `signal` to `turnFinishedCondition`. `BooleanCondition.signal` locks its `NSCondition`, sets its predicate byte to `YES`, signals the condition, and unlocks. `GameStage.prepareWaitingTurnFinished` calls `BooleanCondition.prepareWaiting`, which resets the predicate to `NO` before the next wait.
+
+`finish_battle_scene()` composes this tail with `apply_battle_scene_results(...)`: apply main and optional counter results, set `GameStageState.did_attack` only for non-event battles, then set `turn_finished_condition_signaled` and record the native signal request. `prepare_waiting_turn_finished()` models the predicate reset. Five regression tests cover ordinary/event behavior, didAttack preservation, unconditional signal, counter application before signaling, reset and fail-closed unknown event state. The headless runner records the signal and its predicate; it does not simulate `_DLWaitTime`, actual threads, or `NSCondition` blocking.
+
+### Native Battle.finishBattle event outcome branch
+
+`Battle.finishBattle` begins at ARMv7 `0x279e4`. Its first event-outcome branch reads the primary `AttackResult.destroyed` byte at `+0x12`:
+
+1. If the primary result is destroyed, immediately call `GameStage.processKillWithSubject:object:` with attackUnit as subject and opponentUnit as object. This takes precedence over checking a counter result.
+2. Otherwise evaluate `Battle.opponentCountered` from the signed first word of `counterResult` (`damage >= 0`). If no counter result exists (negative sentinel), continue with only the primary result. If a counter exists and its `destroyed` byte is true, call `processKillWithSubject:object:` in reverse order (opponentUnit → attackUnit).
+3. If neither result is destroyed, call `collectAttackedWithSubject:object:` or `collectMissedWithSubject:object:` according to the primary result's `hit` byte. When countered, perform the same hit/miss selection for `counterResult` in reverse Unit order.
+4. Always call `collectFoughtWithSubject:object:` with the original attackUnit → opponentUnit pair after the destruction / hit-miss branch.
+
+`process_battle_finish_events(document)` reproduces this branch using the current event collectors. Destroyed branches reuse `process_kill_with_subject_object(...)`, which performs native `killing` collection, pre-kill scene-event flush, crash/killedUnit collection changes, and `killed` collection. The helper validates the fields needed by its selected branch before queuing callbacks. Seven regression tests cover primary hit/miss, counter hit/miss in reverse direction, primary-destruction priority, reverse counter destruction, unconditional `foughtwith` ordering, and fail-closed unknown result flags.
+
+**Boundary:** this event helper is composed by `HeadlessScenarioRuntime.finish_battle(document)` below; on its own it only selects/queues event callbacks and does not apply target HP (that occurs in the later battle-scene result consumer).
+
+### Native Pilot battle PP use: `Pilot.battlePPUsed`
+
+The native method starts at ARMv7 `0xbc7c` and sends `clearPPFlags:count:` with the integer vector at data address `0x90584` and count `9`. The exact nine indices are `[0, 1, 2, 3, 4, 6, 9, 12, 14]`; they are not the continuous range `0..8`. `Pilot.clearPPFlags:count:` clears each corresponding byte in the 15-entry PP flag array and does not change `ppLevel`. All supplied indices are within the native 0..14 range.
+
+`pilot_battle_pp_used(...)` mirrors this leaf using `PILOT_BATTLE_PP_USED_INDICES`; `clear_pilot_pp_flags(...)` validates the complete flag array and index vector before mutation. Three focused tests cover the exact slot vector, preservation of PP levels and untouched flags, and fail-closed malformed input. This method is now called by `apply_battle_pilot_pp_usage(...)` as part of the composed `finish_battle(document)` operation.
+
+### Native Will adjustment: `GameStage.adjustWillAfterAttackBy:target:result:`
+
+The native method starts at ARMv7 `0x1b324`. It changes only the mounted Pilots' pending `willPowerChange`, using `Pilot.willDeltaForTrigger:` at `0xbaf4`. That getter indexes a native 34-Pilot × 11-trigger signed-32-bit table at data VA `0x6ad40`; the full table is extracted in `tools/battle_finish.py`.
+
+Trigger selection is exact:
+
+- Destroyed result: trigger 7 for the attacking Unit's Pilot; then scan the current `GameStage.liveUnits`, excluding the attacker, and apply trigger 8 to every other Unit for which `Unit.isAllyUnit:` returns true. The native ally test compares the mounted Pilots' `faction` values directly; a missing Pilot on either Unit yields false.
+- Nonzero damage: a noncritical result applies triggers 1 (attacker) and 5 (target); a critical result applies 2 and 6.
+- Zero damage: apply trigger 0 to the attacker, then trigger 4 to the target on hit or trigger 3 on miss.
+
+`apply_battle_finish_will_adjustments(...)` applies the primary result first, then applies the counter result in reverse Unit order when `opponentCountered` is true. It uses signed 32-bit wrap for the pending delta and does not change current Pilot Will. Eleven focused tests cover table extraction/lookups, all trigger branches, faction filtering, missing Pilots, fail-closed state, and 32-bit wrap.
+
+### Native temporary battle item return
+
+`GameStage.crashUnit:` reads and returns the destroyed object's `Unit.storedItem` before invoking `killedUnit:`; `processKillWithSubject:object:` returns that Item to its caller. The native `Battle.finishBattle` code passes the selected stored Item to `GameStage.addTempItem:`. `GameStage.tempItemBag` is an `NSCountedSet`: consumables (Item IDs 0–14) can occur multiple times, while equipment (IDs 15–29) is inserted only when absent. The headless state represents this counted collection as `GameStageState.temp_item_bag`, preserving duplicate consumables and the equipment uniqueness rule; the acquired-item popup is only recorded as a native UI request.
+
+### Composed Battle.finishBattle state transition
+
+`HeadlessScenarioRuntime.finish_battle(document)` composes the verified state-changing portion of ARMv7 `Battle.finishBattle` (`0x279e4..0x27c7c`) in native order:
+
+1. Run the event-outcome branch: primary destruction first, otherwise reverse counter destruction or the correct main/counter `attacked` / `missed` callbacks, then unconditional `foughtwith`. A destruction path reuses `processKillWithSubject:object:` and captures its returned stored Item.
+2. For a player-controlled attacking Pilot, copy counter-result EXP and level into the main AttackResult when a counter exists. When the counter result destroyed the attacking Unit, set the main result EXP word to `-1` to suppress the experience display. Otherwise request `FieldScreen.setExperience:` only for positive EXP. Actual Pilot experience is still committed later by `Battle.applyAttackResult:by:target:`.
+3. Send the returned stored Item through `GameStage.addTempItem:` using the counted-bag rules above.
+4. Apply Will triggers for the primary attack and, when present, for the reverse counter result.
+5. Call `battlePPUsed` for attacker then opponent Pilot, followed by `consumeTempActPPsCost` for attacker then opponent Pilot.
+
+The 346-test suite includes 11 Will-table/trigger tests, six temporary-item transfer/counting tests and five composed finishBattle tests, plus the previous event, attack-result, scene-result and PP regression suites.
+
+**Boundary:** this composes the state changes in `Battle.finishBattle`, but does not itself execute the later `Battle.battleSceneFinished` result consumer (live target HP and actual Pilot EXP/level application), resource costs from `Unit.usedWeapon:`, later GameStage turn-finished signaling, or the full scenario `#attack` call path. Crash, acquired-item and experience UI/animations are recorded as requests, not rendered.
+
+### Native temporary action PP cleanup: `Pilot.consumeTempActPPsCost`
+
+The native loop starts at ARMv7 `0xbd10`. It visits all 15 indices in order. When `ppFlag[index]` is nonzero and the signed `ppLevel[index]` byte is zero, it obtains `+[Pilot abilityCost:](index)`, adds the negative cost to `Pilot.willPowerChange`, and writes the zero PP-level byte back into that PP flag. A nonzero PP level leaves the corresponding flag and pending will unchanged. The `+[Pilot abilityCost:]` implementation at `0xb730` indexes the 15-entry table at data address `0x8d9cc`, reading the 32-bit cost at record offset `+0x08`; extracted costs by index are `[1, 1, 2, 2, 2, 5, 3, 4, 3, 2, 2, 5, 4, 9, 5]`.
+
+`pilot_consume_temp_act_pps_cost(...)` mirrors this behavior; `pilot_ability_cost(...)` exposes the validated table lookup. The composed `apply_battle_pilot_pp_usage(attacker_pilot, opponent_pilot)` reproduces the four calls at `0x27c24..0x27c70`: `battlePPUsed` on attacker then opponent, followed by `consumeTempActPPsCost` on attacker then opponent. Nil Pilot messages are no-ops, and both Pilot records are prevalidated before state mutation. Nine focused tests cover the ability-cost table, conditional slot consumption, preserved active PP, nil Pilot, shared-Pilot idempotence, call ordering and fail-closed input.
+
+**Boundary:** this documents one leaf inside the composed `Battle.finishBattle` state transition. The experience/temp-item/Will branches are now integrated with this PP tail by `HeadlessScenarioRuntime.finish_battle(document)`; the later `GameStage` turn signaling remains separate.
+
+**Boundary:** the scene-finished result consumer and its `didAttack` / turn-condition tail are now modeled. The subsequent GameStage `waitTillTurnFinished`, active-unit selection, and full turn loop remain outside this method; neither is scenario `#attack` integration.
+
+### Native effective Pilot PP
+
+The ARMv7 `Pilot.effectivePP:againstPilot:` method at `0xcc04` reads the opposing Pilot's `activePPLevel:4` and the receiver's `activePPLevel:4`, computes `max(0, opposingPP4 - ownPP4)`, then subtracts that penalty from the receiver's `activePPLevel:index + activePPLevel:5`. The final value is clamped at zero:
+
+```text
+max(0, ownPP[index] + ownPP[5] - max(0, opposingPP[4] - ownPP[4]))
+```
+
+This direction is significant: excess PP4 on the opposing Pilot lowers the receiver's effective PP; excess PP4 on the receiver does not create an additional bonus. Nil Objective-C receivers return zero, and a nil opposing Pilot contributes zero PP4.
+
+`tools/combat_calculation.py` exposes the getter as `effective_pp_against_pilot(...)`, using the existing native `active_pp_level(...)` implementation for each PP lookup. Unknown named Pilots and malformed indices fail closed. Focused tests cover the subtraction direction, lower clamp, nil behavior, and unresolved state.
+
+### Native elemental adjustment lookup
+
+The ARMv7 `Unit.elementalAdjust:ofWeapon:` method begins at `0xdf64`. It reads the Unit's WeaponInfo pointer, advances by `weaponIndex * 0x40`, then indexes the five signed-int values beginning at record offset `+0x28` with `elementalType * 4`. The defender's `Unit.elementalType` getter reads the integer stored in its native UnitInfo record at offset `+0x08`; the valid native type range is 0..4.
+
+`tools/combat_calculation.py` exposes this as `elemental_adjust_for_weapon(state, attacker, defender, weapon_index)`. The original static records for all 43 unit IDs are now decoded, but this dynamic lookup still intentionally accepts only the Optimus table until generalized combat-calculation tests are added. It resolves the defender's UnitInfo elemental type and reads the matching value from WeaponInfo `values[9..13]`. The return is an isolated lookup and does not mutate state or infer a damage formula.
+
+**Boundary:** this identifies one exact input to `calculationWithWeapon:againstUnit:counterWeapon:` but does not calculate initial damage, hit chance, terrain/stat scaling, critical damage, or counterattacks.
+
+### Positive-damage override: `Unit(Battle).adjustAttackResult:againstUnit:toDamage:`
+
+The native method begins at ARMv7 address `0x278d0`. It receives an existing 0x30-byte AttackResult, the defending Unit, and a replacement damage integer. The caller at `Unit(Battle).attackResultWithWeapon:againstUnit:damage:` (`0x29104`) invokes this method only when the supplied damage object's `intValue` is greater than zero.
+
+The method performs these confirmed mutations:
+
+1. Compute `delta = replacementDamage - currentResult.damage`.
+2. Replace `AttackResult.damage` at offset `+0x00`.
+3. Write the raw word at `+0x20` as `replacementDamage + AttackResult[+0x28] + defender.armor`. The consumer path now establishes that `AttackResult[+0x28]` is the defender's `effectiveBarrier` copied from AttackCalculation; the helper still retains the native offset-based field name.
+4. Subtract the same damage delta from the already-calculated result HP at `+0x04`.
+5. If the adjusted HP is not positive, set the destroyed byte at `+0x12` and clamp result HP to zero; otherwise clear the destroyed byte.
+
+This is an adjustment of the result record, not a second application of damage to the Unit's live `current_hp`. The current HP is applied by a later battle/result path. The armor term uses the same derived `Unit.armor` getter already reconstructed in `tools/unit_movement_stats.py`.
+
+`tools/attack_result.py` exposes this exact positive-damage result adjustment as `adjust_attack_result_to_damage(...)`. It preserves signed 32-bit ARM arithmetic, requires the raw `+0x28` word rather than inventing a default, and commits only after every input is known. Tests cover damage increases/decreases, HP adjustment, destruction/clamping, unchanged hit/critical/experience fields, and fail-closed missing inputs.
+
+**Boundary:** this does not calculate the initial damage, hit chance, critical chance, counterattack, elemental effect, area attack, or live Unit HP update. It is not connected to scenario `#attack` and does not make the combat subsystem complete.
+
+### Native scripted attack: `#attack` and event battle routing
+
+The original ARMv7 executable distinguishes a scripted attack from the active Unit's normal turn attack. The scenario directive is parsed by `ScriptInterpreter.attackCommand` at `0x4c58`; its fourth script reference `$hit(n)` is passed as the object argument named `damage:` in `GameStage.unitAttack:opponent:weapon:damage:` (`0x16cfc`). The 57 original encrypted scenario files were decrypted from the supplied archive; they contain 10 `#attack` directives, all using `$unit(attacker) $unit(target) $weapon(index) $hit(value)`.
+
+Native order:
+
+1. `unitAttack:opponent:weapon:damage:` calls `prepareWaitingUserTouch`.
+2. It checks attacker and target against `liveUnits`. Only if both are still live does it dispatch `eventAttackBy:opponent:weapon:damage:` through the script execution mechanism. It then calls `waitForUserTouch` and executes `finishEventAttack`.
+3. `eventAttackBy:opponent:weapon:damage:` distinguishes area weapons with `Unit.isAreaWeapon:`.
+   - Ordinary weapon: `Map.moveUnitForEventAttackBy:opponent:weapon:` -> `Unit.attackResultWithWeapon:againstUnit:damage:` -> `Unit.usedWeapon:` -> create an event `Battle` with `counterWeapon = -1` -> `Battle.showEventBattleSceneWithResult:`.
+   - Area weapon: `aimAreaAttackByAI:target:` -> `areaAttackByAI:isEvent:damage:` with `isEvent = YES` -> `genericAreaAttackByUnit:weapon:isEvent:damage:` -> user-touch signal. This is **not** the active-turn `GameStage.areaAttack` caller reconstructed for Arch Thunder; generic event area weapons remain a separate implementation task.
+4. `showEventBattleSceneWithResult:` (`0x27de4`) sets `Battle.isEvent`, copies the AttackResult, saves player status and requests the battle animation. The later `finishEventAttack` (`0x1d4f0`) checks the stored destroyed byte, calls `GameStage.crashUnit:` if destroyed, always calls `checkGameOver`, then clears the Battle.
+
+The fourth argument is an object consumed by `Unit.attackResultWithWeapon:againstUnit:damage:` (`0x29104`), not a hit Boolean. Its verified branches are:
+
+- `nil`: use the normal calculated result with `counterWeapon = -1`.
+- positive integer: apply the exact replacement damage using `adjust_attack_result_to_damage(...)`, already implemented in `tools/attack_result.py`.
+- `0`: retain the calculated result unchanged.
+- `-1`: if the calculated result is not already destroyed, compute `result.damage + result.hp + 200 + DLRollDice(100)` and pass that value through the positive-damage adjustment.
+- other negative integers: neither adjustment branch is taken; the calculated result is retained.
+
+The result-damage argument leaf is now implemented as `apply_event_attack_damage_argument(...)` in `tools/attack_result.py`. Six regression tests cover nil / zero / other-negative no-op behavior, positive replacement, the `-1` force-destroy formula with injected DLRollDice(100), an already-destroyed result that consumes no roll, and fail-closed unknown/out-of-range roll data. This does not yet execute `#attack`: `execute_section()` still lacks the command branch, the event Battle completion path must remain distinct from the regular turn Battle, and the event-area branch must be implemented through the generic area-weapon method. The native callback wait is represented as state/handoff work in headless mode, not a blocking UI wait.
+ 
+
+### AI nil-target area scoring, aim-point search and active-turn generic caller
+
+The ARMv7 code for `GameStage.aimAreaAttackByAI:target:` (IMP `0x1e17d`, Thumb `0x1e17c`) and `GameStage.gainOfAreaAttack:` (IMP `0x1d169`, Thumb `0x1d168`) has been reconstructed as standalone helpers in `tools/attack_area_geometry.py`:
+
+- `native_area_attack_gain_score(...)` requires the scoring Unit to be `GameStage.activeUnit`, walks `liveUnits` in order, skips the active Unit, and counts each in-shape Unit through the native `Unit.isAllyUnit:` test. Missing Pilot on either side follows Objective-C nil-message behavior and classifies as not-ally. The native score is `enemy_count - ally_count` only when `enemy_count > 2`; otherwise it is zero.
+- `select_ai_area_attack_aim_point(...)` applies the native `liveUnits.count > 3` guard before the generic ID0 rejection. Circle and BigBang score the initial shape centered on the attacker and do not scan directional points. Linear and BlazeSpout scan a map-clamped square extending ten cells around the attacker, but test only its perimeter.
+- Perimeter scan order is exact: for each X from minX to maxX, test (X,minY) then (X,maxY); then for each Y from minY to maxY, test (minX,Y) then (maxX,Y). Corners are revisited by the native two-pass sequence. The best candidate updates only on a strictly greater score, preserving the first point on ties. The shape is selected only when best gain is greater than one.
+- Five tests cover enemy-minus-ally scoring and the >2 enemy threshold, directional perimeter order / ties / candidate count, the Circle/BigBang direct path, the live-Unit and Arch Thunder guards, and unknown faction preconditions.
+
+These helpers are now composed into the non-event active-turn generic path through `HeadlessScenarioRuntime.produce_generic_area_attack_results(...)` and `area_attack(...)`. The producer selects the nil-target AI aim, enumerates victims in native `liveUnits` order, builds one `area_attack_result_with_weapon(...)` result and 0x30-byte record per target, and queues the complete batch. The outer caller consumes `Unit.usedWeapon:` once after the target loop, sets `didAttack`, clears `attackArea`, and signals `turnFinishedCondition`; the existing `finish_turn_combat_branch(...)` then dispatches the same `finish_area_attack(...)` consumer used by the Arch Thunder result queue. A focused end-to-end test covers three selected BigBang targets and post-signal completion without BattleState. This still does not execute the real `runNonPlayerTurn` AI callback or the higher-level AI weapon/action decision loop.
+
+### Native weapon-use resource accounting: `Unit.usedWeapon:`
+
+The ARMv7 `Unit.usedWeapon:` method at `0xec50` validates the weapon index against `numWeapons`. If the selected ammo slot is positive, it decrements it by one; zero and negative values (including the extracted `-1` unlimited-ammo marker) are left unchanged. It then asks `Unit.energyConsumption:` for the weapon's EN cost and calls `Unit.adjustEnergy:` with the negative cost. The native adjustment clamps current EN to `0..maxEnergy`.
+
+For every extracted UnitInfo.unitId table, `Unit.energyConsumption:` reads WeaponInfo `+0x1c` (`values[6]`). It checks the mounted Pilot's `activePPLevel:14`; when nonzero and WeaponInfo `+0x08` (`values[1]`) is nonzero, EN cost becomes zero. Otherwise the `+0x1c` value is used. After EN adjustment, `Unit.usedWeapon:` reads WeaponInfo `+0x20` (`values[7]`), negates it, and calls the mounted Pilot's `accumulateWillPowerChange:`. The Pilot method adds this delta to its pending accumulator; the completed attack/turn flow applies that accumulated change later.
+
+`resolve_unit_info(...)` now mirrors `Unit.initWeaponInfo:` for all 43 native UnitInfo.unitId values: it sets `num_weapons` and initializes each ammo slot from that WeaponInfo record's `+0x24` capacity, preserving already-consumed ammo on repeat resolution. `tools/combat_resources.py` exposes `use_weapon_resources(state, unit_name, weapon_index)` for all 43 extracted tables, applying ammo, EN and pending Pilot Will changes from the selected record. Unknown/uninitialized tables, malformed state, and unresolved non-nil Pilots still fail closed. Focused tests cover Optimus compatibility, a non-Optimus finite-ammo weapon, generic area tail records, EN clamping and validation.
+
+**Boundary:** this helper is not yet called by scenario `#attack`. It does not calculate hit chance, damage, criticals, counterattacks, HP loss, kill events, area attacks, or the battle/turn UI. It is one verified leaf of the combat pipeline, not an implemented combat system.
+
+### `#endchat`
+
+### Native Item application: `Unit.equipItem:`, `Unit.restoreItem:`, and `GameStage.consumeItem:`
+
+The item predicates are exact ARMv7 ID ranges: `Item.isConsumable` is true for IDs 0–14, and `Item.isEquipment` is true for IDs 15–29 inclusive. The latter includes the special `Divine Blessing` ID 29. Although ID 29 uses its own 32-entry ability-increment vector rather than an ordinary 16-byte `ItemInfo` record, it still follows the equipment branch.
+
+`Unit.equipItem:` has two distinct paths. For a consumable (ID 0–14), it obtains `upgradeStatusWithConsumable:`, commits the resulting six values to `UnitUpgrade`, and increments current HP/EN by the item's ability-5 / ability-6 values. It does not replace `equippedItem`. `GameStage.consumeItem:` is a separate call: for consumables it removes one matching count from the `NSCountedSet` item bag; for non-consumables it does nothing.
+
+For equipment (ID 15–29), `Unit.equipItem:` clears the old item's Unit link, replaces `equippedItem`, attaches the new item's Unit link, and refills current HP and EN using the getters after the replacement. It does not rewrite the six UnitUpgrade fields or remove the item from the bag in this method. `Unit.restoreItem:` only restores the equipped-item link; it does not run the equip-time refill path.
+
+`tools/unit_equipment.py` exposes these as explicit headless helpers: `equip_item(...)` mirrors the two native paths, `restore_equipped_item(...)` restores the pointer without refilling, `consume_item(...)` mirrors the separate GameStage bag removal, `unit_status_with_item(...)` previews the six upgrade fields, and `is_useful_item(...)` mirrors the native usefulness predicate (consumables are always useful; equipment is useful when at least one UnitUpgrade field increases). No `#equip` directive is invented: the source scripts do not contain one, and the original operation is a UI/call-site action rather than a scenario directive.
 
 ### `#endchat`
 
@@ -72,14 +454,14 @@ First decrypt the scenario (or use an already decoded UTF-8 text file):
 
 ~~~bash
 python tools/decrypt_scenarios.py path/to/original/isn/files -o path/to/decoded
-python tools/run_headless.py path/to/decoded/Stage01.txt --section 1
+python tools/run_headless.py path/to/decoded/Stage01.txt --section 1 --maps path/to/maps
 ~~~
 
 Use `--require-definitions` to refuse placeholder unit/pilot records. The JSON report lists only state and command summaries; it does not print dialogue or command payloads.
 
 ### Event matcher coverage and limits
 
-The event matcher has focused tests for exact unit references, mounted-pilot references, enemy/ally wildcards, model-name wildcards, native subject/object matching order, and de-duplicated queue insertion. It is an externally injected callback, not a combat simulator: a future battle/movement implementation must call it when the corresponding native event occurs. The six paired condition IDs are known from the original collector wrappers; `isdestroyed`, `timeelapsed`, and `moved` are deliberately excluded from this generic path.
+Focused tests cover script `#move` to position and Unit targets, `#place` direct placement near another Unit (including its distinct lack of a Map.unitList actor gate), native nearest-empty-cell search order, map-membership gating, the 43 UnitInfo records and suffix-based model resolution, 34 PilotInfo records and all PP thresholds, scenario Unit attribute setters, the Stage01 opening setup (37 commands, 8 fully resolved unit/pilot pairs, 6 event registrations), 29 named item increments plus special item 29, zero-initialized PP arrays and active-PP multiplication, `allPPUsed` array mutation, boss mobility delegation, Walk/Hover/Fly equipment selection, the recovered 37-type field table and terrain costs, native back-pointer decoding and all four direction codes, mobility propagation, native Map.unitList occupancy-grid rebuilding, occupied-cell penalty, appear/disappear membership changes, movement gating, resolved movement waypoint updates, final-position moved matching at finish-turn, exact/any/all destruction conditions, moved unit/pilot/model matching, region and point targets, time countdown and deadline behavior, native model case sensitivity, native #when action parsing, flag commands, go-section dispatch, preservation behavior, fail-closed unknown data, and queue de-duplication. The kill callback updates destroyed/live collections in native order and feeds `killing`, `killed`, and `isdestroyed` registrations into the queue. Script `#move` now uses the recovered `.fd` field grid and native mobility-map path; visual animation and sound are not rendered. More advanced map collision/terrain rules and complete turn integration remain outstanding. The timer collector consumes an externally measured `timeTick`; real clock production remains outside this stage.
 
 ## Current tested Stage01 result
 
@@ -93,14 +475,267 @@ Against the supplied Stage01 source, section `1` processes 37 commands:
 - 6 `#when` event registrations;
 - 2 `#endchat` markers.
 
-The section completes without structural/runtime diagnostics. It leaves 8 unit records in `GameStage.liveUnits`, has no units left in `offStageUnits`, and retains 6 event descriptors in `eventSet`. Unit/pilot combat stats remain unknown placeholders. This is a deterministic setup and trigger-registration pass, not a claim that the mission can be played.
+The section completes without structural/runtime diagnostics. It leaves 8 units in both `GameStage.liveUnits` and `Map.unitList`, has no units left in `offStageUnits`, and retains 6 event descriptors in `eventSet`. All 8 unit instances resolve through the 43-entry UnitInfo table (including `Scout-1` through `Scout-4`), and all mounted pilots resolve through the 34-entry PilotInfo table. Their base stats, pilot abilities, levels, initial will power, and PP progression are populated. This is a deterministic opening-state and trigger-registration pass, not a claim that the mission can be played.
 
 ## Deliberately not executed yet
 
-- attribute-qualified and wildcard `#if` conditions;
-- destroyed/time/moved event collection, `sceneEvents` flushing, action dispatch, and `go N` target execution;
-- `#move`, `#attack`, `#board`, `#dismount`, `#win`, and `#lose` gameplay effects;
-- attribute setter side effects (raw values are retained but not interpreted);
+- real clock production and native generation of combat/destruction/movement callbacks;
+- `#attack`, `#win`, and `#lose` gameplay effects; `#bluewing` / `#movebluewing` requests are retained, but world-map UI and animation are not rendered;
+- still-unsupported `#set` attributes and unrecognized `#if` qualifiers such as `hpinsbelow`;
 - dialogue layout, image/audio playback, map collision, pathfinding, AI, damage, turn progression, and victory/defeat evaluation.
 
-Paired-event matching now covers the verified native Noun subset, but event-producing gameplay callbacks and the flush/action/target-section path still require additional reconstruction. Attribute predicates require the exact runtime-derived values and links; unit/pilot definitions remain absent from the archive. Unsupported active commands and conditions stop execution so later state cannot be mistaken for a faithful simulation.
+Paired, destruction, movement, and time collectors plus the verified `sceneEvents` flush, `go N` dispatch, `save $flag(...)`, and `sys_preserveevent` handling are implemented. Event-producing gameplay callbacks, real clock integration, combat, movement/pathfinding, and stage progression still require additional reconstruction. Unrecognized `#if` qualifiers such as `hpinsbelow`, unsupported `#when` noun matches, the remaining unsupported `#set` attributes, and other unverified commands remain fail-closed so later state cannot be mistaken for a faithful simulation.
+
+## Active-unit finish-turn accounting
+
+The ARMv7 GameStage.finishTurn tail first resolves the attack/area branch, then applies these active-Unit transitions. They are exposed through apply_finish_turn_unit_effects(state) in tools/turn_progression.py.
+
+- With didMove, the runtime dispatches the moved collector using the active Unit's final cellPosition, then calls Pilot.movePPUsed. The native method at 0xbc44 passes the one-element vector (10,) to clearPPFlags:count:, preserving every ppLevel and every other PP flag.
+- Action-gauge cost follows distinct native branches: 8000.0 after a move-only turn; 10000.0 when didAttack or didRepair is true (including a move combined with attack or repair); 6000.0 when no action flag is set.
+- In the no-action branch, Unit.triggerWillPowerChange: is called with trigger index 10 before the gauge decrement. The Pilot.willDeltaForTrigger: value is accumulated into pending willPowerChange with native signed-32-bit wrap; current willPower is not changed here.
+- Unit.decreaseActionGauge: checks Pilot.activePPLevel:13 first. A nonzero value suppresses only the gauge decrement; it does not suppress movement PP consumption or the idle Will trigger.
+
+The helper preflights the active Unit, action flags, position, PP arrays, action gauge, and (for the idle branch) native Pilot ID / pending Will value before mutating state. It records the moved event and the native Will/gauge effects in FinishTurnUnitEffects.
+
+This is only the active-Unit state-accounting part of GameStage.finishTurn. Callers must still resolve finishAreaAttack or finishBattle first.
+
+## Native turn-result Will flush and user-touch tail
+
+The original ARMv7 control path for GameStage.finishTurn continues after the active-Unit accounting:
+
+1. prepareWaitingUserTouch resets the userTouchCondition predicate.
+2. showTurnResults runs on the main thread. It calls makeObjectsPerformSelector:flushAndShowWillPowerChange on liveUnits, waits for the zero-duration main-thread synchronization point, then asks the field screen to show the turn-result panel.
+3. waitForUserTouch blocks on the BooleanCondition predicate until signalUserTouch is received.
+4. hideTurnResults hides the turn-result panel, calls hideWillPowerChange on liveUnits, and clears the battle reference held by the screen.
+5. The SoundManager receives stopBattleMusic.
+6. GameStage.flushSceneEvents dispatches the queued scenario events.
+
+The state-changing Will portion is now reconstructed:
+
+- Unit.flushAndShowWillPowerChange sends Pilot.flushWillPowerChange to its mounted Pilot, then passes the returned actual delta to UnitSprite.showWillPowerChange:.
+- Pilot.flushWillPowerChange (0xba5c) reads the old willPower, applies pending willPowerChange through adjustWillPower:, clears the pending field, reads the new value and returns new-minus-old. The displayed change is therefore the actual applied difference after clamping, not the raw pending amount.
+- Pilot.adjustWillPower: (0xcca4) ignores Doom Pilot and Mad Elemental. Normal Pilots clamp to 20..180; an Outburst Pilot clamps to 150..300. Addition follows the native signed-int operation.
+- UnitSprite.showWillPowerChange: returns immediately for a zero delta. The headless core records a display request only when the clamped delta is nonzero.
+
+The headless runtime exposes this through flush_live_unit_will_power_changes(...) and HeadlessScenarioRuntime.show_turn_results(). It applies Pilot Will state changes and records, but does not render, the corresponding sprite animation or turn-result panel.
+
+The BooleanCondition handoff is represented by prepare_waiting_user_touch(), signal_user_touch(), and wait_for_user_touch(). The wait is nonblocking in headless mode; tests must explicitly provide the user-touch signal before the final presentation stage proceeds. HeadlessScenarioRuntime.finish_turn_presentation(document) then follows the native final order: hide result UI / Will indicators, clear the screen's battle reference, request stopBattleMusic, and invoke the existing deterministic flush_scene_events(document). UI, audio playback and the real blocking condition wait remain presentation requests rather than simulated framework behavior.
+
+
+
+## Native GameStage playATurn start transitions
+
+The original ARMv7 GameStage.playATurn method at 0x17dec establishes the start-of-turn order:
+
+1. Request showStageTime on the main thread and wait for that presentation call to finish.
+2. Call activeUnit.becameActive. Unit.becameActive at 0xe658 restores ceil(maxEnergy / 16) energy and clamps currentEnergy to maxEnergy.
+3. Unless GameStage.isResuming is true, call the active Unit's Pilot.turnPPUsed. Pilot.turnPPUsed at 0xbc98 clears exactly PP flags (5, 8, 13); it does not change PP levels.
+4. Reset didMove, didAttack, and didRepair, then call prepareWaitingTurnFinished.
+5. For a player-controlled Pilot, read DarkTouch.autoPlayMode: false selects playerTurn -> startPlayerTurn, true selects nonPlayerTurn -> runNonPlayerTurn. A non-player-controlled or unpiloted Unit selects runNonPlayerTurn.
+6. Call waitTillTurnFinished, then finishTurn.
+
+The headless runtime models the state-changing `playATurn` prefix through `prepare_active_unit_turn(...)` and `HeadlessScenarioRuntime.prepare_active_unit_turn(...)`: EN recovery, conditional PP cleanup, action-flag reset, condition preparation, and the exact callback selector. It records `startPlayerTurn` / `runNonPlayerTurn` as a dispatch request only.
+
+A separate, verified prefix of `GameStage.runNonPlayerTurn` is now callable through `HeadlessScenarioRuntime.prepare_non_player_turn_pp_activations(random_nibbles=...)`. Its recovered order is:
+
+1. While `Pilot.canUsePP:7` is true, Will is greater than 110, and active Unit HP is below `ceil(maxHP / 2)`, call `Pilot.activatePP:7` repeatedly. PP7 restores `maxHP * (ppLevel[7] + 1) / 10` through `Unit.restoreByAbility:` / `Unit.repair:`, and charges the PP7 ability cost directly from current Will; the special PP7 branch does not set `ppFlag[7]`.
+2. Continue into the offensive PP gate only when active Unit `attackType > 1` and `movePattern != 5`.
+3. If Will is greater than 130 and `Pilot.canUsePP:13` succeeds, consume one native random low nibble; activate PP13 only when it is zero (1/16).
+4. Then, if current Will is greater than 120 and `Pilot.canUsePP:8` succeeds, consume the next random low nibble; activate PP8 only when it is less than `ppLevel[8]`. Because PP13 is checked first, its Will cost affects the following PP8 gate.
+
+The underlying Pilot helpers are reconstructed separately: `canUsePP:` checks Will >49, positive PP level, then `ppDisabled:`; `ppDisabled:` uses `Unit.isMaxHP` for PP7, always returns NO for PP11, and otherwise reads the slot's PP flag. `activatePP:` uses the special PP7 restore branch, skips the effect/flag branch for PP11, and for ordinary slots requests `Unit.setEffect:`, sets the selected PP flag and directly reduces/clamps current Will by `+[Pilot abilityCost:]`.
+
+The replay API accepts an exact tuple of low four-bit random values (`random_nibbles`), consumed only when the corresponding branch reaches its `arc4random() & 0x0f` call. Missing or unused values fail before any state is committed; the operation uses a shadow state and commits atomically. Visual effects are requests only.
+
+This is only the PP activation prefix, not the complete `runNonPlayerTurn` callback. Repair-target selection, weapon choice, target choice, AI movement/attack policy, battle orchestration, real random source, main-thread UI and blocking waits remain unimplemented. `startPlayerTurn` and the complete player scripting callback also remain unexecuted.
+
+## Native GameStage active-unit scheduler
+
+The original ARMv7 code confirms the deterministic scheduling leaf in GameStage.findNextActiveUnit:
+
+- Scan liveUnits and inspect each Unit's mounted Pilot. If no live Unit has a Pilot whose isPlayerControlled flag is true, set gameOver; then return without selecting an active Unit when isStageOver is true.
+- isStageOver covers nextScenarioName, endingName, gameOver, and isGameStopped / stopCommand.
+- Otherwise sort liveUnits in place with Unit.compareActionOrder:. Sort by ascending remainingTurn; equal or unordered float comparisons fall through to NSString.compare: on Unit names.
+- Unit.remainingTurn is the native float32 expression (10000.0 - actionGauge) / agility.
+- Unit.agility uses bossUnit.pilot when the Unit has a bossUnit, otherwise its own Pilot. Pilot.agility is the signed-short base agility plus truncation-toward-zero of baseAgility * activePPLevel(8) / 5.
+- The first sorted Unit becomes activeUnit. Its remainingTurn is stored as GameStage.timeTick and added to GameStage.stageTime.
+- The same time tick is passed to every live Unit through Unit.timeElapsed:. That method increases actionGauge by timeTick * Unit.agility. Separately, when stayUntilTime is positive, it subtracts timeTick; an expired value is clamped to zero, and movePattern == 5 becomes 1.
+
+The headless runtime implements this leaf in select_next_active_unit(...) and exposes it through HeadlessScenarioRuntime.find_next_active_unit(). The update uses native binary32 rounding for the relevant float operations, applies the boss-Pilot and PP8 agility rules, updates the live-unit order, active Unit, timeTick, stageTime, action gauges, and stay timers. Units without a Pilot return native agility zero; malformed or unresolved scenario references fail closed.
+
+`wait_for_turn_finished_signal(...)` / `wait_till_turn_finished()` expose the native `turnFinishedCondition` as a nonblocking readiness check. The verified `findNextActiveUnit` scheduler is implemented, including live player-Pilot detection, `isStageOver`, `remainingTurn` ordering, boss-Pilot / PP8 agility, `timeTick` / `stageTime`, action-gauge advancement and `stayUntilTime` countdown. The finish-turn active-Unit tail also models moved-event dispatch, movement PP10 cleanup, the 8000/10000/6000 gauge branches, idle Will trigger 10 and PP13 suppression.
+
+The state-changing prefix of `GameStage.playATurn` is implemented: EN recovery, conditional PP flags 5/8/13 cleanup, action-flag reset, condition preparation, and the native player/AI selector choice. The method records `startPlayerTurn` or `runNonPlayerTurn` as a dispatch request only. It does not execute player scripting, AI, actual blocking waits or stage-time presentation. The Will/user-touch/result-hide/music/event-flush tail is modeled as state changes and requests; no UI or audio is rendered.
+
+Scenario `#attack` is no longer an unconnected parser directive: the ordinary Tianerx Optimus weapons 0..4 route and generic event-area IDs1..6 non-nil-opponent route are composed through `execute_section()`. The active-turn `GameStage.areaAttack` caller is also composed for Arch Thunder ID0 and generic non-event area IDs1..6. The remaining callback boundary is `startPlayerTurn` / `runNonPlayerTurn`: those selectors are recorded requests and their actual player scripting / AI decision loop is not executed. A complete GameStage turn loop and playable mission are not yet available.
+
+## Composed ordinary battle resource and finishTurn branch
+
+The native caller sequence is now composed for the extracted ordinary Tianerx Optimus weapons:
+
+1. Battle.showBattleScene builds the primary AttackResult with attackResultWithWeapon:againstUnit:counterWeapon:.
+2. It immediately calls Unit.usedWeapon: on attackUnit. HeadlessScenarioRuntime.resolve_primary_battle_attack(...) now runs the ordinary result builder first, stores the result, then applies the extracted ammo / EN / pending-Will resource transition. The primary resource call is guarded against duplicate application.
+3. When the primary result did not destroy the opponent and GameStage.opponentWeapon is nonnegative, the original caller builds the reverse counterResult with the defender as attacker and counterWeapon = -1, then calls Unit.usedWeapon: on that defender. HeadlessScenarioRuntime.resolve_counter_battle_attack(...) reproduces this order for ordinary Optimus weapons 0..4 and has its own one-shot resource guard.
+4. If the primary result destroyed its target, or no opponent weapon was selected, the reverse branch is skipped and counterResult.damage receives the native negative no-counter sentinel. A zero-damage counter result remains a real counter because the caller tests the sign of the damage word.
+5. Battle.battleSceneFinished applies primary and optional reverse results to live HP / Pilot state and signals turnFinishedCondition.
+6. After that signal, GameStage.finishTurn checks didAttack. For an attack turn, it tests activeUnit.isAreaWeapon:activeWeapon: an ordinary weapon selects finishBattle; an area weapon selects finishAreaAttack. HeadlessScenarioRuntime.finish_turn_combat_branch(...) now executes the existing finish_battle(document) composition for a non-event ordinary attack after the primary resource step, and also requires reverse resource use when a counter result is present.
+
+`Unit.isAreaWeapon:` reads the selected record's signed `+0x08` marker; `areaWeaponIndex` / `areaWeaponId` use the final WeaponInfo record. Both getters now resolve all 43 static native tables. The last-record mapping includes Optimus Arch Thunder (ID 0), Super Huben Draknir Breath of Fire (ID 1), Judgement (ID 2), The Last Judgement (ID 3), The Abyss (IDs 4 and 5), The Big Bang (ID 6), and Hecatomb (ID 7; its native shape factory returns nil). The headless active-turn `finishAreaAttack` producer/consumer remains composed only for Optimus Arch Thunder ID 0. Generic IDs 1–6 still need their per-target AttackResult and scenario caller composition; ID 7 is not a valid supported shape.
+
+This composition is the active-turn, non-event `GameStage.areaAttack` route: Arch Thunder ID0 and generic IDs1–6 each produce native result records and share the post-signal `finishAreaAttack` consumer. The scripted scenario `#attack` generic ID1–6 path is composed separately through `execute_section` for a non-nil opponent and the direct event HP/kill handler. The actual `runNonPlayerTurn` callback / AI decision loop, player scripting, real UI / blocking waits and the complete playable-mission loop remain open.
+
+
+
+### Native GameStage.areaAttack caller and Arch Thunder turn handoff
+
+The original ARMv7 binary confirms the caller at `-[GameStage areaAttack]` (`0x17a80`), which owns the full active-Unit area-weapon sequence. Its order is distinct from `Battle.showBattleScene`:
+
+1. Read the active Unit's mounted Pilot `isPlayerControlled`. When false (including Objective-C nil-message behavior), request `FieldMapScreen.savePlayerPilot:`.
+2. Read `Unit.areaWeaponIndex` and store the result in `GameStage.activeWeapon`.
+   - `Unit.areaWeaponIndex` at `0xdfb0` inspects only the last WeaponInfo record. If its signed +0x08 word is nonzero it returns -1; otherwise it returns `numWeapons - 1`.
+   - `Unit.areaWeaponId` at `0xdfd8` checks the same record; it returns -1 for a non-area weapon or the signed +0x0c word when the last record is an area weapon.
+   - In the extracted Tianerx Optimus table, Arch Thunder is the sixth/final record (index 5), with marker +0x08 == 0 and areaWeaponId == 0.
+3. Request `FieldMapScreen.showAreaAttackSceneByUnit:` for the active Unit. The headless implementation records this request only; it does not render the scene or simulate the original blocking/animation wait.
+4. Branch on `areaWeaponId`. For ID0, call `GameStage.archThunderAttack`, which sets the class-global aim point from `focusCell`, selects live targets in native order, calls the per-target `attackWithAreaWeaponBy:opponent:` path, and queues each copied 0x30-byte AttackResult through `areaAttackResult:withUnit:`. This separate active-turn Arch Thunder path is composed for Tianerx Optimus.
+5. The scripted non-nil-opponent route for generic IDs1..6 is composed separately through `execute_section(..., event_area_attack_rolls=..., event_area_attack_field_grids=...)`; see the next section.
+6. After all Arch Thunder target records have been queued, call `activeUnit.usedWeapon:activeWeapon`. This is the ID0 EN / ammo / pending-Will resource step, after result production and before the following stage flags/signals.
+7. Set `GameStage.didAttack = YES`, clear the target selection with `setAttackArea:nil`, then signal `turnFinishedCondition`.
+
+The headless `HeadlessScenarioRuntime.area_attack(field_grid, rolls_by_target)` composes both active-turn area families:
+- ID0 (Tianerx Optimus Arch Thunder) invokes `produce_arch_thunder_attack_results(...)`, using `focusCell`, the class-global aim point and native Arch Thunder target selection.
+- Generic IDs1..6 invoke `produce_generic_area_attack_results(...)`: `select_ai_area_attack_aim_point(...)` performs the native nil-target AI search (Circle/BigBang score the active-Unit-centered shape; Linear/BlazeSpout scan the ordered ±10 map perimeter), then `select_ai_area_attack_targets(...)` walks the `liveUnits` snapshot, excludes the attacker, tests shape membership and preserves order without a faction filter. Each selected Unit receives its own `area_attack_result_with_weapon(...)` result and copied 0x30-byte queue record. ID7 is rejected because its native shape factory returns nil.
+
+The caller preflights resource inputs on a private state copy, commits `Unit.usedWeapon:` once after either producer, stores the stage-level handoff, sets `didAttack`, clears `attackArea`, and signals `turnFinishedCondition`. Deterministic target dice and the field grid are injected for headless replay; the game binary uses `DLRollDice(100)`.
+
+The resource handoff lives on `GameStageState` (`area_attack_resources_consumed`, Unit and weapon index), not on `BattleState`: native `GameStage.areaAttack` does not require an ordinary Battle. After the signal, `finish_turn_combat_branch(...)` verifies the resource handoff, runs the shared `finish_area_attack(...)` consumer for either Arch Thunder or generic area result records, and clears the handoff. The integration test for generic ID4 BigBang verifies three selected targets in live order, result queueing, one post-loop resource call, didAttack / signal ordering, all three target applications and queue cleanup without BattleState.
+
+### Arch Thunder target producer, result consumer and finishAreaAttack
+
+The original ARMv7 binary confirms these calculation, selection and game-over leaves:
+
+- `Unit.archThunderAttackRange` IMP `0xea95` / Thumb `0xea94`: for areaWeaponId 0, return signed truncation toward zero of `(Pilot.willPower + 10) / 40`; otherwise return zero.
+- `Unit.archThunderAimRange` IMP `0xead9` / Thumb `0xead8`: for areaWeaponId 0, return signed truncation toward zero of `Pilot.willPower / 20`; otherwise return zero. Both getters read current Pilot.willPower directly, not pending willPowerChange.
+- `Unit.areaWeaponRange` IMP `0xe9c5` / Thumb `0xe9c4` is a separate switch on the final WeaponInfo area's ID: ID0 returns the sum of those two Arch Thunder getters; ID1 returns `trunc(willPower / 20)`; IDs2/3 return `trunc(willPower / 6)`; ID4 returns `trunc(willPower / 25)`; ID5 returns 256; ID6 returns `trunc(willPower / 10)`; ID7 returns constant 10. Nil Pilot messages supply zero Will.
+- The eight-byte distance-scaling lookup at VA `0x6b8c0` is `01 00 00 00 01 01 00 01`, so IDs0,4,5,7 use target-distance attenuation. ID0 uses focusCell / the class-global aim point and Arch Thunder attack range; IDs4,5,7 use Manhattan distance from attacker.cellPosition to defender.cellPosition and the corresponding `areaWeaponRange`.
+- _DLDistance at 0x34278 computes Manhattan distance, abs(dx) + abs(dy), not Euclidean distance.
+- GameStage.archThunderAttack at 0x1e03c reads GameStage.focusCell, copies it through +[Unit setArchThunderAimPoint:], snapshots liveUnits and walks the snapshot in current order. It excludes the attacker and selects every remaining live Unit whose Manhattan distance from focusCell is less than or equal to archThunderAttackRange. The selector has no faction filter. The callable producer reads stage.focus_cell, requires active_weapon == 5, and performs that same selection before building target records.
+- The class-global +[Unit archThunderAimPoint] backing storage is in zero-initialized __bss at 0x91360, so a new runtime starts at CGPoint(0, 0). set_arch_thunder_aim_point(...) models the setter; RuntimeState.arch_thunder_aim_point holds the one global point for a headless runtime.
+- The area-weapon branch of Unit.weaponInfo:againstUnit: at 0x10ee4 scales the dynamic attack-power word by (attackRange + 1 - distance) / (attackRange + 1), using signed 32-bit multiplication and signed integer division truncated toward zero. weapon_info_against_unit(..., weapon_index=5) models this copy using the target Unit's cell_position. Ordinary weapon entries retain their original PP9 / PP12 / PP14 / ammo adjustments.
+- Unit(Battle).areaAttackResultWithWeapon:againstUnit: at 0x2885c is a thin wrapper over attackResultWithWeapon:againstUnit:counterWeapon: with counterWeapon = -1. area_attack_result_with_weapon(...) mirrors this wrapper; the shared calculate_attack_with_weapon(...) / attack_result_with_weapon(...) path now accepts Arch Thunder entry 5 and passes the aim point to the WeaponInfo branch.
+
+The callable headless producer is HeadlessScenarioRuntime.produce_arch_thunder_attack_results(field_grid, rolls_by_target):
+
+- It reads GameStage.activeUnit, GameStage.focusCell and activeWeapon, copies focusCell into the class-global aim point, then reads native attack range and liveUnits order; it selects every in-range Unit except the attacker, without a faction filter.
+- For each selected target it calls area_attack_result_with_weapon(...), with deterministic hit_die_roll and critical_die_roll supplied by the test/runtime caller (native code obtains these through DLRollDice(100)). A critical roll is required only after a successful hit.
+- It validates/builds the complete target batch before modifying GameStage.areaAttackResults, then stores each result as an immutable native-format 0x30-byte copy using areaAttackResult:withUnit:.
+- The producer does not mutate target HP or spend attacker resources. The separate Unit.usedWeapon: operation consumes Arch Thunder's table-defined EN and pending Will; it must occur in the native caller order, not be silently folded into per-target calculation.
+
+The result consumer and game-over check are also composed:
+
+- tools/area_attack.py mirrors GameStage.areaAttackResult:withUnit: at 0x17c08: it stores the target Unit reference beside an immutable NSData snapshot of exactly 0x30 bytes, preserving four signed 32-bit header words, three byte flags, the padding byte, and seven signed 32-bit calculation words at offsets 0x14..0x2f.
+- HeadlessScenarioRuntime.process_area_attack_result(...) mirrors one GameStage.processAreaAttackResult: call at 0x17928: apply target HP on hit; process the native kill/event/collection transition on destruction; update active Pilot kill count; conditionally grant the returned stored Item to a player Pilot when the target is enemy; dispatch nonlethal attacked / missed paired events; and apply one per-target Will adjustment after the kill transition.
+- HeadlessScenarioRuntime.finish_area_attack(...) mirrors the native result loop and tail: signed-32-bit aggregate EXP, stop after the current entry when stage.is_game_over is true, clear only the active Pilot's pending Will delta, call the recovered PP6-scaled Pilot.addExperience: progression once, request the player EXP display, call Pilot.battlePPUsed, and remove all queued area result records.
+- HeadlessScenarioRuntime.check_game_over() mirrors GameStage.checkGameOver at 0x1b8e4. It scans liveUnits in order, asks each mounted Pilot isAlly first (faction == 0), asks isLuke only for an ally (pilotId == 1), and sets GameStage.isGameOver to YES on the first match. It never writes NO. An unpiloted Unit follows native nil-message behavior and cannot match.
+- The check is placed at the native boundary: flushSceneEvents at 0x1a0a0 calls collectDestroyed at 0x19b30 before dispatching queued events; collectDestroyed reaches checkGameOver on its normal completion path. Therefore processKillWithSubject:object: at 0x167d8 performs collectKilling -> flushSceneEvents -> collectDestroyed/checkGameOver -> crashUnit/killedUnit -> collectKilled. For an area-kill result this means checkGameOver runs during the pre-kill flush, before the destroyed Unit is removed from liveUnits; finishAreaAttack observes the resulting flag after processAreaAttackResult returns.
+- finish_turn_combat_branch(...) dispatches this finalizer after turnFinishedCondition is signaled and verifies the stage-level Unit.usedWeapon: handoff captured by GameStage.areaAttack. The Arch Thunder area branch does not require BattleState; a missing or mismatched stage handoff is rejected. Unresolved required Unit/Pilot facts fail closed rather than inventing the check. The ordinary finishBattle branch remains BattleState-backed.
+
+Focused coverage includes WeaponInfo target attenuation, zero-initialized aim point, focusCell / activeWeapon preconditions, producer target order / hit-miss records / batch preflight, the 48-byte data layout / snapshot, per-target hit/miss/kill/item/event/Will, aggregate EXP / PP6 / level-up, active-Pilot Will and PP cleanup, native ally-Luke game-over predicate / monotonic flag, pre-kill flush ordering, game-over early stop, and post-signal finishTurn dispatch. The latest paired CI for head 6fcc1168e669ed9aebf9fff47893aa892d1f0aa2 executes 454 tests successfully and passes python -m compileall -q tools tests.
+
+This is a callable, headless reconstruction of the active-turn area producer/caller, shared resource handoff and finishAreaAttack consumer, not a fully playable scenario. Arch Thunder ID0 and generic non-event IDs1–6 are composed; the scripted generic event route is separately connected for non-nil opponent targets. The actual player/AI callback sequence, AI weapon/action decision policy, broader victory/defeat conditions, real blocking waits and rendered battle effects remain outside the headless runtime.
+
+
+### Native scripted event-Battle completion: `GameStage.finishEventAttack`
+
+`HeadlessScenarioRuntime.finish_event_attack(document)` now models the post-touch tail at ARMv7 `0x1d4f0` separately from `Battle.finishBattle`:
+
+1. It is a nonblocking handoff: the method returns `None` until the event's `userTouchCondition` predicate is signaled.
+2. It requires a live `BattleState` marked `is_event == True`, with known attacker, opponent and destroyed byte.
+3. When the stored 0x30-byte AttackResult is destroyed, it invokes the already reconstructed `process_kill_with_subject_object(...)` path for the Battle opponent, corresponding to native `crashUnit:` / `processKillWithSubject:object:`.
+4. It calls `check_game_over()` even when the target survived.
+5. It clears `GameStage.battle`.
+
+This method deliberately does **not** call `Battle.finishBattle`, apply the ordinary Battle result consumer/EXP/Will/reward logic, set `didAttack`, or use the active-turn Arch Thunder `GameStage.areaAttack` path. The event Battle's own UI callback supplies the touch-condition signal; it is not the ordinary `showTurnResults` -> `signalUserTouch` turn-presentation flow.
+
+Four focused tests cover surviving and destroyed event results, pre-touch waiting, regular-Battle rejection and the post-kill clear order. The latest paired CI for source head `3ceee69699bd0b598880125db2f31fc3a59875e6` passes **467 tests** and `python -m compileall -q tools tests` in both push #903 and PR #904.
+
+The ordinary scripted-event movement and Battle path remain composed for the extracted Tianerx Optimus WeaponInfo entries 0–4. `Map.moveUnitForEventAttackBy:opponent:weapon:` receives the selected weapon index, obtains `attacker weaponInfo:selectedIndex`, and checks Manhattan distance against that record's `+0x08` minimum and `+0x0c` maximum. When movement is required, it builds the native mobility map, scans unoccupied candidate cells around the opponent and applies the selected route. This method does not call `Unit.attackRangeAfterMove:`. Generic event-area combat and active-turn non-event area combat are composed separately for IDs1–6; ordinary event-Battle movement remains Optimus-only.
+
+
+### Separate native Unit.attackRangeAfterMove range-union leaf
+
+`tools.attack_range.attack_range_after_move(...)` reconstructs the isolated range-union leaf in `Unit.attackRangeAfterMove:` (ARMv7 `0x1112c`):
+
+- The native method scans all weapon slots and calls `isWeaponAvailable:moved:` with the slot index and the caller's moved flag. The helper receives the resulting per-slot availability booleans rather than inventing the ammo / EN / PP eligibility checks.
+- For each available slot it reads the WeaponInfo signed fields at `+0x08` and `+0x0c` as minimum and maximum ordinary attack distance. A nonzero minimum becomes `NSRange(location=min, length=max-min+1)`.
+- A zero minimum is the native area-weapon sentinel and that slot is skipped by this ordinary attack-range union.
+- The method folds nonempty ranges with Foundation `NSUnionRange`. Since an `NSRange` cannot represent disjoint intervals, the result is the enclosing interval from the smallest minimum through the largest maximum; distances in gaps are included by the native range check.
+- No available ordinary weapon returns the initialized empty range `NSRange(0, 0)`.
+
+Eight focused tests cover inclusive boundaries, multiple ranges, gap-enclosing union, unavailable slots, area-slot exclusion, empty result and malformed inputs. This helper does not yet reproduce `isWeaponAvailable:moved:` itself. It is an isolated reconstruction of the Unit selector and is not called by `Map.moveUnitForEventAttackBy:opponent:weapon:`; that event-movement method reads the selected weapon's own WeaponInfo minimum/maximum bounds directly.
+
+
+### Native scripted event-attack candidate-cell selection leaf
+
+`tools.event_attack_movement.select_event_attack_cell(...)` reproduces the destination scan in `Map.moveUnitForEventAttackBy:opponent:weapon:` (ARMv7 `0xa768`) independently of the scenario dispatcher:
+
+- The range input is the selected weapon's own WeaponInfo `+0x08` minimum and `+0x0c` maximum, inclusive. The method does not call `Unit.attackRangeAfterMove:`.
+- It compares current attacker-to-opponent Manhattan distance first. When already within the selected weapon's range, it returns the current cell without scanning.
+- When repositioning is required, the native caller prepares the attacker's pathfinding state and builds its mobility map using mobility `10000` and the attacker's `movementType`.
+- Candidate radii are scanned from `minRange` through `maxRange`, inclusive. Each Manhattan ring scans four diagonal edges in order: top (left-to-right), right (top-to-bottom), bottom (right-to-left), left (bottom-to-top). Every edge includes both endpoints, so corners are visited twice.
+- A candidate must be inside Map bounds and have `unitPlaced[index] == 0`. Its score is `cellMobility[index]`; the best point changes only when that score is strictly greater than the current best. Therefore ties preserve the first candidate in native scan order.
+- The output point initially equals the attacker's current cell. If no unoccupied in-bounds candidate has positive remaining mobility, the search reports failure and leaves that default point unchanged.
+
+Eight focused selector tests cover already-in-range early return, radii/bounds, scan order and corner tie behavior, occupancy, unreachable candidates, and invalid input. The selector is composed by `HeadlessScenarioRuntime.move_unit_for_event_attack(...)`, which builds the 10000 mobility map and applies the route through the logical `Map.moveUnit:toCell:` path. `execute_section(..., event_attack_rolls=...)` now consumes that movement pre-step and composes the ordinary event-Battle route for Tianerx Optimus weapons 0–4. A single directive returns with a pending user-touch handoff; it does not render/block for UI or automatically continue a multi-attack section after the handoff. Generic event-area attacks and other weapon tables remain separate.
+
+
+### Runtime composition of the native event-attack movement pre-step
+
+`HeadlessScenarioRuntime.move_unit_for_event_attack(attacker, opponent, weapon_index)` now composes the recovered movement caller for the extracted Tianerx Optimus WeaponInfo table:
+
+1. It reads the selected weapon's static `Unit.weaponInfo:` value record, using `+0x08` / `+0x0c` as inclusive min/max distance. It deliberately does not use `weaponInfo:againstUnit:` or the separate all-weapon `Unit.attackRangeAfterMove:` union.
+2. It returns before loading map data when the current Manhattan distance is already within that selected weapon's range.
+3. Otherwise it loads the original stage `.fd` grid, rebuilds `unitPlaced` from the native `Map.unitList`, derives the attacker's `Unit.movementType`, and calls the existing mobility builder with native mobility argument `10000`.
+4. It passes the resulting `cellMobility` grid and occupancy bytes to `select_event_attack_cell(...)`. A selected point is routed through `reconstruct_backpointer_path` and applied as the logical `Map.moveUnit:toCell:` / `Unit.setCellPosition:` sequence. Visual animation and sound remain unrendered.
+5. The direct Map method is not given the separate `GameStage.unit:moveToCell:` / `Map.includesUnit:` membership gate used by scenario `#move`. No `didMove` flag or `moved` event is fabricated for this internal event-Battle repositioning.
+6. If no candidate has positive remaining mobility, the start point is preserved and a headless native-alert request is recorded. Area weapons fail closed into their separate generic event-area path.
+
+Five runtime tests cover the chosen movement path and 10000 score origin, already-in-range early exit without map I/O, no-candidate failure, direct Map movement without the GameStage membership gate, and unsupported weapon tables / indices. The selector is now consumed by the ordinary scripted event-attack command path below; generic event-area and unextracted weapon-table branches remain separate.
+
+
+### Ordinary scripted `#attack` command and event-Battle composition
+
+`HeadlessScenarioRuntime.execute_section(..., event_attack_rolls=...)` now dispatches the parsed `#attack $unit(attacker) $unit(opponent) $weapon(index) $hit(value)` form for the extracted Tianerx Optimus ordinary weapon entries 0–4.
+
+The composition mirrors the ordinary branch of the ARMv7 call sequence:
+
+1. Validate the four reference kinds and resolve `$weapon` / `$hit` as signed decimal integers. Both attacker and opponent must be in `GameStage.liveUnits`, matching the native `GameStage.unitAttack:opponent:weapon:damage:` gate.
+2. Run `move_unit_for_event_attack(...)`, which handles selected-weapon range, occupancy, mobility 10000, candidate scan and logical movement.
+3. Build the pure result using `attack_result_with_weapon(..., counter_weapon=-1)`; apply `$hit` through `apply_event_attack_damage_argument(...)`. Positive values replace damage, zero/other negatives retain the calculated value, and `-1` uses an explicitly injected die roll to force destruction when the result did not already destroy the target.
+4. Call `Unit.usedWeapon:` resource accounting only after the final result has been built and adjusted.
+5. Create an event `BattleState` with `counter_weapon=-1`, `is_event=True`, copy the final AttackResult into it, and record the `showEventBattleSceneWithResult:` / player-status-save / animation requests. Rendering and blocking are not simulated.
+6. Expose `signal_event_user_touch()` as the event-Battle UI callback handoff. Once signaled, the existing `finish_event_attack(document)` tail performs the destroy/kill-event path if needed, always checks game over, and clears the Battle.
+
+Deterministic randomness is explicit: pass an `EventAttackRolls` value keyed by the original directive line to `execute_section`. It provides the hit roll, critical roll when a hit requires one, and the `DLRollDice(100)` force-destroy roll only when required. An absent roll set stops the directive before any mutation; the full route is preflighted on a cloned RuntimeState before committing logical movement, resource costs, Battle state and event records.
+
+Five focused tests cover a surviving event Battle and its touch/finish tail, positive damage override, injected `$hit(-1)` destruction and kill processing, missing-roll atomic failure, and fail-closed area-weapon separation. The paired CI suite contains **493 tests** and passes `python -m compileall -q tools tests`.
+
+Scope remains limited: all static WeaponInfo tables are extracted, but dynamic `weaponInfo:againstUnit:` / AttackResult formulas and ordinary event-attack movement/Battle integration remain implemented only for Tianerx Optimus; generic area IDs 1–6 are still a separate uncomposed event path. Player/AI turn callbacks, actual UI/animation/audio, blocking waits and a complete mission remain outstanding. Event Battle completion is not routed through ordinary `Battle.finishBattle` or the active-turn Arch Thunder `GameStage.areaAttack` path.
+
+
+### Native scripted generic event-area route — IDs 1–6 connected through execute_section
+
+The ARMv7 control flow for an area-weapon scenario `#attack` is distinct from both the ordinary event-Battle route and the active-turn Arch Thunder route:
+
+1. `GameStage.eventAttackBy:opponent:weapon:damage:` (`0x1d555`) classifies the selected slot with `Unit.isAreaWeapon:`. For an area weapon it calls `aimAreaAttackBy:target:` (`0x1e17d`), then `areaAttackByAI:isEvent:damage:` (`0x178bd`) with `isEvent = YES`, sets `didAttack`, and signals the event user-touch condition. It does not create an ordinary event Battle.
+2. `aimAreaAttackBy:target:` rejects areaWeaponId0; generic IDs1–6 map to Circle, BlazeSpout, Linear or BigBang shapes (ID7 returns nil). For the scripted non-nil target, Linear and BlazeSpout use the opponent's cellPosition as the direction aim point. The AI-only nil-target path searches candidate aim points using `gainOfAreaAttack:`; the native score and directional perimeter-search leaf are now implemented below, but the result is not yet connected to the active AI/non-event area caller.
+3. `areaAttackByAI:isEvent:damage:` obtains `Unit.areaWeaponIndex`, requests the area-attack presentation, calls `genericAreaAttackByUnit:weapon:isEvent:damage:` (`0x1d27d`), then consumes `Unit.usedWeapon:` exactly once after the loop.
+4. The generic enumerator snapshots `liveUnits`, skips the attacker, tests each remaining Unit's cellPosition against the current shape, and preserves live-unit order. With `isEvent = YES`, it dispatches each eligible target to `eventAttackBy:opponent:withAreaWeapon:damage:` (`0x1d40d`); the non-event path instead uses `attackWithAreaWeaponBy:opponent:`.
+5. The per-target event method builds its own AttackResult using `attackResultWithWeapon:againstUnit:damage:`. Hit requests formation dismissal and the hit effect, applies negative damage via `adjustHP:`, and calls `crashUnit:` for destruction; a miss requests `showEvadeEffect`. This is direct per-target processing, not a Battle scene. The method itself does not collect separate `attacked` / `missed` pairs.
+
+The scripted non-nil-target path is now composed in `HeadlessScenarioRuntime.execute_generic_event_area_attack_command(...)` and connected to `execute_section(...)` for areaWeaponId1–6. Supply deterministic dice with `event_area_attack_rolls={line: {target_name: EventAttackRolls(...), ...}}`; an optional `event_area_attack_field_grids={line: FieldTypeGrid(...)}` injects the map's resolved field data, otherwise the runtime loads the scenario's original `.fd` map. The target roll keys must exactly match the native shape selection, which requires more than three live Units, treats the specified opponent as a non-nil aim point, skips the attacker, preserves liveUnits order, and applies no faction filter.
+
+For each selected target, the runtime builds a fresh AttackResult through the shared `attack_result_with_weapon(..., counter_weapon=-1)`, applies the script's `$hit` damage-object semantics, then invokes `process_generic_event_area_target(...)` for the direct hit/evade/HP/crash sequence. Destroyed targets reuse the existing `processKillWithSubject:object:` / pre-kill flush / `killedUnit:` transition. After all selected targets are processed, the attacker consumes `Unit.usedWeapon:` once (ammo / EN / pending Will), then the stage marks `didAttack` and exposes a nonblocking `userTouchCondition` handoff. No Battle is manufactured, and the active-turn Arch Thunder finalizer is not used. The runtime clones state for preflight and commits only after every target and resource step validates.
+
+Shape/ID details: ID1 BlazeSpout, ID2 Linear, ID3 Circle, ID4 BigBang, IDs5/6 Circle; ID0 is the separate Arch Thunder route and ID7 (Hecatomb) maps to nil. Geometry lives in `tools/attack_area_geometry.py`; ordered selection uses `select_event_area_attack_targets(...)`; direct target HP handling lives in `tools/event_area_attack.py`. All 151 WeaponInfo records across 43 native UnitInfo IDs are now used for the dynamic WeaponInfo / AttackCalculation / AttackResult and resource paths.
+
+The AI nil-target score and aim-point search are now implemented as standalone helpers: `native_area_attack_gain_score(...)` and `select_ai_area_attack_aim_point(...)`. The former counts in-area non-allies minus allies (score zero unless enemy count exceeds two); the latter handles Circle/BigBang directly and scans only the native ±10-cell map-clamped perimeter for Linear/BlazeSpout with liveUnits order, strict-greater tie handling and the native more-than-three-live-Units guard. This helper has not yet been connected to `aimAreaAttackByAI:target:nil` or `areaAttackByAI:isEvent:damage:`; the non-event generic area fan-out/resource/finalization route remains open. Actual rendering/animation/blocking waits, real player/AI callback execution, and integration into a complete playable mission also remain. Ordinary event movement/Battle sequencing remains Optimus-only. Hecatomb ID7 still produces nil shape; do not silently substitute another area class.

@@ -43,14 +43,21 @@ class PilotState:
     template_name: str | None = None
     pilot_id: int | None = None
     ability: PilotAbility = field(default_factory=PilotAbility)
+    # Native activePPLevel:index = signed ppLevel[index] * ppFlag[index].
+    pp_levels: tuple[int, ...] | None = field(default_factory=lambda: (0,) * 15)
+    pp_flags: tuple[int, ...] | None = field(default_factory=lambda: (0,) * 15)
     level: int | None = None
     experience: int | None = None
     will_power: int | None = None
+    # Pending delta accumulated by native Unit.usedWeapon:.
+    will_power_change: int = 0
     faction: int | None = None
     player_controlled: bool | None = None
     unit_name: str | None = None
     script_attributes: dict[str, str] = field(default_factory=dict)
     outburst: bool | None = None
+    is_doom_pilot: bool | None = None
+    is_mad_elemental: bool | None = None
     kill_count: int | None = None
     all_pp_used: bool | None = None
     is_placeholder: bool = False
@@ -79,27 +86,40 @@ class UnitState:
     name: str
     base_stats: UnitStats = field(default_factory=UnitStats)
     upgrades: UnitStats = field(default_factory=UnitStats)
-    power_up: int | None = None
+    power_up: int | None = 0
     current_hp: int | None = None
     current_energy: int | None = None
     min_hp: int | None = None
     repair_module: int | None = None
     pilot_name: str | None = None
+    # Exact UnitInfo definition used by this instance; aliased scenario names
+    # may set unit_info_name explicitly when the link is known.
+    unit_info_name: str | None = None
+    unit_info_index: int | None = None
+    base_movement_type: int | None = None
+    equipped_item_mobility_increment: int | None = None
     # Derived from the original UnitInfo through Unit.isSameModel:; unknown
     # until a unit definition/data source supplies it.
     model_name: str | None = None
     passenger_name: str | None = None
     num_weapons: int | None = None
     ammo: tuple[int, ...] | None = None
+    weapon_info_set: str | None = None
     attack_adjust: int | None = None
     map_name: str | None = None
     cell_position: Position | None = None
-    stay_until_time: float | None = None
+    # Zero-initialized by native Unit allocation until changed.
+    stay_until_time: float | None = 0.0
     equipped_item: str | None = None
+    equipped_item_id: int | None = None
     stored_item: str | None = None
-    action_gauge: float | None = None
+    stored_item_id: int | None = None
+    # Zero-initialized by native Unit allocation until changed.
+    action_gauge: float | None = 0.0
     attack_type: int | None = None
     attack_preference: int | None = None
+    faction: int | None = None
+    player_controlled: bool | None = None
     move_pattern: int | None = None
     target: UnitTarget = field(default_factory=UnitTarget)
     animating: bool | None = None
@@ -125,6 +145,27 @@ class AttackResult:
     hit: bool | None = None
     critical: bool | None = None
     destroyed: bool | None = None
+    # Tail words copied from the native 0x30-byte AttackResult record.
+    # attackResultAgainstUnit:withWeapon:calculation: copies the seven
+    # AttackCalculation words into +0x14..+0x2c, then selects +0x20.
+    native_word_0x14: int | None = None
+    native_word_0x18: int | None = None
+    native_word_0x1c: int | None = None
+    native_word_0x20: int | None = None
+    native_word_0x24: int | None = None
+    native_word_0x28: int | None = None
+    native_word_0x2c: int | None = None
+
+
+@dataclass(frozen=True)
+class AreaAttackResultRecord:
+    """Copied native GameStage areaAttackResults dictionary payload.
+
+    areaAttackResult:withUnit: stores a Unit reference plus an NSData copy
+    containing exactly 0x30 bytes of AttackResult state.
+    """
+    unit_name: str
+    attack_result_data: bytes
 
 
 @dataclass
@@ -135,6 +176,12 @@ class BattleState:
     counter_weapon: int | None = None
     attack_result: AttackResult = field(default_factory=AttackResult)
     counter_result: AttackResult = field(default_factory=AttackResult)
+    # Headless one-shot guard for Battle.showBattleScene -> Unit.usedWeapon:.
+    primary_weapon_resources_consumed: bool = False
+    # Headless one-shot guard for the reverse Unit.usedWeapon: in Battle.showBattleScene.
+    counter_weapon_resources_consumed: bool = False
+    # Native Battle.isEvent byte at instance offset +0x74.
+    is_event: bool = False
 
 
 @dataclass
@@ -149,12 +196,16 @@ class GameStageState:
     phase: int | None = None
     next_scenario_name: str | None = None
     ending_name: str | None = None
-    is_game_over: bool | None = None
+    # Native GameStage BOOL ivar is zero-initialized until checkGameOver sets YES.
+    is_game_over: bool | None = False
     is_resuming: bool | None = None
     is_final_stage: bool | None = None
     stop_command: int | None = None
     off_stage_units: list[str] = field(default_factory=list)
     live_units: list[str] = field(default_factory=list)
+    # Native Map.unitList is distinct from GameStage.liveUnits. Movement
+    # requests are accepted only for units currently attached to the Map.
+    map_units: list[str] = field(default_factory=list)
     destroyed_units: list[str] = field(default_factory=list)
     ally_units: list[str] = field(default_factory=list)
     ally_pilots: list[str] = field(default_factory=list)
@@ -167,19 +218,47 @@ class GameStageState:
     # from pending matches so a queued event can be flushed later.
     scene_event_queue: list[dict[str, object]] = field(default_factory=list)
     item_bag: list[str] = field(default_factory=list)
+    # Native GameStage.tempItemBag is a separate NSCountedSet; keep duplicates
+    # for consumables while preserving equipment uniqueness in the runtime helper.
+    temp_item_bag: list[str] = field(default_factory=list)
     active_unit: str | None = None
+    # Native GameStage.focusCell CGPoint copied to +[Unit setArchThunderAimPoint:]
+    # at the start of GameStage.archThunderAttack.
+    focus_cell: Position | None = None
+    # Native GameStage float ivars; updated by findNextActiveUnit.
+    time_tick: float | None = 0.0
+    stage_time: float | None = 0.0
     active_weapon: int | None = None
     opponent_unit: str | None = None
     opponent_weapon: int | None = None
     attack_area: Region | None = None
+    # Native GameStage.areaAttackResults: Unit + copied 0x30-byte AttackResult.
+    area_attack_results: list[AreaAttackResultRecord] = field(default_factory=list)
+    # One-shot evidence for GameStage.areaAttack -> Unit.usedWeapon:.
+    # This is stage-level state, not Battle.showBattleScene's resource guard.
+    area_attack_resources_consumed: bool = False
+    area_attack_resource_unit: str | None = None
+    area_attack_resource_weapon: int | None = None
     did_move: bool | None = None
     did_attack: bool | None = None
     did_repair: bool | None = None
+    # BooleanCondition predicate behind GameStage.turnFinishedCondition.
+    turn_finished_condition_signaled: bool = False
+    # BooleanCondition predicate behind GameStage.userTouchCondition.
+    user_touch_condition_signaled: bool = False
+    user_touch_wait_prepared: bool = False
+    # True while an event-area #attack is waiting on the shared userTouchCondition.
+    event_area_user_touch_pending: bool = False
+    turn_results_shown: bool = False
+    turn_presentation_completed: bool = False
     battle: BattleState | None = None
 
 
 @dataclass
 class RuntimeState:
+    # Native +[Unit archThunderAimPoint] class-global CGPoint at 0x91360.
+    # The backing __bss global is zero-initialized by the Mach-O loader.
+    arch_thunder_aim_point: Position | None = Position(0, 0)
     stage: GameStageState = field(default_factory=GameStageState)
     units: dict[str, UnitState] = field(default_factory=dict)
     pilots: dict[str, PilotState] = field(default_factory=dict)

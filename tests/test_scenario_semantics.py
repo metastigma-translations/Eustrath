@@ -44,6 +44,45 @@ class ScenarioSemanticsTests(unittest.TestCase):
         self.assertEqual(trigger.runtime_handler, "GameStage.collectAttackedWithSubject:object:")
         self.assertEqual(trigger.target_section, "2")
 
+    def test_when_go_action_is_native_action_zero(self):
+        doc = parse_scenario("<begin 1>\n#when $unit(A) attacked $unit(B), go 2\n<end 1>\n")
+        trigger = build_scenario_plan(doc).commands[0].event_trigger
+        self.assertEqual(trigger.action, 0)
+        self.assertEqual(trigger.argument, "2")
+        self.assertEqual(trigger.target_section, "2")
+
+    def test_when_save_action_is_native_action_one(self):
+        doc = parse_scenario("<begin 1>\n#when $unit(A) isdestroyed, save $flag(done)\n<end 1>\n")
+        trigger = build_scenario_plan(doc).commands[0].event_trigger
+        self.assertEqual(trigger.action, 1)
+        self.assertEqual(trigger.argument, "done")
+        self.assertIsNone(trigger.target_section)
+    def test_when_go_action_is_native_action_zero(self):
+        doc = parse_scenario("<begin 1>\n#when $unit(A) attacked $unit(B), go 2\n<end 1>\n")
+        trigger = build_scenario_plan(doc).commands[0].event_trigger
+        self.assertEqual(trigger.action, 0)
+        self.assertEqual(trigger.argument, "2")
+        self.assertEqual(trigger.target_section, "2")
+
+    def test_when_save_action_is_native_action_one(self):
+        doc = parse_scenario("<begin 1>\n#when $unit(A) isdestroyed, save $flag(done)\n<end 1>\n")
+        trigger = build_scenario_plan(doc).commands[0].event_trigger
+        self.assertEqual(trigger.action, 1)
+        self.assertEqual(trigger.argument, "done")
+        self.assertIsNone(trigger.target_section)
+    def test_place_requires_two_unit_references(self):
+        doc = parse_scenario(
+            "<begin 1>\n#place $unit(Inishiard) $unit(Ignar Trakhis Optimus)\n<end 1>\n"
+        )
+        plan = build_scenario_plan(doc)
+        self.assertEqual(plan.diagnostics, [])
+        command = plan.commands[0]
+        self.assertEqual(command.name, "place")
+        self.assertEqual(
+            tuple((reference.kind, reference.value) for reference in command.references),
+            (("unit", "Inishiard"), ("unit", "Ignar Trakhis Optimus")),
+        )
+
     def test_move_variants_are_both_accepted(self):
         doc = parse_scenario("<begin 1>\n#move $unit(A) $pos(3 5)\n#move $unit(A) $unit(B)\n<end 1>\n")
         self.assertEqual(build_scenario_plan(doc).diagnostics, [])

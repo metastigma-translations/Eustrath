@@ -32,7 +32,27 @@ The executable retains a `ScriptInterpreter` class with dedicated methods such a
 
 The argument order in the scenario payload is preserved exactly. The Objective-C selectors are recorded as runtime evidence, not used to silently reorder arguments in the parser.
 
-For `#attack`, the script token is `$hit(n)`, while the retained GameStage selector is `unitAttack:opponent:weapon:damage:`. Scenario examples include `-1`, `0`, `1`, `10`, `3800`, and `7500`. The selector makes a damage-related parameter plausible, but the token name and values alone do not prove the sentinel meanings; no hit/miss or damage behavior is implemented from these examples.
+The native command body is now confirmed. `ScriptInterpreter.attackCommand` (`0x4c58`) calls `getNormalUnit` for the attacker, `getNoun` for the opponent, then reads the remaining noun references: noun type 9 is stored as the weapon object and noun type 10 as the damage object. It passes their values, in order, to `GameStage.unitAttack:opponent:weapon:damage:`. Thus the script spelling `$hit(n)` is passed to the selector's `damage:` parameter; it is not a Boolean hit flag. The 57 original encrypted `.isn` files were decrypted and scanned: 10 `#attack` directives were found, all with `$unit $unit $weapon $hit`; observed `$hit` values are `-1`, `0`, `1`, `10`, `3800`, and `7500`.
+
+
+### Native `#attack` dispatch and damage argument
+
+The ARMv7 call chain is now recovered:
+
+1. `ScriptInterpreter.attackCommand` reads attacker, opponent, optional weapon and optional damage nouns as described above.
+2. `GameStage.unitAttack:opponent:weapon:damage:` (`0x16cfc`) prepares the user-touch condition, checks that both Units are still members of `liveUnits`, dispatches `eventAttackBy:opponent:weapon:damage:` only when both are live, waits for user touch, then executes `finishEventAttack`.
+3. `GameStage.eventAttackBy:opponent:weapon:damage:` (`0x1d554`) asks the attacker whether the selected weapon is an area weapon. For an ordinary weapon it calls `Map.moveUnitForEventAttackBy:opponent:weapon:`, builds the result with `Unit.attackResultWithWeapon:againstUnit:damage:`, consumes the weapon through `Unit.usedWeapon:`, creates an event Battle with `counterWeapon = -1`, and calls `Battle.showEventBattleSceneWithResult:`. For an area weapon it instead aims at the event target and calls `areaAttackByAI:isEvent:damage:` with `isEvent = YES`; that method enters `genericAreaAttackByUnit:weapon:isEvent:damage:`. This event-area route is distinct from the already reconstructed active-turn `GameStage.areaAttack` caller.
+4. `Battle.showEventBattleSceneWithResult:` (`0x27de4`) marks the Battle as an event, stores the 0x30-byte AttackResult, saves player status and requests the battle animation. After the wait, `GameStage.finishEventAttack` (`0x1d4f0`) calls `crashUnit:` when the Battle result's destroyed byte is set, always checks `checkGameOver`, and clears the Battle.
+
+The `damage:` object is handled by `Unit.attackResultWithWeapon:againstUnit:damage:` (`0x29104`):
+
+- `nil` uses the ordinary calculated AttackResult path with `counterWeapon = -1`.
+- A positive value calls the existing `adjustAttackResult:againstUnit:toDamage:` helper and replaces the result damage.
+- `0` leaves the calculated result unchanged.
+- `-1` is a native special case: when the calculated result is not already marked destroyed, the method computes a forced-damage value from `result.damage + result.hp + 200 + DLRollDice(100)` and passes it through the same positive-damage adjuster. This matches the comments in the original scripts describing `-1` as a destroy directive.
+- Other negative values do not enter either adjustment branch in the recovered method; they retain the calculated result.
+
+The positive-damage adjuster and the `damage:` argument branch table are now executable and tested in `tools/attack_result.py` as `apply_event_attack_damage_argument(...)`. Its six focused tests cover nil, zero, positive replacement, `-1` force-destroy, already-destroyed, and invalid/missing die-roll cases. The `-1` DLRollDice(100) value is injected for deterministic replay. The full command is still not executed by `execute_section()`. The remaining implementation must preserve the separate ordinary event-Battle and generic event-area paths, including the user-touch / `finishEventAttack` tail; wiring it directly to the ordinary non-event Battle path or to the active-turn `areaAttack` caller would be incorrect.
 
 ## Observed command frequencies and variants
 
@@ -147,10 +167,10 @@ The Python records model these fields only. They are not yet a simulation and do
 2. Attribute-qualified `#if` values and wildcard noun matching.
 3. Event registration timing, event queue ordering, and edge cases for missing targets.
 4. Exact effects and preconditions for each `#set` modifier and each unit/pilot lifecycle command.
-5. The meaning of the `$hit` argument values, especially sentinel values such as `-1`.
+5. Whether the original interpreter accepts duplicate/reordered weapon and damage nouns; all ten decoded `#attack` instances use one `$weapon` followed by one `$hit`.
 6. Whether rare misspellings are tolerated by the original dispatcher or are unreachable legacy script lines.
 
-The next implementation milestone is event predicate matching and event queue/flush behavior; additional state transitions remain gated on native method evidence and scenario cross-checks.
+The next implementation milestone is scenario `#attack` execution through the recovered native event route, followed by actual player/AI callback dispatch. The event-area generic weapon path remains distinct from the already implemented active-turn Arch Thunder caller.
 
 ## Additional native command-body evidence
 
