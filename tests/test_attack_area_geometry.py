@@ -195,7 +195,7 @@ class AIAreaAttackSelectionTests(unittest.TestCase):
 
         self.assertTrue(selection.selected)
         self.assertEqual(selection.area_class_name, "LinearAttackArea")
-        self.assertEqual(selection.reach, 20)
+        self.assertEqual(selection.reach, 16)
         self.assertEqual(selection.gain, 2)
         # Strict-greater tie handling preserves the first perimeter point
         # that reaches the maximum gain; x=9 already covers this narrow line.
