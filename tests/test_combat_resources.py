@@ -1,6 +1,8 @@
 import unittest
 
-from tools.combat_resources import (\n    use_weapon_resources, unit_area_weapon_selection, unit_is_area_weapon,\n)
+from tools.combat_resources import (
+    use_weapon_resources, unit_area_weapon_selection, unit_is_area_weapon,
+)
 from tools.runtime_state import PilotState, RuntimeState, UnitState
 from tools.unit_movement_stats import resolve_unit_info
 from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
