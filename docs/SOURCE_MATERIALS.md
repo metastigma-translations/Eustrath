@@ -76,3 +76,18 @@ The string table confirms selector presence, not the semantics of each implement
 - `docs/ROADMAP.md` — staged completion criteria.
 
 This inventory is a handoff pointer to the already supplied source files; it does not redistribute the proprietary app executable.
+
+
+## Native areaWeaponRange and generic scripted event-area path — 2026-12-06
+
+Additional ARMv7 disassembly findings from the retained executable (SHA-256 recorded above):
+
+- `-[Unit areaWeaponRange]`: IMP `0xe9c5`, Thumb disassembly `0xe9c4`.
+- `-[Unit archThunderAttackRange]`: IMP `0xea95`, Thumb disassembly `0xea94`; returns `trunc((Pilot.willPower + 10) / 40)` only when the final WeaponInfo record has areaWeaponId0, otherwise zero.
+- `-[Unit archThunderAimRange]`: IMP `0xead9`, Thumb disassembly `0xead8`; returns `trunc(Pilot.willPower / 20)` only for areaWeaponId0, otherwise zero. Both use current Pilot.willPower (not pending Will delta).
+- `Unit.areaWeaponRange` switch by final WeaponInfo areaWeaponId: ID0 returns the two Arch Thunder getters' sum; ID1 also sends those getters and therefore yields zero; IDs2/3 return `trunc(willPower/5)`; ID4 returns `trunc(willPower/20)`; ID5 returns 256; ID6 returns 10; ID7 returns `trunc((willPower+10)/10)`. Nil Pilot messaging yields zero Will.
+- The byte lookup at VA `0x6b8c0` is exactly `01 00 00 00 01 01 00 01`, indexed by areaWeaponId0..7. It enables target-distance power scaling for IDs0,4,5,7. ID0 uses the global aim point and Arch Thunder attack range; IDs4/5/7 use Manhattan distance from attacker.cellPosition to defender.cellPosition and the corresponding areaWeaponRange.
+- Generic scripted caller: `GameStage.eventAttackBy:opponent:weapon:damage:` IMP `0x1d556` / Thumb `0x1d555`; generic fan-out begins at `0x1d27d` / Thumb `0x1d27c`; per-target `GameStage.eventAttackBy:opponent:withAreaWeapon:damage:` IMP `0x1d40d` / Thumb `0x1d40c`. Each target gets its own AttackResult. Hit calls dismissFormation, showHitEffect, direct Unit.adjustHP:, and crashUnit: for destroyed results; miss calls showEvadeEffect only. This per-target method does not collect separate attacked/missed pairs.
+- The scripted non-nil-opponent event path is composed for areaWeaponId1..6 in `execute_section`. It selects targets using the actual shape predicate in liveUnits order, builds and adjusts each result, applies the direct HP/kill consumer, and invokes `Unit.usedWeapon:` once after the loop. It does not create a Battle. AI nil-target aim search via `gainOfAreaAttack:` and the non-event generic caller are still separate/unimplemented paths.
+
+The range switch, scaling flags, and scripted event-area composition are covered by the current tests. Paired CI on code head `60871470310467ca1475932739e4905f8cdc050e` passed as push #1085 and pull_request #1086 with 533 tests and compileall.
