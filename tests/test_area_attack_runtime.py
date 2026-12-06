@@ -656,5 +656,113 @@ class AreaAttackRuntimeTests(unittest.TestCase):
 
 
 
+
+    def test_native_non_event_generic_area_attack_queues_results_consumes_resources_once_and_finishes(self):
+        runtime = HeadlessScenarioRuntime()
+        attacker = runtime._unit("Legnus")
+        attacker.cell_position = Position(10, 10)
+        attacker.pilot_name = "Tiana"
+        resolve_unit_info(attacker)
+
+        pilot = runtime._pilot("Tiana")
+        resolve_pilot_info(pilot)
+        pilot.unit_name = attacker.name
+        pilot.faction = 0
+        pilot.player_controlled = True
+        pilot.kill_count = 0
+        pilot.will_power = 100
+        pilot.will_power_change = 0
+        attacker.current_hp = calculate_max_hp(runtime.state, attacker.name)
+        attacker.current_energy = calculate_max_energy(runtime.state, attacker.name)
+        attacker.min_hp = 0
+
+        targets = []
+        for name, position in (
+            ("Inishiard", Position(10, 9)),
+            ("PyroKnight", Position(11, 10)),
+            ("HydroKnight", Position(10, 11)),
+        ):
+            unit = runtime._unit(name)
+            unit.cell_position = position
+            resolve_unit_info(unit)
+            unit.current_hp = calculate_max_hp(runtime.state, unit.name)
+            unit.min_hp = 0
+            unit.current_energy = calculate_max_energy(runtime.state, unit.name)
+            unit.stored_item = None
+            unit.stored_item_id = None
+            targets.append(unit)
+
+        stage = runtime.state.stage
+        stage.active_unit = attacker.name
+        stage.live_units[:] = [attacker.name, *(unit.name for unit in targets)]
+        stage.active_weapon = None
+        stage.did_attack = False
+        stage.attack_area = Region(0, 0, 20, 20)
+        stage.turn_finished_condition_signaled = False
+        stage.is_game_over = False
+
+        grid = FieldTypeGrid(
+            path="<native-generic-area-turn>",
+            width=21,
+            height=21,
+            field_types=(1,) * (21 * 21),
+        )
+        rolls = {
+            unit.name: (0, 99)
+            for unit in targets
+        }
+        energy_before = attacker.current_energy
+        ammo_before = attacker.ammo
+
+        report = runtime.area_attack(grid, rolls)
+
+        self.assertEqual(report.area_weapon_id, 4)
+        self.assertEqual(report.weapon_index, 5)
+        self.assertIsInstance(report.producer, __import__(
+            "tools.headless_runtime", fromlist=["GenericAreaAttackProductionReport"]
+        ).GenericAreaAttackProductionReport)
+        self.assertEqual(report.producer.area_class_name, "BigBangAttackArea")
+        self.assertEqual(report.producer.area_reach, 4)
+        self.assertEqual(report.producer.gain, 3)
+        self.assertEqual(
+            tuple(item.unit_name for item in report.producer.targets),
+            tuple(unit.name for unit in targets),
+        )
+        self.assertEqual(len(stage.area_attack_results), 3)
+        self.assertEqual(report.resources.energy_before, energy_before)
+        self.assertEqual(report.resources.energy_after, attacker.current_energy)
+        self.assertEqual(attacker.ammo[-1], ammo_before[-1] - 1)
+        self.assertEqual(report.resources.ammo_after, attacker.ammo[-1])
+        self.assertTrue(stage.area_attack_resources_consumed)
+        self.assertEqual(stage.area_attack_resource_unit, attacker.name)
+        self.assertEqual(stage.area_attack_resource_weapon, 5)
+        self.assertTrue(stage.did_attack)
+        self.assertIsNone(stage.attack_area)
+        self.assertTrue(stage.turn_finished_condition_signaled)
+
+        methods = [event.get("method") for event in runtime.state.scene_events]
+        self.assertIn("-[GameStage genericAreaAttackByUnit:weapon:isEvent:damage:]", methods)
+        self.assertLess(
+            methods.index("-[GameStage genericAreaAttackByUnit:weapon:isEvent:damage:]"),
+            methods.index("Unit.usedWeapon:"),
+        )
+        self.assertLess(methods.index("Unit.usedWeapon:"), methods.index("GameStage.didAttack"))
+        self.assertLess(methods.index("GameStage.didAttack"), methods.index("signalTurnFinished"))
+
+        document = parse_scenario(
+            "<begin 1>\n<end 1>\n",
+            "native-generic-area-turn.txt",
+        )
+        finish = runtime.finish_turn_combat_branch(document)
+
+        self.assertIsNotNone(finish)
+        self.assertTrue(finish.resource_costs_verified)
+        self.assertIsNotNone(finish.area_attack_finish)
+        self.assertTrue(finish.area_attack_finish.completed)
+        self.assertEqual(len(finish.area_attack_finish.processed_targets), 3)
+        self.assertEqual(stage.area_attack_results, [])
+        self.assertFalse(stage.area_attack_resources_consumed)
+        self.assertTrue(all(unit.current_hp < calculate_max_hp(runtime.state, unit.name) for unit in targets))
+
 if __name__ == "__main__":
     unittest.main()
