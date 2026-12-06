@@ -234,6 +234,11 @@ class GameStageState:
     attack_area: Region | None = None
     # Native GameStage.areaAttackResults: Unit + copied 0x30-byte AttackResult.
     area_attack_results: list[AreaAttackResultRecord] = field(default_factory=list)
+    # One-shot evidence for GameStage.areaAttack -> Unit.usedWeapon:.
+    # This is stage-level state, not Battle.showBattleScene's resource guard.
+    area_attack_resources_consumed: bool = False
+    area_attack_resource_unit: str | None = None
+    area_attack_resource_weapon: int | None = None
     did_move: bool | None = None
     did_attack: bool | None = None
     did_repair: bool | None = None
