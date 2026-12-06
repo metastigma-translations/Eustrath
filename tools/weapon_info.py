@@ -110,3 +110,35 @@ def native_weapon_table(unit_id: int) -> tuple[WeaponInfo, ...]:
         return NATIVE_WEAPON_TABLES[unit_id]
     except KeyError as exc:
         raise ValueError(f"native WeaponInfo table is unavailable for unitId {unit_id}") from exc
+
+
+def native_weapon_table_for_unit(unit: object, *, require_exact_count: bool = True) -> tuple[WeaponInfo, ...]:
+    """Resolve the loaded table tag on a UnitState and validate numWeapons.
+
+    tianerx_optimus remains the compatibility tag for native UnitInfo ID 1.
+    All other tables use native_unit_id_N. The caller chooses whether a
+    shortened visible prefix is legal; Unit.areaWeaponIndex uses numWeapons-1
+    directly, whereas resource use expects the complete initialized table.
+    """
+    table_tag = getattr(unit, "weapon_info_set", None)
+    if table_tag is None:
+        raise ValueError("Unit has no initialized native WeaponInfo table")
+    if table_tag == "tianerx_optimus":
+        unit_id = 1
+    elif isinstance(table_tag, str) and table_tag.startswith("native_unit_id_"):
+        suffix = table_tag.removeprefix("native_unit_id_")
+        if not suffix.isdecimal():
+            raise ValueError(f"invalid native WeaponInfo table tag {table_tag!r}")
+        unit_id = int(suffix)
+    else:
+        raise ValueError(f"unknown native WeaponInfo table tag {table_tag!r}")
+
+    table = native_weapon_table(unit_id)
+    count = getattr(unit, "num_weapons", None)
+    if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= len(table):
+        raise ValueError(f"Unit numWeapons is outside native table range 1..{len(table)}")
+    if require_exact_count and count != len(table):
+        raise ValueError(
+            f"Unit numWeapons {count} disagrees with native unitId {unit_id} table count {len(table)}"
+        )
+    return table[:count]
