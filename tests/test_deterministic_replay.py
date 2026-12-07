@@ -865,6 +865,207 @@ def run_npc_single_target_battle_replay() -> tuple[str, RuntimeState]:
     return recorder.to_jsonl(), runtime.state
 
 
+
+
+def run_npc_targetless_move_pattern_replay() -> tuple[str, RuntimeState]:
+    """Replay the native no-attackable-target fallback into MovePattern routing."""
+    runtime = HeadlessScenarioRuntime()
+    attacker = runtime._unit("Legnus")
+    attacker.unit_info_name = "Legnus"
+    resolve_unit_info(attacker)
+    attacker.cell_position = Position(2, 2)
+    attacker.pilot_name = "Tiana"
+    attacker.attack_type = 0
+    attacker.attack_preference = 0
+    attacker.move_pattern = 4
+    attacker.repair_module = 0
+    attacker.target.kind = "region"
+    attacker.target.region = Region(23, 23, 2, 2)
+    attacker.current_energy = 5000
+    attacker.current_hp = calculate_max_hp(runtime.state, attacker.name)
+    attacker.action_gauge = 10000.0
+    ammo = list(attacker.ammo)
+    ammo[0] = 8
+    attacker.ammo = tuple(ammo)
+
+    attacker_pilot = runtime._pilot("Tiana")
+    resolve_pilot_info(attacker_pilot)
+    attacker_pilot.unit_name = attacker.name
+    attacker_pilot.level = 11
+    attacker_pilot.experience = 0
+    attacker_pilot.will_power = 130
+    attacker_pilot.will_power_change = 0
+    attacker_pilot.faction = 0
+    attacker_pilot.player_controlled = False
+    attacker_pilot.pp_levels = (0,) * 15
+    attacker_pilot.pp_flags = (0,) * 15
+
+    opponent = runtime._unit("Inishiard")
+    opponent.unit_info_name = "Tianerx Optimus"
+    resolve_unit_info(opponent)
+    opponent.cell_position = Position(27, 27)
+    opponent.attack_type = 0
+    opponent.attack_preference = 2
+    opponent.repair_module = 0
+    opponent.current_hp = 100000
+    opponent.current_energy = 1000
+    opponent.min_hp = 0
+    opponent.attack_adjust = 11
+    opponent.ammo = (4, 4, 4, 4, 4, -1)
+
+    opponent_pilot = runtime._pilot("Luke")
+    resolve_pilot_info(opponent_pilot)
+    opponent_pilot.unit_name = opponent.name
+    opponent_pilot.level = 8
+    opponent_pilot.experience = 700
+    opponent_pilot.will_power = 91
+    opponent_pilot.will_power_change = 0
+    opponent_pilot.faction = 1
+    opponent_pilot.player_controlled = False
+
+    stage = runtime.state.stage
+    stage.active_unit = attacker.name
+    stage.live_units[:] = [attacker.name, opponent.name]
+    stage.map_units[:] = [attacker.name, opponent.name]
+    stage.is_resuming = False
+    stage.active_weapon = None
+    stage.opponent_unit = None
+    stage.opponent_weapon = -1
+    stage.did_attack = False
+    stage.did_move = False
+    stage.did_repair = False
+    stage.turn_finished_condition_signaled = False
+    stage.battle = None
+
+    grid = FieldTypeGrid(
+        path="<npc-targetless-move-pattern-replay>",
+        width=30,
+        height=30,
+        field_types=(1,) * (30 * 30),
+    )
+    document = parse_scenario(
+        "<begin 1>\\n<end 1>\\n",
+        "npc-targetless-move-pattern-replay",
+    )
+    recorder = DeterministicReplayRecorder(
+        runtime.state,
+        metadata={
+            "scenario": "NPC targetless MovePattern fallback",
+            "fixture": "synthetic 30x30 plain map, two faction-separated Units",
+            "target_selection": "real native Map.battleExpectation:; active Unit has no in-range own weapon",
+            "move_pattern": "4 / targetRegion",
+            "random_policy": "no random PP rolls; full-force value fixed at zero",
+        },
+    )
+
+    def prepare_turn() -> dict[str, object]:
+        report = runtime.prepare_active_unit_turn()
+        return {
+            "dispatch_selector": report.dispatch_selector,
+            "player_controlled": report.player_controlled,
+            "condition_prepared": report.wait_condition_prepared,
+        }
+
+    recorder.record_step(
+        "prepare-targetless-npc-turn",
+        {"active_unit": attacker.name},
+        prepare_turn,
+    )
+
+    def run_ai_fallback() -> dict[str, object]:
+        report = runtime.execute_non_player_turn_area_then_defensive_pp_fallback(
+            [1] * (grid.width * grid.height),
+            grid.width,
+            grid.height,
+            field_grid=grid,
+            full_force_random_value=0,
+        )
+        defensive = report.defensive_pp
+        post = report.post_pp_action
+        if defensive is None or defensive.map_expectation_report is None:
+            raise AssertionError("native Map expectation was not connected")
+        map_report = defensive.map_expectation_report
+        if map_report.selected_unit_report is not None:
+            raise AssertionError("unattackable enemy was retained as a selected target")
+        if post is None or post.movement_pattern_selection is None:
+            raise AssertionError("targetless MovePattern fallback was not executed")
+        route = post.movement_pattern_route
+        if route is None:
+            raise AssertionError("native MovePattern approach-routing phase was not executed")
+        return {
+            "evaluated_positions": len(map_report.evaluated_positions),
+            "map_opponent_selected": map_report.selected_unit_report is not None,
+            "map_selected_position": (
+                None if map_report.selected_position is None
+                else [map_report.selected_position.x, map_report.selected_position.y]
+            ),
+            "action": post.action,
+            "opponent": post.opponent_unit_name,
+            "move_pattern": post.movement_pattern_selection.move_pattern,
+            "selection_kind": post.movement_pattern_selection.selection_kind,
+            "move_target": (
+                None if post.movement_pattern_selection.selected_position is None
+                else [
+                    post.movement_pattern_selection.selected_position.x,
+                    post.movement_pattern_selection.selected_position.y,
+                ]
+            ),
+            "approach_position": (
+                None if route.selected_approach_position is None
+                else [route.selected_approach_position.x, route.selected_approach_position.y]
+            ),
+            "move_unit_requested": route.move_unit_requested_position is not None,
+            "movement_waypoints": [
+                [point.x, point.y] for point in post.movement_waypoints
+            ],
+            "maybe_do_battle": post.maybe_do_battle_requested,
+            "turn_finished": stage.turn_finished_condition_signaled,
+            "stage_opponent": stage.opponent_unit,
+        }
+
+    recorder.record_step(
+        "native-map-expectation-to-targetless-movepattern",
+        {
+            "active_unit": attacker.name,
+            "opponent": opponent.name,
+            "active_position": [2, 2],
+            "opponent_position": [27, 27],
+            "target_region": [23, 23, 2, 2],
+            "terrain_costs": "native FIELD_MOVEMENT_COSTS default table",
+        },
+        run_ai_fallback,
+    )
+
+    def finish_turn() -> dict[str, object]:
+        report = runtime.finish_turn_before_user_touch(document)
+        if report is None:
+            raise AssertionError("finishTurn did not produce its report")
+        return {
+            "completed": report.completed,
+            "awaiting_user_touch": report.awaiting_user_touch,
+            "turn_results_shown": stage.turn_results_shown,
+            "turn_finished": stage.turn_finished_condition_signaled,
+        }
+
+    recorder.record_step("finish-targetless-turn", {}, finish_turn)
+    recorder.record_step(
+        "signal-targetless-user-touch",
+        {},
+        lambda: (
+            runtime.signal_user_touch(),
+            {"user_touch_ready": runtime.wait_for_user_touch()},
+        )[1],
+    )
+    recorder.record_step(
+        "finish-targetless-presentation",
+        {},
+        lambda: {
+            "presentation_completed": runtime.finish_turn_presentation(document).completed,
+            "turn_presentation_completed": stage.turn_presentation_completed,
+        },
+    )
+    return recorder.to_jsonl(), runtime.state
+
 class DeterministicReplayTests(unittest.TestCase):
     def test_runtime_hash_sorts_maps_and_sets_but_preserves_native_list_order(self):
         first = RuntimeState()
@@ -1065,6 +1266,51 @@ class DeterministicReplayTests(unittest.TestCase):
         self.assertEqual(ai_result["game_stage_counter_weapon"], -1)
         self.assertTrue(ai_result["provoking_background_requested"])
         self.assertTrue(battle_result["did_attack"])
+        self.assertTrue(all(record["error"] is None for record in records[1:]))
+        self.assertTrue(all(record["events"] for record in records[1:]))
+
+    def test_npc_targetless_move_pattern_replays_byte_identically(self):
+        first_log, first_state = run_npc_targetless_move_pattern_replay()
+        second_log, second_state = run_npc_targetless_move_pattern_replay()
+
+        self.assertEqual(first_log, second_log)
+        self.assertEqual(
+            runtime_state_sha256(first_state),
+            runtime_state_sha256(second_state),
+        )
+        self.assertTrue(first_state.stage.turn_finished_condition_signaled)
+        self.assertTrue(first_state.stage.turn_presentation_completed)
+        self.assertIsNone(first_state.stage.opponent_unit)
+        self.assertFalse(first_state.stage.did_attack)
+        self.assertEqual(first_state.units["Legnus"].cell_position, Position(2, 2))
+
+        records = [json.loads(line) for line in first_log.splitlines()]
+        self.assertEqual(records[0]["step_count"], 5)
+        self.assertEqual(
+            [record["label"] for record in records[1:]],
+            [
+                "prepare-targetless-npc-turn",
+                "native-map-expectation-to-targetless-movepattern",
+                "finish-targetless-turn",
+                "signal-targetless-user-touch",
+                "finish-targetless-presentation",
+            ],
+        )
+        result = dict(records[2]["result"]["$mapping"])
+        self.assertGreater(result["evaluated_positions"], 0)
+        self.assertFalse(result["map_opponent_selected"])
+        self.assertIsNone(result["map_selected_position"])
+        self.assertEqual(result["action"], "move_as_move_pattern")
+        self.assertIsNone(result["opponent"])
+        self.assertEqual(result["move_pattern"], 4)
+        self.assertEqual(result["selection_kind"], "target_region")
+        self.assertEqual(result["move_target"], [23, 23])
+        self.assertEqual(result["approach_position"], [2, 2])
+        self.assertFalse(result["move_unit_requested"])
+        self.assertEqual(result["movement_waypoints"], [])
+        self.assertTrue(result["maybe_do_battle"])
+        self.assertTrue(result["turn_finished"])
+        self.assertIsNone(result["stage_opponent"])
         self.assertTrue(all(record["error"] is None for record in records[1:]))
         self.assertTrue(all(record["events"] for record in records[1:]))
 
