@@ -214,6 +214,61 @@ The verified screen-level sequence in `FieldMapScreen.changeOpponentUnit:` (Thum
 
 The OpenMap attack-setup state is cancelled separately through `cancelAttackSetupMode`, which changes UI state. Entering AttackSetup uses `setAttackSetupMode`: hide Tactics, hide UnitMenu, then request `FieldMapScreen.showAttackPanel:NO`.
 
+## SystemPanel open / close lifecycle and tabs
+
+The Tactics callback described above opens a real modal system panel. The complete caller / base-class / subclass chain is:
+
+### Opening
+
+1. `OpenMapUiController.commandTactics` (Thumb `0x47a78`) plays SoundManager sound **0x1a** and calls `FieldMapScreen.openSystemPanel`.
+2. `FieldMapScreen.openSystemPanel` (Thumb `0x2f4e0`) calls `pauseUserInteraction` on the FieldMapScreen first, then sends `openPanel` to its `systemPanel` ivar (+**0xb8**).
+3. `PanelController.openPanel` (Thumb `0x3342c`, inherited by SystemPanel) sends `panelWillOpen:YES`, calls the class method `[ScreenViewController addModalView:self.view]`, then calls `beginOpeningAnimation`.
+4. `SystemPanel.panelWillOpen:` (Thumb `0x2b62c`) resets its `shouldQuitGame` byte to **NO**. If the panel view exists, it clears selection on the four tab buttons (`mapTab`, `missionTab`, `fellowsTab`, `enemiesTab`) and calls `setMapPane`. When the incoming `animated` argument is YES, it also calls `prepareOpeningFromTap`.
+5. `SystemPanel.beginOpeningAnimation` (Thumb `0x2b618`) calls `beginZoomingForOpen`; this overrides the base PanelController opening-animation implementation.
+
+The `ScreenViewController` class receiver in step 3 is not a window guess: `PanelController.openPanel` loads the direct `_OBJC_CLASS_$_ScreenViewController` reference and sends its class method `addModalView:` (meta-class IMP `0x31c0d`). That class owns modal-view presentation. The SystemPanel object itself is then animated through its subclass override.
+
+### Closing
+
+1. `SystemPanel.closeSystemPanel` (Thumb `0x2b488`) plays SoundManager sound **0x1b**, then sends `closePanel` to itself.
+2. `PanelController.closePanel` (Thumb `0x33350`) sends `panelWillClose:YES`, then calls `beginClosingAnimation`.
+3. `SystemPanel.beginClosingAnimation` (Thumb `0x2b604`) calls `beginZoomingForClose`.
+4. `SystemPanel.panelDidClose:` (Thumb `0x2b5b8`) clears the FieldMapScreen selected-troop selection by sending `setSelectedTroops:nil`, then calls `resumeUserInteraction` on the FieldMapScreen. After that, if the SystemPanel `shouldQuitGame` byte is true, it calls `quitGame`; otherwise it returns to the map.
+
+SystemPanel's verified ivars are:
+
+| Ivar | Offset | Meaning / use |
+|---|---:|---|
+| `mapTab` | +120 / `0x78` | Map tab button |
+| `missionTab` | +124 / `0x7c` | Mission tab button |
+| `fellowsTab` | +128 / `0x80` | Fellows tab button |
+| `enemiesTab` | +132 / `0x84` | Enemies tab button |
+| `unitList` | +136 / `0x88` | Unit-list content controller |
+| `missionPane` | +140 / `0x8c` | Mission information content controller |
+| `selectedTab` | +144 / `0x90` | Current tab button |
+| `contentView` | +148 / `0x94` | Current content view |
+| `fieldScreen` | +152 / `0x98` | Owning FieldMapScreen |
+| `shouldQuitGame` | +156 / `0x9c` | Close-completion quit flag |
+
+The two subclass animation overrides and the stateful close-completion behavior are important: the system panel is a modal overlay with its own zoom animation, and the map's interaction lock is released in `panelDidClose:`, not immediately when `closeSystemPanel` is tapped.
+
+## SystemPanel tabs and their data sources
+
+The four tab actions do different work; they are not merely four aliases for `setTab:`.
+
+| Action | Thumb IMP | Verified behavior |
+|---|---:|---|
+| `showMap` | `0x2b2a8` | Play sound **0x16**, then call `setMapPane`. This restores the map-pane content. |
+| `showMission` | `0x2b2e0` | Play sound **0x16**; obtain the owning FieldMapScreen's GameStage; pass it to `missionPane.setStage:`; set `contentView` to `missionPane.view`; call `missionPane.viewDidAppear:NO`; then set the selected tab to `missionTab`. |
+| `showEnemies` | `0x2b398` | Play sound **0x16**; obtain `GameStage.liveEnemyUnits`; pass that ordered array to `showUnitListWithUnits:`; select `enemiesTab`. |
+| `showFellows` | `0x2b410` | Play sound **0x16**; obtain `GameStage.liveAllyUnits`; pass that ordered array to `showUnitListWithUnits:`; select `fellowsTab`. |
+
+For both UnitList tabs, the source is the corresponding live collection on the current GameStage, not the general Map unit list and not a reconstructed faction guess. This preserves the distinction between currently live enemies/allies and Units that may still remain in other map/stage collections.
+
+`SystemPanel.panelDidOpen:` (Thumb `0x2b6bc`) calls the superclass completion callback, then obtains `[DarkTouch tutorialPanel]` and sends `maybeShowTutorial:` with the native zero argument. The tutorial is therefore checked after the panel's opening completion callback, not as part of the Tactics button handler.
+
+These findings are based on the retained Mach-O's Objective-C method/ivar metadata and ARMv7 Thumb instruction bodies. They document the original UI callback lifecycle; they do not add a native-client SystemPanel implementation.
+
 ## Important boundaries / still not claimed
 
 - This analysis reconstructs tap routing, eligibility gates, and target-selection transitions from the original ARMv7 code.
