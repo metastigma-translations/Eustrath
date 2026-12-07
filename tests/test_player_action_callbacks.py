@@ -17,6 +17,8 @@ from tools.player_action_callbacks import (
     execute_focused_command_use_ability,
     execute_map_ui_use_ability,
     begin_focused_area_attack_aim,
+    prepare_focused_arch_thunder_aim_mode,
+    update_focused_arch_thunder_aim,
     prepare_focused_mass_attack_aim_mode,
     update_focused_mass_attack_aim,
     execute_focused_command_area_attack,
@@ -554,6 +556,7 @@ class FocusedPlayerActionCallbackTests(unittest.TestCase):
             min_hp=0,
         )
         resolve_unit_info(active)
+        state.units[active.name] = active
         active.current_hp = calculate_max_hp(state, active.name)
         active.current_energy = 1000
         active.ammo = tuple(-1 for _ in range(active.num_weapons or 0))
@@ -596,11 +599,11 @@ class FocusedPlayerActionCallbackTests(unittest.TestCase):
                 current_energy=500,
             )
             resolve_unit_info(unit)
+            state.units[name] = unit
             unit.current_hp = calculate_max_hp(state, name)
             unit.current_energy = calculate_max_energy(state, name)
             unit.min_hp = 0
             targets.append(unit)
-            state.units[name] = unit
 
         state.stage.active_unit = active.name
         state.stage.live_units[:] = [active.name, *(unit.name for unit in targets)]
