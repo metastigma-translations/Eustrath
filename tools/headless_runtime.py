@@ -14,7 +14,12 @@ from typing import Any, Mapping
 
 try:
     from tools.ai_full_force import evaluate_native_ai_use_full_force, NativeAIFullForceReport
-    from tools.ai_psychics import NativeAIVetoReport, evaluate_native_ai_use_veto_against_unit
+    from tools.ai_psychics import (
+        NativeAIAimReport, NativeAIStrengthenReport, NativeAIVetoReport,
+        evaluate_native_ai_use_aim_against_unit,
+        evaluate_native_ai_use_strengthen_against_unit,
+        evaluate_native_ai_use_veto_against_unit,
+    )
     from tools.ai_expectation import (
         NativeBattleExpectation, NativePPExpectationAttempt,
         NativeDefensivePPActionsReport, NativeMapBattleExpectationReport,
@@ -75,7 +80,12 @@ try:
     from tools.turn_progression import (ActiveUnitSelectionReport, FinishTurnUnitEffects, TurnStartReport, TurnResultsFlushReport, FinishTurnCombatBranchReport, prepare_active_unit_turn, select_next_active_unit, select_finish_turn_combat_branch, wait_for_turn_finished_signal, apply_signaled_finish_turn_effects, flush_live_unit_will_power_changes, prepare_waiting_user_touch, mark_turn_results_shown, signal_user_touch, wait_for_user_touch_signal)
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from ai_full_force import evaluate_native_ai_use_full_force, NativeAIFullForceReport
-    from ai_psychics import NativeAIVetoReport, evaluate_native_ai_use_veto_against_unit
+    from ai_psychics import (
+        NativeAIAimReport, NativeAIStrengthenReport, NativeAIVetoReport,
+        evaluate_native_ai_use_aim_against_unit,
+        evaluate_native_ai_use_strengthen_against_unit,
+        evaluate_native_ai_use_veto_against_unit,
+    )
     from ai_expectation import (
         NativeBattleExpectation, NativePPExpectationAttempt,
         NativeDefensivePPActionsReport, NativeMapBattleExpectationReport,
@@ -696,6 +706,8 @@ class NonPlayerTurnPostPPActionReport:
     provoking_background_requested: bool
     wait_argument_u32: int | None
     turn_finished_condition_signaled: bool
+    ai_use_aim_report: NativeAIAimReport | None = None
+    ai_use_strengthen_report: NativeAIStrengthenReport | None = None
 
 
 @dataclass(frozen=True)
@@ -5227,6 +5239,8 @@ class HeadlessScenarioRuntime:
         full_force_report: NativeAIFullForceReport | None = None
         psychics_requested = False
         veto_report: NativeAIVetoReport | None = None
+        aim_report: NativeAIAimReport | None = None
+        strengthen_report: NativeAIStrengthenReport | None = None
         panel_requested = False
         pattern_move_requested = False
         provoking_background_requested = False
@@ -5306,10 +5320,11 @@ class HeadlessScenarioRuntime:
                     "visual_focus_simulated": False,
                 })
 
-            # aiUsePsychicsAgainst: begins with aiUseVetoAgainstUnit:.
-            # Its first argument is the selected opponent Unit. Reproduce the
-            # verified PP4 gate before recording the still-pending Aim,
-            # Strengthen and Elude/Fortify leaves.
+            # Native Unit.aiUsePsychicsAgainst: order is Veto -> Aim(isFirst=YES)
+            # -> Strengthen -> conditional Elude/Fortify. The caller ABI is
+            # recovered from runNonPlayerTurn: expectation +0x18 is passed in
+            # r3 as opponentWeapon (the defender counter slot), while +0x08 is
+            # copied to the stack as withWeapon (the active Unit's weapon).
             veto_report = evaluate_native_ai_use_veto_against_unit(
                 self.state,
                 active_name,
@@ -5329,22 +5344,80 @@ class HeadlessScenarioRuntime:
                 "temporary_activation_succeeded": veto_report.temporary_activation_succeeded,
             })
 
-            # Keep the actual caller's field mapping: r3 receives +0x08 (the
-            # active Unit's weapon), while the stack argument receives +0x18
-            # (the opponent's counter weapon). The selector's parameter names
-            # do not change this recovered ARM register/stack order.
+            # Aim and Strengthen calculate against the selected target with
+            # the active Unit's +0x08 weapon slot. They need the original map
+            # FieldTypeGrid for terrain-sensitive AttackCalculation.
+            psychics_field_grid = field_grid
+            if (
+                psychics_field_grid is None
+                and self.map_directory is not None
+                and self.state.stage.map_data_filename is not None
+            ):
+                psychics_field_grid = self._load_current_map_grid()
+
+            if psychics_field_grid is not None:
+                aim_report = evaluate_native_ai_use_aim_against_unit(
+                    self.state,
+                    active_name,
+                    opponent_name,
+                    selected.selected_weapon_index,
+                    psychics_field_grid,
+                    is_first=True,
+                )
+                self.state.scene_events.append({
+                    "type": "unit_ai_use_aim_completed",
+                    "method": "Unit.aiUseAimAgainstUnit:withWeapon:isFirst:",
+                    "unit": active_name,
+                    "opponent_unit": opponent_name,
+                    "weapon_index": selected.selected_weapon_index,
+                    "is_first": True,
+                    "pp0_level": aim_report.pp0_level,
+                    "baseline_hit_chance": aim_report.baseline_hit_chance,
+                    "candidate_hit_chance": aim_report.candidate_hit_chance,
+                    "native_score": aim_report.native_score,
+                    "score_threshold": aim_report.score_threshold,
+                    "selection_passed": aim_report.selection_passed,
+                    "native_return_value": aim_report.native_return_value,
+                    "skip_reason": aim_report.skip_reason,
+                })
+
+                strengthen_report = evaluate_native_ai_use_strengthen_against_unit(
+                    self.state,
+                    active_name,
+                    opponent_name,
+                    selected.selected_weapon_index,
+                    psychics_field_grid,
+                )
+                self.state.scene_events.append({
+                    "type": "unit_ai_use_strengthen_completed",
+                    "method": "Unit.aiUseStrengthenAgainstUnit:withWeapon:",
+                    "unit": active_name,
+                    "opponent_unit": opponent_name,
+                    "weapon_index": selected.selected_weapon_index,
+                    "pp2_level": strengthen_report.pp2_level,
+                    "lethal_candidate": strengthen_report.lethal_candidate,
+                    "hit_threshold": strengthen_report.hit_threshold,
+                    "will_margin": strengthen_report.will_margin,
+                    "will_threshold": strengthen_report.will_threshold,
+                    "selection_passed": strengthen_report.selection_passed,
+                    "native_return_value": strengthen_report.native_return_value,
+                    "skip_reason": strengthen_report.skip_reason,
+                })
+
             psychics_requested = True
             self.state.scene_events.append({
                 "type": "unit_ai_use_psychics_requested",
                 "method": "Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon:",
                 "unit": active_name,
                 "opponent_unit": opponent_name,
-                "opponentWeapon_argument": selected.selected_weapon_index,
-                "withWeapon_argument": selected.opponent_weapon_index,
+                "opponentWeapon_argument": selected.opponent_weapon_index,
+                "withWeapon_argument": selected.selected_weapon_index,
                 "native_struct_active_weapon_index": selected.selected_weapon_index,
                 "native_struct_opponent_weapon_index": selected.opponent_weapon_index,
                 "veto_leaf_simulated": True,
-                "remaining_aim_strengthen_elude_simulated": False,
+                "aim_leaf_simulated": aim_report is not None,
+                "strengthen_leaf_simulated": strengthen_report is not None,
+                "remaining_elude_fortify_simulated": False,
             })
 
             # runNonPlayerTurn loads the showAttackPanelForAIAttack selector
@@ -5587,6 +5660,8 @@ class HeadlessScenarioRuntime:
             provoking_background_requested=provoking_background_requested,
             wait_argument_u32=wait_argument,
             turn_finished_condition_signaled=stage.turn_finished_condition_signaled,
+            ai_use_aim_report=aim_report,
+            ai_use_strengthen_report=strengthen_report,
         )
 
     def execute_non_player_turn_area_then_defensive_pp_fallback(

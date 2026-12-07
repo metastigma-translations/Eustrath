@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from tools.ai_expectation import (
@@ -470,7 +471,49 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
 
         runtime.state.flags.add("sys_battledisagreed")
         runtime.state.stage.did_attack = True
-        report = runtime.execute_non_player_turn_post_pp_action(composed)
+        aim_stub = SimpleNamespace(
+            native_return_value=True,
+            pp0_level=1,
+            is_first=True,
+            baseline_hit_chance=30,
+            candidate_hit_chance=70,
+            native_score=25000,
+            score_threshold=20000,
+            selection_passed=True,
+            skip_reason=None,
+        )
+        strengthen_stub = SimpleNamespace(
+            native_return_value=False,
+            pp2_level=0,
+            lethal_candidate=None,
+            hit_threshold=None,
+            will_margin=None,
+            will_threshold=None,
+            selection_passed=False,
+            skip_reason="base ppLevel[2] is not positive",
+        )
+        with (
+            patch(
+                "tools.headless_runtime.evaluate_native_ai_use_aim_against_unit",
+                return_value=aim_stub,
+            ) as aim_call,
+            patch(
+                "tools.headless_runtime.evaluate_native_ai_use_strengthen_against_unit",
+                return_value=strengthen_stub,
+            ) as strengthen_call,
+        ):
+            report = runtime.execute_non_player_turn_post_pp_action(
+                composed,
+                field_grid=grid,
+            )
+        aim_call.assert_called_once_with(
+            runtime.state, "Legnus", "Enemy", 2, grid, is_first=True
+        )
+        strengthen_call.assert_called_once_with(
+            runtime.state, "Legnus", "Enemy", 2, grid
+        )
+        self.assertIs(report.ai_use_aim_report, aim_stub)
+        self.assertIs(report.ai_use_strengthen_report, strengthen_stub)
 
         self.assertEqual(report.action, "attack_selected_opponent")
         self.assertEqual(active.cell_position, Position(1, 0))
@@ -504,6 +547,8 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
             "unit_position_updated",
             "game_stage_focus_active_unit_requested",
             "unit_ai_use_veto_completed",
+            "unit_ai_use_aim_completed",
+            "unit_ai_use_strengthen_completed",
             "unit_ai_use_psychics_requested",
             "map_ui_end_user_turn_requested",
             "game_stage_maybe_do_battle_requested",
@@ -513,18 +558,20 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
         positions = [kinds.index(kind) for kind in expected]
         self.assertEqual(positions, sorted(positions))
         psychic = next(e for e in events if e["type"] == "unit_ai_use_psychics_requested")
-        # Direct ARM call passes struct +0x08 as r3 and +0x18 as the
-        # third (stack) argument. The selector names can be misleading.
-        self.assertEqual(psychic["opponentWeapon_argument"], 2)
-        self.assertEqual(psychic["withWeapon_argument"], 1)
+        # The call site passes struct +0x18 in r3 as opponentWeapon,
+        # and copies struct +0x08 to the stack as withWeapon.
+        self.assertEqual(psychic["opponentWeapon_argument"], 1)
+        self.assertEqual(psychic["withWeapon_argument"], 2)
         self.assertEqual(
             psychic["opponentWeapon_argument"],
-            report.selected_own_weapon_index,
+            report.selected_opponent_weapon_index,
         )
         self.assertEqual(
             psychic["withWeapon_argument"],
-            report.selected_opponent_weapon_index,
+            report.selected_own_weapon_index,
         )
+        self.assertTrue(psychic["aim_leaf_simulated"])
+        self.assertTrue(psychic["strengthen_leaf_simulated"])
         self.assertFalse(runtime.state.stage.did_attack)
         self.assertNotIn("sys_battledisagreed", runtime.state.flags)
         self.assertFalse(runtime.state.stage.turn_finished_condition_signaled)
