@@ -24,7 +24,8 @@ The project-wide progress calculation and persistent handoff instructions live i
 - [x] Add a platform-neutral `GameStage` / `Unit` / `Pilot` / `Battle` state schema from Objective-C metadata.
 - [x] Add dialogue-free structural and semantic inventories.
 - [x] Recover the basic `#if` grammar: `$unit` / `$pilot` / `$flag` presence checks, comma/colon boolean operators, postfix `not`, and short-circuit behavior.
-- [ ] Formalize wildcard noun matching and remaining command-specific value types/dialogue metadata.
+- [x] Formalize native `#when` wildcard Unit noun matching: exact `any-enemy` / `any-ally` faction predicates (including plural `any-allies`), case-sensitive `any-<model>`, and special `all-enemies` / `all-allies` destroyed-collection checks. Add the missing `missed` / `killed` metadata links from the native collectors; preserve the two Stage09/Stage61 predicate misspellings without aliasing them.
+- [ ] Recover remaining command-specific value types and dialogue metadata, including attribute-qualified `#if` predicates and UI-only Stage38 equipability behavior.
 - [ ] Build an asset-reference index from NIBs and scenario metadata.
 
 **Exit condition:** command-specific parsers are deterministic, tested, and do not require the original iOS frameworks. The structural and semantic first pass is complete; runtime evaluation remains ongoing.
