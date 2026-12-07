@@ -342,7 +342,6 @@ def run_npc_single_target_battle_replay() -> tuple[str, RuntimeState]:
     )
 
     worker_holder: dict[str, object] = {}
-    handoff_holder: dict[str, object] = {}
 
     def execute_ai_turn() -> dict[str, object]:
         with patch(
@@ -424,7 +423,6 @@ def run_npc_single_target_battle_replay() -> tuple[str, RuntimeState]:
             primary_hit_die_roll=0,
             primary_critical_die_roll=99,
         )
-        handoff_holder["handoff"] = handoff
         battle = runtime.state.stage.battle
         return {
             "dispatch_selector": handoff.finished_provoking.dispatch_selector,
@@ -476,14 +474,21 @@ def run_npc_single_target_battle_replay() -> tuple[str, RuntimeState]:
             {"user_touch_ready": runtime.wait_for_user_touch()},
         )[1],
     )
+    def finish_presentation() -> dict[str, object]:
+        report = runtime.finish_turn_presentation(document)
+        if report is None:
+            raise AssertionError("finishTurn presentation did not produce its report")
+        return {
+            "battle_screen_cleared": report.battle_screen_cleared,
+            "battle_music_stop_requested": report.battle_music_stop_requested,
+            "event_flush_completed": report.event_flush.completed,
+            "presentation_completed": runtime.state.stage.turn_presentation_completed,
+        }
+
     recorder.record_step(
         "finish-turn-presentation",
         {},
-        lambda: {
-            "battle_screen_cleared": runtime.finish_turn_presentation(document).battle_screen_cleared,
-            "battle_music_stop_requested": runtime.state.stage.turn_presentation_completed,
-            "presentation_completed": runtime.state.stage.turn_presentation_completed,
-        },
+        finish_presentation,
     )
 
     return recorder.to_jsonl(), runtime.state
