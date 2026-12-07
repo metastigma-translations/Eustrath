@@ -3161,6 +3161,7 @@ class FinishTurnPipelineTests(unittest.TestCase):
             runtime.finish_turn_before_user_touch(document)
 
         runtime.prepare_waiting_turn_finished()
+        runtime.state.stage.is_resuming = False
         next_turn = prepare_active_unit_turn(runtime.state)
         self.assertEqual(next_turn.dispatch_selector, "runNonPlayerTurn")
         self.assertFalse(runtime.state.stage.user_touch_wait_prepared)
