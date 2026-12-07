@@ -1028,3 +1028,25 @@ Added `HeadlessScenarioRuntime.continue_after_finished_provoking(...)` to connec
 - The report stops at `battleSceneFinished`. The real UI/animation completion callback is not fabricated; the caller subsequently invokes the existing `finish_battle_scene()`, followed by `finish_turn_before_user_touch()`.
 
 Two new tests exercise both continuations: the no-battle disagreement signal with no random/map inputs, and the complete no-counter enterBattle → primary result/resource → animation request path. GitHub Actions push run [#1417](https://github.com/metastigma-translations/Eustrath/actions/runs/47761839297) and pull_request run [#1416](https://github.com/metastigma-translations/Eustrath/actions/runs/47761833487) both passed **658 tests** and `python -m compileall -q tools tests`.
+
+
+## 2026-12-07 progress — Unit.aiUseVetoAgainstUnit: / temporary PP4
+
+Added `tools/ai_psychics.py` and connected `evaluate_native_ai_use_veto_against_unit(...)` as the first executed leaf inside `Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon:`. The outer call order is Veto → Aim (`isFirst=YES`) → Strengthen → conditional Elude/Fortify when the first selector's weapon argument is nonnegative. Only Veto is simulated so far; the remaining three leaves stay explicit boundaries.
+
+ARMv7 `Unit(Battle).aiUseVetoAgainstUnit:` (Thumb `0x28ad0`) logic:
+
+1. Read the active Pilot's *base* `ppLevel[4]`; nonpositive values return NO before reading Will or WeaponInfo.
+2. For Doom Pilot, call `Pilot.tempActPP:4` and take the native YES branch.
+3. Otherwise read active Pilot current Will and `Unit.willReq`. The latter is `max(100, max(WeaponInfo[i].wordAt(+0x18)))` across `numWeapons`.
+4. Read the opponent Pilot's `activePPLevel:0`, `:1`, and `:2` (Objective-C nil messaging contributes zero), then sum `min(own ppLevel[4], each opponent active PP)`.
+5. Let `margin = own Will - own Unit.willReq`. The native gate is:
+   - attackType 3: `margin > 0` and `margin > 10 - trunc(sum/3)`;
+   - attackType 2: `margin >= 0` and `margin > 8 - trunc(sum/2)`;
+   - attackType 1: `margin >= -4` and `margin > 6 - trunc(2*sum/3)`;
+   - other attack types decline.
+6. On a passing ordinary branch, call `Pilot.tempActPP:4`. The returned method BOOL is the native decision branch result; the temp activation message's own success is separately reported. It does not deduct Will or permanently activate the PP.
+
+The post-PP runtime now stores `ai_use_veto_report` and records `unit_ai_use_veto_completed` before the existing high-level `Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon:` request. The ABI mapping remains unchanged: the selected active-Unit weapon goes in the selector's `opponentWeapon` slot; the selected defender counter weapon is the stack `withWeapon` argument.
+
+Tests cover exact WeaponInfo +0x18 willReq reduction, strict PP4/Will threshold comparisons for all three attack types, Doom Pilot behavior, PP4-zero short-circuit, unpiloted defender nil semantics, unresolved Doom status, and call order inside the post-PP runtime. GitHub Actions push run [#1429](https://github.com/metastigma-translations/Eustrath/actions/runs/47763205846) and pull_request run [#1428](https://github.com/metastigma-translations/Eustrath/actions/runs/47763199372) both passed **664 tests** and `python -m compileall -q tools tests`.
