@@ -45,7 +45,7 @@ The project-wide progress calculation and persistent handoff instructions live i
 - [x] Reconstruct `#depart` Pilot/Unit departed-roster transfers and native `Unit.equipItem:nil` cleanup without dismounting or removing the Unit from `Map.unitList`.
 - [x] Reconstruct `#bluewing` / `#movebluewing` WorldMapScreen selector chains as headless UI requests; preserve `$pos` coordinates without applying them to Units or pretending to render animation.
 - [x] Register `#when` event descriptors in the stage event set without evaluating or flushing them.
-- [ ] Audit remaining `#set` attributes against the executable, including the scenario-only `equipable` assignment which has no native setter selector/string, and any additional setter forms found in scenario assets.
+- [x] Audit all #set attributes across the 57 decoded scenario files against the original executable: 1,461 assignments, 21 unique names; 20 have verified native setter handling. The sole exception is equipable=false, used twice in Stage38; no native Unit setter/attribute string exists, so it remains raw and the command is reported partial. This closes the audit only; the UI-side equipability behavior remains unresolved.
 - [x] Implement the verified `#if` / `#elseif` / `#else` / `#endif` presence-condition subset and nested branch selection.
 - [x] Implement the verified attribute-qualified Unit conditions `hpisbelow` and `levelisabove` using native HP/maxHP and mounted-pilot getters.
 - [x] Implement the verified Unit `side` conditional using mounted `Pilot.faction` and the native comparison values; preserve its distinct mapping from the `#set side` setter.
