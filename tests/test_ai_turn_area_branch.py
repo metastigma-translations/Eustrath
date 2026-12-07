@@ -478,6 +478,10 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
         self.assertEqual(report.movement_waypoints, (Position(1, 0),))
         self.assertTrue(report.ai_use_full_force_requested)
         self.assertTrue(report.ai_use_psychics_requested)
+        self.assertIsNotNone(report.ai_use_veto_report)
+        assert report.ai_use_veto_report is not None
+        self.assertFalse(report.ai_use_veto_report.native_return_value)
+        self.assertEqual(report.ai_use_veto_report.skip_reason, "base ppLevel[4] is not positive")
         self.assertFalse(report.attack_panel_requested)
         self.assertTrue(report.provoking_background_requested)
         self.assertFalse(report.move_as_move_pattern_requested)
@@ -499,6 +503,7 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
             "map_move_unit_to_cell_requested",
             "unit_position_updated",
             "game_stage_focus_active_unit_requested",
+            "unit_ai_use_veto_completed",
             "unit_ai_use_psychics_requested",
             "map_ui_end_user_turn_requested",
             "game_stage_maybe_do_battle_requested",
