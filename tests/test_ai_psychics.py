@@ -679,8 +679,8 @@ class NativeAIEludeFortifyTests(AIPsychicsTestCase):
         self.assertEqual(boundary.selected_pp_indices, ())
 
         active.current_hp = 801
-        baseline = self.calculation(damage=501, hit=60)
-        pp1_candidate = self.calculation(damage=501, hit=50)
+        baseline = self.calculation(damage=502, hit=60)
+        pp1_candidate = self.calculation(damage=502, hit=50)
         pp3_candidate = self.calculation(damage=400, hit=60)
         with (
             patch("tools.ai_psychics.calculate_attack_with_weapon",
@@ -734,7 +734,10 @@ class NativeAIEludeFortifyTests(AIPsychicsTestCase):
         baseline = self.calculation(damage=400, hit=30)
         pp1_candidate = self.calculation(damage=400, hit=30)
         pp3_candidate = self.calculation(damage=300, hit=30)
-        # 1000 - 400 = 600, not below maxHP/2: decline.
+        # 700 - 200 == 500, exactly half maxHP; native comparison is strict.
+        baseline = self.calculation(damage=200, hit=30)
+        pp1_candidate = self.calculation(damage=200, hit=30)
+        pp3_candidate = self.calculation(damage=150, hit=30)
         with (
             patch("tools.ai_psychics.calculate_attack_with_weapon",
                   side_effect=(baseline, pp1_candidate, pp3_candidate)),
