@@ -53,6 +53,16 @@ jobs:
       - name: Install package
         run: cmake --install build --config Release --prefix package
 
+      - name: Test installed Windows executable startup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path package\\Eustrath.exe).Path
+          & $exe --startup-smoke-test
+          if ($LASTEXITCODE -ne 0) {
+            throw "Installed Eustrath.exe startup smoke test failed with exit code $LASTEXITCODE"
+          }
+
       - uses: actions/upload-artifact@v4
         with:
           name: Eustrath-${{ matrix.platform }}
