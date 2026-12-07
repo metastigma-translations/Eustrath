@@ -2941,11 +2941,11 @@ class FinishTurnPipelineTests(unittest.TestCase):
             (
                 presentation.event_flush.stopped_reason,
                 presentation.event_flush.diagnostics,
-                stage.is_game_over,
-                stage.next_scenario_name,
-                stage.ending_name,
-                stage.stop_command,
-                list(stage.scene_event_queue),
+                runtime.state.stage.is_game_over,
+                runtime.state.stage.next_scenario_name,
+                runtime.state.stage.ending_name,
+                runtime.state.stage.stop_command,
+                list(runtime.state.stage.scene_event_queue),
             ),
         )
         self.assertTrue(runtime.state.stage.turn_presentation_completed)
