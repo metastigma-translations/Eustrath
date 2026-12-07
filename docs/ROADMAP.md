@@ -340,7 +340,7 @@ Current remaining player-command blockers: selected `effectView.massAttackArea` 
 
 - Verified `FocusedMapUiController.commandFinishTurn` at Thumb `0x46088`: play sound `0x16`, call `FieldMapScreen.endUserTurn`, then `GameStage.signalTurnFinished`.
 - Added `execute_focused_command_finish_turn(...)` and two regressions for the native selector order and duplicate-signal rejection.
-- This direct wait/finish button callback only signals the condition. It is not the subsequent `GameStage.finishTurn` accounting/touch/result-presentation continuation. No weighted-progress increase is claimed; overall remains 36.8%, Stage 2 remains 62.6%.
+- At this checkpoint the direct callback was implemented as a signal-only adapter; its subsequent `GameStage.finishTurn` accounting/touch/result-presentation continuation was not yet composed. The later end-to-end checkpoint below closes that handoff for the move-only/no-combat branch. The historical score at this checkpoint remained 36.8% overall / Stage 2 62.6%.
 - CI: push run [#47808275586](https://github.com/metastigma-translations/Eustrath/actions/runs/47808275586) succeeded.
 
 
