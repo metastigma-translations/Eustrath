@@ -526,20 +526,16 @@ void drawButton(
     const auto& r = button.bounds;
     const char* imageName = selected && button.imageHighlighted
         ? button.imageHighlighted : button.imageNormal;
-    SDL_Texture* texture = imageName ? assets.texture(imageName) : nullptr;
-    if (texture) {
+    if (imageName) {
+        SDL_Texture* texture = assets.texture(imageName);
+        if (!texture) {
+            throw std::runtime_error(std::string("Required menu texture was not loaded: ") + imageName);
+        }
         const SDL_FRect destination{r.x, r.y, r.w, r.h};
         SDL_RenderTexture(renderer, texture, nullptr, &destination);
-    } else {
-        if (!button.enabled) SDL_SetRenderDrawColor(renderer, 24, 31, 39, 255);
-        else if (selected) SDL_SetRenderDrawColor(renderer, 36, 76, 80, 255);
-        else SDL_SetRenderDrawColor(renderer, 22, 39, 48, 255);
-        SDL_RenderFillRect(renderer, &r);
-
-        if (selected && button.enabled) SDL_SetRenderDrawColor(renderer, 224, 185, 112, 255);
-        else SDL_SetRenderDrawColor(renderer, button.enabled ? 94 : 55, 117, 124, 255);
-        SDL_RenderRect(renderer, &r);
     }
+    // Controls without image names in the original nib are caption-only.
+    // Do not synthesize replacement button panels for them.
 
     // UIKit button images are separate from the localized button caption.
     const float textWidth = static_cast<float>((button.label.size() * 6 - 1));
@@ -763,21 +759,23 @@ int runApplication(const Options& options, bool smokeTest = false) {
         throw std::runtime_error(message);
     }
 
-    SDL_Renderer* renderer = SDL_CreateRenderer(window, "opengl");
+    SDL_Renderer* renderer = SDL_CreateRenderer(window, "vulkan");
     if (!renderer) {
-        std::cerr << "OpenGL SDL renderer unavailable (" << SDL_GetError()
-                  << "); using SDL3 default renderer.\n";
-        renderer = SDL_CreateRenderer(window, nullptr);
-    }
-    if (!renderer) {
-        const std::string message = std::string("SDL_CreateRenderer failed: ") + SDL_GetError();
+        const std::string message = std::string("Vulkan renderer creation failed: ") + SDL_GetError();
         SDL_DestroyWindow(window);
         SDL_Quit();
         throw std::runtime_error(message);
     }
 
     const char* rendererName = SDL_GetRendererName(renderer);
-    std::cout << "Renderer: " << (rendererName ? rendererName : "unknown") << "\n";
+    if (!rendererName || std::string_view(rendererName) != "vulkan") {
+        const std::string actual = rendererName ? rendererName : "unknown";
+        SDL_DestroyRenderer(renderer);
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        throw std::runtime_error("Vulkan was requested but SDL selected renderer: " + actual);
+    }
+    std::cout << "Renderer: " << rendererName << "\n";
 
     eustrath::MenuAssets menuAssets;
     const auto loadedMenuImages = menuAssets.load(renderer);
