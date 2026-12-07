@@ -10,7 +10,7 @@ CMake 3.21+ and a C++17 compiler are required. When compatible packages are not 
     cmake --build build --config Release
     ctest --test-dir build -C Release --output-on-failure
 
-The PR CI builds Windows x64 and Linux x64. CTest runs both the core tests and `Eustrath --startup-smoke-test`; the latter creates a hidden SDL window using Vulkan, loads all required title textures, renders the first menu frame, and initializes/shuts down audio. Linux runs with Xvfb and Mesa lavapipe so the test uses the Vulkan renderer without a physical display. The installed Windows executable is also launched before its artifact is published.
+The PR CI builds Windows x64 and Linux x64. Linux CTest runs both the core tests and `Eustrath --startup-smoke-test`; the latter creates a hidden SDL window using Vulkan, loads all required title textures, renders the first menu frame, and initializes/shuts down audio. Linux runs with Xvfb and Mesa lavapipe so the test uses the Vulkan renderer without a physical display. The standard GitHub-hosted Windows runner currently lacks a Vulkan implementation of `VK_KHR_surface`, so Windows CI checks the core and audits the installed PE imports plus the presence of all nine title textures in the package; it does not pretend to have launched the Windows GUI. There is no Direct3D/OpenGL fallback in the application.
 
 ## Run
 
