@@ -226,6 +226,32 @@ class UnitAttributeTests(unittest.TestCase):
         self.assertEqual(set_records[-1]["unsupported_attributes"], ["hpisbelow"])
         self.assertTrue(any(record.status == "partial" for record in report.executed))
 
+    def test_stage38_equipable_is_kept_raw_without_inventing_a_unit_setter(self):
+        runtime = HeadlessScenarioRuntime()
+        document = parse_scenario(
+            "<begin 1>\\n"
+            "#set $unit(Zeeyown) $attr(equipable=false)\\n"
+            "<end 1>\\n",
+            "Stage38-equipable-audit.txt",
+        )
+
+        report = runtime.execute_section(document, "1")
+
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        self.assertEqual(len(report.executed), 1)
+        self.assertEqual(report.executed[0].status, "partial")
+        unit = runtime.state.units["Zeeyown"]
+        self.assertEqual(unit.script_attributes["equipable"], "false")
+        self.assertFalse(hasattr(unit, "equipable"))
+        set_event = next(
+            event for event in runtime.state.scene_events
+            if event.get("type") == "set"
+        )
+        self.assertEqual(set_event["raw_attributes"], {"equipable": "false"})
+        self.assertEqual(set_event["applied_attributes"], [])
+        self.assertEqual(set_event["unsupported_attributes"], ["equipable"])
+
     def test_unknown_item_and_unit_targets_fail_closed(self):
         state, unit = self.make_unit()
         with self.assertRaisesRegex(ValueError, "references unloaded unit"):
