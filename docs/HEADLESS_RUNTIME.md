@@ -1132,3 +1132,25 @@ Local source-data verification:
 - Original `Stage01.fd`: 2,729 bytes; SHA-256 `42bbd0bfe17421c2fcd41da76e5adcf676b36a61db8aeb8fbe75753f91eaced4`; 30×30 = 900 cells and 10 terrain codes.
 
 This confirms the original scenario identity, project-decoder output and map extraction. It is not reported as a completed local headless integration run. Public CI checks the updated test syntax and standard suite but skips the external-data test because the private archive is unavailable on the runner.
+
+
+## 2026-12-07 — original Stage01 opt-in test executed locally
+
+The exact PR source export used for this run carries archive commit marker `0536df1bd7829f2552f8909cc2522554c1f38a1f`, matching the tested PR head. The original archive remained in a temporary local workspace and was not copied into Git.
+
+Executed with `EUSTRATH_ORIGINAL_ARCHIVE_ROOT` pointing to the extracted original archive root containing `Stage01.isn` and `Stage01.fd`:
+
+```powershell
+$env:EUSTRATH_ORIGINAL_ARCHIVE_ROOT = "C:\\path\\to\\extracted\\Eustrath HD"
+python -m unittest tests.test_headless_runtime.HeadlessRuntimeTests.test_external_stage01_original_isn_and_map_drive_starting_unit_mobility -v
+```
+
+The targeted opt-in test passed. It decrypted the original 10,617-byte `Stage01.isn` at runtime, parsed its original section 1, loaded the original 2,729-byte `Stage01.fd`, verified the 30×30 terrain grid, all eight starting units, nine Pilots, six event registrations, starting positions and eight mobility maps, then exercised the original destroyed-enemy → section 2 and 100-tick → section 7 event paths.
+
+The complete suite was then run with the same environment variable set: **684 tests passed, zero skipped** (`Ran 684 tests in 0.471s`). `python -m compileall -q tools tests` also passed. This is a local source-backed run; public GitHub Actions still cannot access the private original archive and therefore continues to skip this one opt-in test.
+
+Original input SHA-256 values remain:
+- `Stage01.isn`: `df90a125f56fac07a5d4d028edd51895c0cf6649c3647356c5f56c641808c130`.
+- `Stage01.fd`: `42bbd0bfe17421c2fcd41da76e5adcf676b36a61db8aeb8fbe75753f91eaced4`.
+
+This verifies Stage01 opening setup, initial terrain mobility and the two startup event paths. It is not a complete win/lose mission replay and does not change weighted project progress (36.3% overall / Stage 2 61.3%).
