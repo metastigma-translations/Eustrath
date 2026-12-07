@@ -1253,12 +1253,12 @@ def execute_focused_command_area_attack(
     field_grid: FieldTypeGrid,
     rolls_by_target: dict[str, tuple[int, int | None]],
 ) -> PlayerMassAttackCommandReport:
-    """Execute the selected-button branch of commandAreaAttack: for IDs 1..6.
+    """Execute the selected-button branch for generic Mass Attack or Arch Thunder.
 
-    The live view-owned AttackArea is copied to GameStage.attackArea before
-    endUserTurn and GameStage.areaAttack. The whole operation is preflighted
-    on a detached RuntimeState so a missing target roll or invalid resource
-    cannot leave a partial turn/resource mutation.
+    IDs 1..6 pass the live view-owned MassAttackArea to GameStage.setAttackArea:.
+    ID0 passes nil; GameStage.archThunderAttack reads the current
+    GameStage.fieldScreen.focusCell directly. The validated operation is
+    composed on a detached RuntimeState before committing any gameplay change.
     """
     if not isinstance(state, RuntimeState):
         raise ValueError("state must be a RuntimeState")
@@ -1267,20 +1267,51 @@ def execute_focused_command_area_attack(
     if state.stage.turn_finished_condition_signaled:
         raise ValueError("turnFinishedCondition is already signaled")
     active_name, active = _active_unit(state)
-    area = state.map_effect_mass_attack_area
-    if not isinstance(area, AttackAreaState):
-        raise ValueError("selected UIButton requires a prepared effectView.massAttackArea.attackArea")
     selection = unit_area_weapon_selection(state, active_name)
-    if selection.area_weapon_id == 0:
-        raise ValueError("Arch Thunder focus-cell transfer to GameStage.focusCell is not reconstructed")
-    if (
-        area.attacker_unit_name != active_name
-        or area.weapon_index != selection.weapon_index
-        or area.area_weapon_id != selection.area_weapon_id
-        or active.cell_position != area.attack_position
-        or state.map_controller_focus_cell != area.aim_point
-    ):
-        raise ValueError("selected MassAttackArea is stale for the active Unit/focus/weapon")
+    is_arch_thunder = selection.area_weapon_id == 0
+
+    if is_arch_thunder:
+        aim = state.map_effect_arch_thunder_aim
+        if not isinstance(aim, ArchThunderAimState):
+            raise ValueError("ArchThunderAim has no prepared MapEffectView overlay")
+        focus_cell = state.field_screen_focus_cell
+        if (
+            aim.attacker_unit_name != active_name
+            or aim.weapon_index != selection.weapon_index
+            or active.cell_position != aim.attack_position
+            or focus_cell != aim.focus_cell
+            or state.map_controller_focus_cell != focus_cell
+        ):
+            raise ValueError(
+                "Arch Thunder FieldMapScreen.focusCell is stale for the active Unit/focus/weapon"
+            )
+        if not aim.aim_cell_valid:
+            raise ValueError("Arch Thunder selected focus cell is outside native aim range")
+        if state.stage.attack_area is not None:
+            raise ValueError("Arch Thunder confirmation must pass nil GameStage.attackArea")
+        weapon_index = aim.weapon_index
+        focus_point = aim.focus_cell
+        selected_area = None
+    else:
+        area = state.map_effect_mass_attack_area
+        if not isinstance(area, AttackAreaState):
+            raise ValueError(
+                "selected UIButton requires a prepared effectView.massAttackArea.attackArea"
+            )
+        if (
+            area.attacker_unit_name != active_name
+            or area.weapon_index != selection.weapon_index
+            or area.area_weapon_id != selection.area_weapon_id
+            or active.cell_position != area.attack_position
+            or state.map_controller_focus_cell != area.aim_point
+            or state.field_screen_focus_cell != area.aim_point
+        ):
+            raise ValueError(
+                "selected MassAttackArea is stale for the active Unit/focus/weapon"
+            )
+        weapon_index = area.weapon_index
+        focus_point = area.aim_point
+        selected_area = area
 
     from tools.headless_runtime import HeadlessScenarioRuntime
 
@@ -1290,39 +1321,60 @@ def execute_focused_command_area_attack(
         "-[UIButton isSelected]",
         "-[GameStage activeUnit]",
         "-[Unit areaWeaponId]",
-        "-[MapUiController effectView]",
-        "-[MapEffectView massAttackArea]",
-        "-[MassAttackArea attackArea]",
-        "-[GameStage setAttackArea:]",
-        "-[GameStage endUserTurn]",
-        "-[GameStage areaAttack]",
     ))
-    _step(shadow, "commandAreaAttack:", selectors[-9], selected=True)
-    _step(shadow, "commandAreaAttack:", selectors[-8], active_unit=active_name)
+    _step(shadow, "commandAreaAttack:", selectors[-3], selected=True)
+    _step(shadow, "commandAreaAttack:", selectors[-2], active_unit=active_name)
     _step(
-        shadow, "commandAreaAttack:", selectors[-7],
-        area_weapon_id=area.area_weapon_id,
+        shadow, "commandAreaAttack:", selectors[-1],
+        area_weapon_id=selection.area_weapon_id,
     )
-    _step(shadow, "commandAreaAttack:", selectors[-6])
-    _step(
-        shadow, "commandAreaAttack:", selectors[-5],
-        area_weapon_id=area.area_weapon_id,
-        area_class_name=area.area_class_name,
-    )
-    _step(
-        shadow, "commandAreaAttack:", selectors[-4],
-        native_effect_applied=False,
-        aim_point={"x": area.aim_point.x, "y": area.aim_point.y},
-    )
-    shadow.stage.attack_area = area
-    _step(
-        shadow, "commandAreaAttack:", selectors[-3],
-        native_effect_applied=True,
-        area_weapon_id=area.area_weapon_id,
-        area_class_name=area.area_class_name,
-    )
-    _step(shadow, "commandAreaAttack:", selectors[-2])
-    _step(shadow, "commandAreaAttack:", selectors[-1])
+
+    if is_arch_thunder:
+        selectors.extend((
+            "-[GameStage setAttackArea:]",
+            "-[GameStage endUserTurn]",
+            "-[GameStage areaAttack]",
+        ))
+        shadow.stage.attack_area = None
+        _step(
+            shadow, "commandAreaAttack:", selectors[-3],
+            native_effect_applied=True,
+            area=None,
+            area_weapon_id=0,
+        )
+        _step(shadow, "commandAreaAttack:", selectors[-2])
+        _step(shadow, "commandAreaAttack:", selectors[-1])
+    else:
+        assert selected_area is not None
+        selectors.extend((
+            "-[MapUiController effectView]",
+            "-[MapEffectView massAttackArea]",
+            "-[MassAttackArea attackArea]",
+            "-[GameStage setAttackArea:]",
+            "-[GameStage endUserTurn]",
+            "-[GameStage areaAttack]",
+        ))
+        _step(shadow, "commandAreaAttack:", selectors[-6])
+        _step(
+            shadow, "commandAreaAttack:", selectors[-5],
+            area_weapon_id=selected_area.area_weapon_id,
+            area_class_name=selected_area.area_class_name,
+        )
+        _step(
+            shadow, "commandAreaAttack:", selectors[-4],
+            native_effect_applied=False,
+            aim_point={"x": selected_area.aim_point.x, "y": selected_area.aim_point.y},
+        )
+        shadow.stage.attack_area = selected_area
+        _step(
+            shadow, "commandAreaAttack:", selectors[-3],
+            native_effect_applied=True,
+            area_weapon_id=selected_area.area_weapon_id,
+            area_class_name=selected_area.area_class_name,
+        )
+        _step(shadow, "commandAreaAttack:", selectors[-2])
+        _step(shadow, "commandAreaAttack:", selectors[-1])
+
     area_turn = HeadlessScenarioRuntime(shadow).area_attack(
         field_grid,
         rolls_by_target,
@@ -1331,6 +1383,7 @@ def execute_focused_command_area_attack(
     # already hold references to Unit, Pilot, GameStageState or event-list
     # objects; replacing whole dictionaries would leave those references stale.
     state.arch_thunder_aim_point = shadow.arch_thunder_aim_point
+    state.field_screen_focus_cell = shadow.field_screen_focus_cell
     state.stage.__dict__.clear()
     state.stage.__dict__.update(deepcopy(shadow.stage.__dict__))
     for name in tuple(state.units):
@@ -1354,25 +1407,37 @@ def execute_focused_command_area_attack(
     state.flags.clear()
     state.flags.update(shadow.flags)
     state.scene_events[:] = deepcopy(shadow.scene_events)
-    state.map_effect_mass_attack_area = deepcopy(shadow.map_effect_mass_attack_area)
+    state.field_screen_focus_cell = shadow.field_screen_focus_cell
     state.map_controller_focus_cell = shadow.map_controller_focus_cell
+    state.map_effect_arch_thunder_aim = deepcopy(shadow.map_effect_arch_thunder_aim)
+    state.map_effect_mass_attack_area = deepcopy(shadow.map_effect_mass_attack_area)
+    result_type = (
+        "native_player_arch_thunder_command_completed"
+        if is_arch_thunder
+        else "native_player_mass_attack_command_completed"
+    )
     state.scene_events.append({
-        "type": "native_player_mass_attack_command_completed",
+        "type": result_type,
         "active_unit": active_name,
-        "weapon_index": area.weapon_index,
-        "area_weapon_id": area.area_weapon_id,
+        "weapon_index": weapon_index,
+        "area_weapon_id": selection.area_weapon_id,
+        "focus_cell": {"x": focus_point.x, "y": focus_point.y},
+        "aim_source": (
+            "GameStage.fieldScreen.focusCell"
+            if is_arch_thunder
+            else "MapEffectView.massAttackArea.attackArea"
+        ),
         "target_order": [target.unit_name for target in area_turn.producer.targets],
         "turn_finished_condition_signaled": area_turn.turn_finished_condition_signaled,
     })
     return PlayerMassAttackCommandReport(
         active_unit=active_name,
-        weapon_index=area.weapon_index,
-        area_weapon_id=area.area_weapon_id,
-        focus_cell=area.aim_point,
+        weapon_index=weapon_index,
+        area_weapon_id=selection.area_weapon_id,
+        focus_cell=focus_point,
         area_turn=area_turn,
         requested_selectors=tuple(selectors),
     )
-
 
 
 
