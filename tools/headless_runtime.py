@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 try:
+    from tools.ai_full_force import evaluate_native_ai_use_full_force, NativeAIFullForceReport
     from tools.ai_expectation import (
         NativeBattleExpectation, NativePPExpectationAttempt,
         NativeDefensivePPActionsReport, NativeMapBattleExpectationReport,
@@ -68,6 +69,7 @@ try:
     from tools.area_attack import make_area_attack_result_record, decode_area_attack_result_record
     from tools.turn_progression import (ActiveUnitSelectionReport, FinishTurnUnitEffects, TurnStartReport, TurnResultsFlushReport, FinishTurnCombatBranchReport, prepare_active_unit_turn, select_next_active_unit, select_finish_turn_combat_branch, wait_for_turn_finished_signal, apply_signaled_finish_turn_effects, flush_live_unit_will_power_changes, prepare_waiting_user_touch, mark_turn_results_shown, signal_user_touch, wait_for_user_touch_signal)
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
+    from ai_full_force import evaluate_native_ai_use_full_force, NativeAIFullForceReport
     from ai_expectation import (
         NativeBattleExpectation, NativePPExpectationAttempt,
         NativeDefensivePPActionsReport, NativeMapBattleExpectationReport,
@@ -598,6 +600,7 @@ class NonPlayerTurnPostPPActionReport:
     movement_waypoints: tuple[Position, ...]
     logical_movement_applied: bool
     ai_use_full_force_requested: bool
+    ai_use_full_force_report: NativeAIFullForceReport | None
     ai_use_psychics_requested: bool
     attack_panel_requested: bool
     move_as_move_pattern_requested: bool
@@ -4799,6 +4802,8 @@ class HeadlessScenarioRuntime:
     def execute_non_player_turn_post_pp_action(
         self,
         composed_report: NonPlayerTurnAreaAndDefensivePPReport,
+        *,
+        full_force_random_value: int | None = None,
     ) -> NonPlayerTurnPostPPActionReport:
         """Mirror the immediate runNonPlayerTurn branch after PP9/PP10/PP12.
 
@@ -4834,6 +4839,7 @@ class HeadlessScenarioRuntime:
         movement_waypoints: tuple[Position, ...] = ()
         logical_movement_applied = False
         full_force_requested = False
+        full_force_report: NativeAIFullForceReport | None = None
         psychics_requested = False
         panel_requested = False
         pattern_move_requested = False
@@ -4849,11 +4855,24 @@ class HeadlessScenarioRuntime:
 
             # Unit.aiUseFullForce is called before the selected-cell comparison.
             full_force_requested = True
+            full_force_report = evaluate_native_ai_use_full_force(
+                self.state,
+                active_name,
+                random_value=full_force_random_value,
+            )
             self.state.scene_events.append({
                 "type": "unit_ai_use_full_force_requested",
                 "method": "Unit.aiUseFullForce",
                 "unit": active_name,
-                "random_roll_simulated": False,
+                "ability_index": 5,
+                "can_use_pp": full_force_report.can_use_pp,
+                "will_power_level": full_force_report.will_power_level,
+                "attack_type": full_force_report.attack_type,
+                "threshold": full_force_report.threshold,
+                "random_value": full_force_report.random_value,
+                "random_modulo": full_force_report.random_modulo,
+                "rolled": full_force_report.rolled,
+                "pp_activated": full_force_report.activated,
             })
             self.state.stage.active_weapon = selected.selected_weapon_index
 
@@ -4956,6 +4975,7 @@ class HeadlessScenarioRuntime:
             movement_waypoints=movement_waypoints,
             logical_movement_applied=logical_movement_applied,
             ai_use_full_force_requested=full_force_requested,
+            ai_use_full_force_report=full_force_report,
             ai_use_psychics_requested=psychics_requested,
             attack_panel_requested=panel_requested,
             move_as_move_pattern_requested=pattern_move_requested,
@@ -4976,6 +4996,7 @@ class HeadlessScenarioRuntime:
         random_nibbles: tuple[int, ...] = (),
         initial_expectation: NativeBattleExpectation | None = None,
         evaluate_candidate=None,
+        full_force_random_value: int | None = None,
     ) -> NonPlayerTurnAreaAndDefensivePPReport:
         """Compose runNonPlayerTurn through the native defensive-PP fallback.
 
@@ -5013,7 +5034,10 @@ class HeadlessScenarioRuntime:
                 area_branch=area_report,
                 defensive_pp=defensive_report,
             )
-            post_pp_action = self.execute_non_player_turn_post_pp_action(composed)
+            post_pp_action = self.execute_non_player_turn_post_pp_action(
+                composed,
+                full_force_random_value=full_force_random_value,
+            )
 
         return NonPlayerTurnAreaAndDefensivePPReport(
             area_branch=area_report,

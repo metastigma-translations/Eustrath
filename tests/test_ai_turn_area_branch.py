@@ -608,5 +608,80 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
 
 
 
+    def test_post_pp_branch_runs_native_ai_use_full_force_when_random_word_is_injected(self):
+        runtime, _attacker, _targets, grid, _rolls = self.make_runtime(
+            attack_preference=1
+        )
+        area_report = self.execute(runtime, grid, {})
+        active = runtime.state.units["Legnus"]
+        pilot = runtime.state.pilots[active.pilot_name]
+        levels = list(pilot.pp_levels)
+        levels[5] = 2
+        pilot.pp_levels = tuple(levels)
+        flags = list(pilot.pp_flags)
+        flags[5] = 0
+        pilot.pp_flags = tuple(flags)
+        active.attack_type = 1
+        pilot.will_power = 100
+        enemy = runtime._unit("Enemy")
+        enemy.cell_position = Position(1, 1)
+        active.cell_position = Position(0, 0)
+        runtime.state.stage.map_units[:] = ["Legnus", "Enemy"]
+
+        mobility_map = MobilityMap(
+            width=2,
+            height=2,
+            cell_mobility=(3, 2, 2, 1),
+            backpointers=bytes((1, 2, 3, 2)),
+            start=Position(0, 0),
+        )
+        selected_unit = NativeBattleExpectationOfUnitReport(
+            unit_name="Legnus",
+            queried_position=Position(1, 0),
+            moved=True,
+            expectation=NativeBattleExpectation(25.0),
+            selected_weapon_index=2,
+            opponent_unit_name="Enemy",
+            opponent_weapon_index=1,
+            own_attack_score=30.0,
+            counter_attack_score=5.0,
+        )
+        map_report = NativeMapBattleExpectationReport(
+            unit_name="Legnus",
+            origin=Position(0, 0),
+            mobility=2,
+            movement_type=0,
+            mobility_map=mobility_map,
+            mobility_occupancy=bytes((1, 0, 0, 1)),
+            unit_placed=bytes((0, 0, 0, 1)),
+            queue_positions=(Position(0, 0), Position(1, 0)),
+            evaluated_positions=(Position(0, 0), Position(1, 0)),
+            selected_position=Position(1, 0),
+            selected_unit_report=selected_unit,
+            expectation=NativeBattleExpectation(25.0),
+        )
+        pp_report = NativeDefensivePPActionsReport(
+            unit_name="Legnus",
+            initial_expectation=NativeBattleExpectation(10.0),
+            final_expectation=NativeBattleExpectation(25.0),
+            attempts=(),
+            map_expectation_report=map_report,
+        )
+        composed = NonPlayerTurnAreaAndDefensivePPReport(area_report, pp_report)
+
+        report = runtime.execute_non_player_turn_post_pp_action(
+            composed,
+            full_force_random_value=0,
+        )
+
+        self.assertIsNotNone(report.ai_use_full_force_report)
+        self.assertTrue(report.ai_use_full_force_report.can_use_pp)
+        self.assertEqual(report.ai_use_full_force_report.threshold, 3)
+        self.assertEqual(report.ai_use_full_force_report.random_modulo, 0)
+        self.assertTrue(report.ai_use_full_force_report.activated)
+        self.assertEqual(pilot.pp_flags[5], 1)
+        self.assertTrue(report.ai_use_full_force_requested)
+
+
 if __name__ == "__main__":
     unittest.main()
