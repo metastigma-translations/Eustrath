@@ -1797,12 +1797,13 @@ class HeadlessScenarioRuntime:
     def check_game_over(self) -> bool:
         """Mirror -[GameStage checkGameOver] at ARMv7 0x1b8e4.
 
-        The native method walks liveUnits in order. For each Unit it asks its
-        mounted Pilot isAlly first (faction == 0); only an ally is queried for
-        isLuke (pilotId == 1). The first matching Pilot sets isGameOver to YES.
-        There is no matching branch that writes NO, so the state is monotonic.
-        A nil Pilot follows Objective-C nil-message behavior and matches neither
-        predicate. Missing non-nil Pilot data fails closed in this headless model.
+        The native method enumerates GameStage.destroyedUnits in order
+        (ivar +0x48; liveUnits is the separate ivar at +0x44). For each
+        destroyed Unit it asks the mounted Pilot isAlly first (faction == 0);
+        only an ally is queried for isLuke (pilotId == 1). The first match sets
+        isGameOver to YES. There is no branch that writes NO, so the state is
+        monotonic. A nil Pilot follows Objective-C nil-message behavior and
+        matches neither predicate. Missing non-nil Pilot data fails closed.
         """
         current = self.state.stage.is_game_over
         if not isinstance(current, bool):
@@ -1810,11 +1811,11 @@ class HeadlessScenarioRuntime:
 
         matched_unit: str | None = None
         matched_pilot: str | None = None
-        for unit_name in list(self.state.stage.live_units):
+        for unit_name in list(self.state.stage.destroyed_units):
             unit = self.state.units.get(unit_name)
             if unit is None:
                 raise ValueError(
-                    f"live Unit {unit_name!r} is not loaded during checkGameOver"
+                    f"destroyed Unit {unit_name!r} is not loaded during checkGameOver"
                 )
             if unit.pilot_name is None:
                 continue

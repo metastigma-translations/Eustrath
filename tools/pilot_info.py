@@ -130,10 +130,16 @@ def resolve_pilot_info(pilot: PilotState) -> PilotInfo:
     if pilot.pilot_id is not None:
         if pilot.pilot_id != info.pilot_id:
             raise ValueError(f"pilot {pilot.name!r} template and pilotId disagree")
+        # Pilot.initializeWithPilotId: initializes a new native Pilot as
+        # faction 1 (enemy); GameStage.pilotJoin: later changes it to faction 0.
+        if pilot.faction is None:
+            pilot.faction = 1
         pilot.is_placeholder = False
         return info
     pilot.is_placeholder = False
     pilot.pilot_id = info.pilot_id
+    if pilot.faction is None:
+        pilot.faction = 1
     for field_name, value in vars(info.ability).items():
         if getattr(pilot.ability, field_name) is None:
             setattr(pilot.ability, field_name, value)

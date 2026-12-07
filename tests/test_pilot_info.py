@@ -57,6 +57,7 @@ class PilotInfoTests(unittest.TestCase):
         pilot = PilotState(name="Luke")
         resolve_pilot_info(pilot)
         self.assertEqual(pilot.pilot_id, 1)
+        self.assertEqual(pilot.faction, 1)
         self.assertEqual(pilot.ability.offense_power, 120)
         self.assertEqual(pilot.ability.initial_will_power, 115)
         self.assertEqual(pilot.will_power, 115)
@@ -112,10 +113,12 @@ class PilotInfoTests(unittest.TestCase):
         pilot.pp_levels = tuple([9] * 15)
         pilot.pp_flags = tuple([1] * 15)
         pilot.level = 8
+        pilot.faction = 0
         resolve_pilot_info(pilot)
         self.assertEqual(pilot.pp_levels, (9,) * 15)
         self.assertEqual(pilot.pp_flags, (1,) * 15)
         self.assertEqual(pilot.level, 8)
+        self.assertEqual(pilot.faction, 0)
 
     def test_invalid_ids_and_pp_indices_fail_closed(self):
         with self.assertRaisesRegex(ValueError, "0..33"):

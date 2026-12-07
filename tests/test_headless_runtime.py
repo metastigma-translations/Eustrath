@@ -179,6 +179,41 @@ class HeadlessRuntimeTests(unittest.TestCase):
 
         self.assertEqual(set(mobility_maps), set(expected_positions))
 
+        # Native Pilot.initializeWithPilotId: starts a new Pilot in faction 1;
+        # the two #join commands change Luke and Tiana to faction 0.
+        scout_pilot = runtime.state.pilots[
+            runtime.state.units["Scout-1"].pilot_name
+        ]
+        self.assertEqual(scout_pilot.faction, 1)
+        self.assertEqual(runtime.state.pilots["Luke"].faction, 0)
+        self.assertEqual(runtime.state.pilots["Tiana"].faction, 0)
+
+        # First actual Stage01 destroyed event: killing Scout-1 should dispatch
+        # section 2, whose first #if is false (Scout-1 is no longer live) and
+        # whose #elseif remains true (PyroKnight is still live). The living
+        # ally Luke must not incorrectly complete the stage.
+        runtime.killed_unit("Scout-1")
+        self.assertFalse(stage.is_game_over)
+        first_flush = runtime.flush_scene_events(document)
+        self.assertTrue(first_flush.completed, first_flush.diagnostics)
+        self.assertEqual(len(first_flush.dispatched_events), 1)
+        self.assertEqual(first_flush.dispatched_events[0]["action"], 0)
+        self.assertEqual(first_flush.dispatched_events[0]["argument"], "2")
+        self.assertEqual(len(first_flush.target_reports), 1)
+        self.assertEqual(
+            [record.command for record in first_flush.target_reports[0].executed],
+            ["if", "elseif", "endif"],
+        )
+        self.assertFalse(stage.is_game_over)
+
+        # The actual Stage01 $time(100) registration also passes through the
+        # native timer collector and event dispatcher without synthetic data.
+        runtime.collect_timeelapsed_events(100)
+        timer_flush = runtime.flush_scene_events(document)
+        self.assertTrue(timer_flush.completed, timer_flush.diagnostics)
+        self.assertEqual(len(timer_flush.dispatched_events), 1)
+        self.assertEqual(timer_flush.dispatched_events[0]["argument"], "7")
+        self.assertEqual(len(timer_flush.target_reports), 1)
     def test_setup_commands_execute_verified_subset_without_faking_state(self):
         source = """<begin header>
 #stage: Synthetic Opening
@@ -2186,7 +2221,7 @@ class TurnResultPresentationRuntimeTests(unittest.TestCase):
         pilot = runtime.state.pilot(pilot_name)
         resolve_pilot_info(pilot)
         # This presentation fixture is not testing GameStage.checkGameOver.
-        # Mark its Luke instance as enemy so it cannot satisfy ally + pilotId 1.
+        # Keep its Pilot faction explicit in case it enters destroyedUnits.
         pilot.faction = 1
         pilot.will_power = will_power
         pilot.will_power_change = pending
@@ -3431,8 +3466,9 @@ class BattleShowSceneCompositionTests(unittest.TestCase):
 
     def test_enter_battle_show_scene_battle_callback_and_finish_turn_pipeline(self):
         runtime, attacker, defender, pilot = self.make_runtime(counter_weapon=-1)
-        # Keep the stage active: the fixture's default Inishiard pilot is Luke,
-        # and a live allied Luke is the native checkGameOver match.
+        # The fixture uses Luke as an ally for ordinary Battle finalization.
+        # A living Luke is not a checkGameOver match; that method scans
+        # destroyedUnits, not liveUnits.
         pilot.faction = 0
         runtime.state.pilots[defender.pilot_name].faction = 1
         stage = runtime.state.stage
