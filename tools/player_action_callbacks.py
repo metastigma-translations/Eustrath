@@ -452,8 +452,8 @@ def execute_focused_command_heal(
     # apply a heal.
     preview = deepcopy(state)
     activation_preview = activate_pilot_pp(preview, pilot_name, 11)
-    will_power_before = activation_preview.will_power_before
-    will_power_after = activation_preview.will_power_after
+    will_power_before = activation_preview.will_before
+    will_power_after = activation_preview.will_after
 
     selectors = list(_sound(state, "commandHeal", SOUND_ID_PLAYER_COMMAND))
     selectors.append("-[FieldMapScreen disableUserInteraction]")
@@ -510,18 +510,18 @@ def execute_focused_command_heal(
         hp_before=hp_before,
         hp_after=hp_after,
     )
+    selectors.append("-[Map includesUnit:]")
+    _step(
+        state, "commandHeal", selectors[-1],
+        native_effect_applied=True,
+        unit=target.name,
+        included=target.name in state.stage.map_units,
+    )
     if target.name in state.stage.map_units and hp_after > hp_before:
         selectors.extend((
-            "-[Map includesUnit:]",
             "-[Map setEffect:]",
             "-[Map animateHPChangeForUnit:from:to:]",
         ))
-        _step(
-            state, "commandHeal", selectors[-3],
-            native_effect_applied=True,
-            unit=target.name,
-            included=True,
-        )
         _step(
             state, "commandHeal", selectors[-2],
             native_effect_applied=False,
@@ -533,7 +533,7 @@ def execute_focused_command_heal(
             "method": "setEffect:",
             "unit": target.name,
             "effect": 40,
-            "rendered": False,
+            rendered=False,
         })
         _step(
             state, "commandHeal", selectors[-1],
@@ -549,7 +549,7 @@ def execute_focused_command_heal(
             "unit": target.name,
             "hp_before": hp_before,
             "hp_after": hp_after,
-            "rendered": False,
+            rendered=False,
         })
 
     selectors.extend((
@@ -573,8 +573,8 @@ def execute_focused_command_heal(
         native_effect_applied=True,
         active_pilot=pilot_name,
         ability_index=11,
-        will_power_before=activation.will_power_before,
-        will_power_after=activation.will_power_after,
+        will_power_before=activation.will_before,
+        will_power_after=activation.will_after,
         pp_flag_written=False,
     )
     _step(
@@ -621,8 +621,8 @@ def execute_focused_command_heal(
         hp_before=hp_before,
         hp_after=hp_after,
         hp_restored=hp_after - hp_before,
-        will_power_before=activation.will_power_before,
-        will_power_after=activation.will_power_after,
+        will_power_before=activation.will_before,
+        will_power_after=activation.will_after,
         wait_argument=WAIT_ARGUMENT_HEAL_CALLBACK,
         activation=activation,
         requested_selectors=tuple(selectors),
