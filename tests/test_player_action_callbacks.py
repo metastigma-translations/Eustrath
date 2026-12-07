@@ -30,6 +30,7 @@ from tools.runtime_state import (
 from tools.unit_movement_stats import resolve_unit_info
 from tools.validate_maps import FieldTypeGrid
 from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
+from tools.scenario_parser import parse_scenario
 
 
 class FocusedPlayerActionCallbackTests(unittest.TestCase):
@@ -503,6 +504,49 @@ class PlayerBattleSetupCallbackTests(unittest.TestCase):
         ))
         with self.assertRaisesRegex(ValueError, "already executed"):
             execute_player_maybe_do_battle(state)
+
+
+    def test_player_attack_continues_through_provoking_and_real_battle_scene(self):
+        state, tiana, luke = self.make_state()
+        tiana.player_controlled = True
+        luke.player_controlled = False
+        state.stage.live_units[:] = ["Tianerx", "Defender"]
+        runtime = HeadlessScenarioRuntime(state)
+
+        execute_focused_command_attack(state, "Defender")
+        self.prepare(state)
+        engage = execute_battle_setup_command_engage(state, self.field_grid())
+        self.assertEqual(engage.psychic_delay_seconds, 0.0)
+        execute_battle_setup_engage_battle(state)
+        maybe = execute_player_maybe_do_battle(state)
+        self.assertTrue(maybe.process_provoking_scheduled)
+
+        document = parse_scenario("", "<player-battle-handoff>")
+        worker = runtime.process_provoking(document)
+        self.assertTrue(worker.completed)
+        handoff = runtime.continue_after_finished_provoking(
+            worker,
+            self.field_grid(),
+            primary_hit_die_roll=0,
+            primary_critical_die_roll=99,
+        )
+
+        self.assertEqual(
+            handoff.finished_provoking.dispatch_selector,
+            "enterBattle",
+        )
+        self.assertIsNotNone(handoff.battle_scene)
+        self.assertTrue(handoff.awaiting_battle_scene_finish)
+        battle = state.stage.battle
+        self.assertIsNotNone(battle)
+        self.assertFalse(battle.is_event)
+        self.assertEqual(battle.attack_unit, "Tianerx")
+        self.assertEqual(battle.opponent_unit, "Defender")
+
+        finished = runtime.finish_battle_scene()
+        self.assertTrue(finished.turn_finished_condition_signaled)
+        self.assertTrue(state.stage.did_attack)
+        self.assertTrue(state.stage.turn_finished_condition_signaled)
 
 
 if __name__ == "__main__":
