@@ -7,6 +7,7 @@ from tools.headless_runtime import HeadlessScenarioRuntime, state_summary
 from tools.runtime_state import Position, RuntimeState, AttackResult, BattleState, PilotState, UnitState
 from tools.pilot_info import resolve_pilot_info
 from tools.scenario_parser import parse_file, parse_scenario
+from tools.eustrath_des import decrypt_scenario_bytes
 from tools.unit_movement_stats import calculate_max_energy, calculate_max_hp, resolve_unit_info
 from tools.validate_maps import FieldTypeGrid, parse_field_type_grid
 
@@ -169,23 +170,28 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertFalse(runtime.state.stage.is_game_over)
 
 
-    def test_external_stage01_recovery_bundle_uses_original_map_for_starting_unit_mobility(self):
+    def test_external_stage01_original_isn_and_map_drive_starting_unit_mobility(self):
         bundle_value = os.environ.get("EUSTRATH_RECOVERY_BUNDLE")
         if not bundle_value:
             self.skipTest(
-                "set EUSTRATH_RECOVERY_BUNDLE to the extracted recovery bundle root "
-                "to run the original Stage01 integration check"
+                "set EUSTRATH_RECOVERY_BUNDLE to the extracted original Eustrath HD "
+                "archive root containing Stage01.isn and Stage01.fd"
             )
 
-        bundle_root = Path(bundle_value)
-        scenario_path = bundle_root / "scenarios" / "Stage01.txt"
-        map_directory = bundle_root / "maps"
-        map_path = map_directory / "Stage01.fd"
+        archive_root = Path(bundle_value)
+        scenario_path = archive_root / "Stage01.isn"
+        map_path = archive_root / "Stage01.fd"
         self.assertTrue(scenario_path.is_file(), scenario_path)
         self.assertTrue(map_path.is_file(), map_path)
 
-        runtime = HeadlessScenarioRuntime(map_directory=map_directory)
-        document = parse_file(scenario_path)
+        # Exercise the original encrypted scenario file directly. Do not load
+        # Stage01.txt from the derived recovery bundle: the native game loads
+        # .isn through the DES reader, so this test follows that same boundary.
+        decoded_scenario = decrypt_scenario_bytes(scenario_path.read_bytes())
+        scenario_text = decoded_scenario.decode("utf-8", errors="strict")
+        document = parse_scenario(scenario_text, str(scenario_path))
+
+        runtime = HeadlessScenarioRuntime(map_directory=archive_root)
         report = runtime.execute_section(document, "1")
         self.assertIsNone(report.stopped_at, report.stopped_at)
         self.assertEqual(report.diagnostics, [])
@@ -277,6 +283,7 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertEqual(len(timer_flush.dispatched_events), 1)
         self.assertEqual(timer_flush.dispatched_events[0]["argument"], "7")
         self.assertEqual(len(timer_flush.target_reports), 1)
+
     def test_setup_commands_execute_verified_subset_without_faking_state(self):
         source = """<begin header>
 #stage: Synthetic Opening
