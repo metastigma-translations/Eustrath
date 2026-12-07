@@ -611,11 +611,12 @@ class DeterministicReplayTests(unittest.TestCase):
                 "finish-turn-presentation",
             ],
         )
-        ai_result = records[2]["result"]
+        ai_result = dict(records[2]["result"]["$mapping"])
+        battle_result = dict(records[5]["result"]["$mapping"])
         self.assertEqual(ai_result["action"], "attack_selected_opponent")
         self.assertEqual(ai_result["selected_opponent"], "Inishiard")
         self.assertTrue(ai_result["provoking_background_requested"])
-        self.assertTrue(records[5]["result"]["did_attack"])
+        self.assertTrue(battle_result["did_attack"])
         self.assertTrue(all(record["error"] is None for record in records[1:]))
         self.assertTrue(all(record["events"] for record in records[1:]))
 
