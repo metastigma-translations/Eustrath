@@ -560,6 +560,20 @@ class AttackCalculationTests(unittest.TestCase):
         )
         self.assertEqual(result.effective_barrier, defender.base_stats.barrier)
 
+
+    def test_nonnegative_counter_weapon_slot_uses_default_damage_modifier(self):
+        state, attacker, defender, grid = self.make_state()
+        baseline = calculate_attack_with_weapon(
+            state, attacker.name, defender.name, 0, grid, counter_weapon=-1
+        )
+        selected_counter_slot = calculate_attack_with_weapon(
+            state, attacker.name, defender.name, 0, grid, counter_weapon=0
+        )
+        self.assertEqual(selected_counter_slot.normal_damage, baseline.normal_damage)
+        self.assertEqual(selected_counter_slot.critical_damage, baseline.critical_damage)
+        self.assertEqual(selected_counter_slot.hit_chance, baseline.hit_chance)
+        self.assertEqual(selected_counter_slot.counter_weapon, 0)
+
     def test_counter_weapon_sentinel_minus_three_doubles_hit_and_halves_damage(self):
         state, attacker, defender, grid = self.make_state()
         normal = calculate_attack_with_weapon(
