@@ -18,6 +18,7 @@
 #include <exception>
 #include <iostream>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -27,20 +28,38 @@ namespace {
 struct Options {
     std::string scenarioPath;
     std::string mapPath;
+    std::string renderer = "vulkan";
+    bool smokeTest = false;
 };
 
 Options parseArguments(int argc, char** argv) {
     Options options;
     for (int i = 1; i < argc; ++i) {
         const std::string argument = argv[i];
-        if ((argument == "--scenario" || argument == "--map") && i + 1 >= argc) {
+        if ((argument == "--scenario" || argument == "--map" ||
+             argument == "--renderer") && i + 1 >= argc) {
             throw std::runtime_error("missing value after " + argument);
         }
         if (argument == "--scenario") options.scenarioPath = argv[++i];
         else if (argument == "--map") options.mapPath = argv[++i];
+        else if (argument == "--renderer") {
+            options.renderer = argv[++i];
+            if (options.renderer != "vulkan" &&
+                options.renderer != "opengl" &&
+                options.renderer != "direct3d") {
+                throw std::runtime_error(
+                    "unsupported renderer '" + options.renderer +
+                    "' (choose vulkan, opengl, or direct3d)");
+            }
+        }
+        else if (argument == "--startup-smoke-test") options.smokeTest = true;
         else if (argument == "--help" || argument == "-h") {
-            std::cout << "Usage: Eustrath [--scenario <Stage01.isn|Stage01.txt> --map <Stage01.fd>]\n"
-                      << "Without paths the title screen opens and searches beside the executable.\n";
+            std::cout
+                << "Usage: Eustrath [--renderer vulkan|opengl|direct3d] "
+                   "[--scenario <Stage01.isn|Stage01.txt> --map <Stage01.fd>]\n"
+                << "       Eustrath --startup-smoke-test [--renderer vulkan|opengl|direct3d]\n"
+                << "Default renderer: vulkan. Backend selection is explicit; there is no silent fallback.\n"
+                << "Direct3D tries SDL's Direct3D 12, 11, then 9 drivers.\n";
             std::exit(0);
         } else {
             throw std::runtime_error("unknown argument: " + argument);
@@ -50,6 +69,33 @@ Options parseArguments(int argc, char** argv) {
         throw std::runtime_error("--scenario and --map must be supplied together");
     }
     return options;
+}
+
+std::string rendererDriverList(std::string_view backend) {
+    if (backend == "direct3d") {
+        return "direct3d12,direct3d11,direct3d";
+    }
+    return std::string(backend);
+}
+
+bool rendererMatchesBackend(std::string_view backend, std::string_view actual) {
+    if (backend == "direct3d") {
+        return actual == "direct3d12" || actual == "direct3d11" ||
+            actual == "direct3d";
+    }
+    return backend == actual;
+}
+
+std::string availableRendererDrivers() {
+    std::ostringstream result;
+    const int count = SDL_GetNumRenderDrivers();
+    for (int i = 0; i < count; ++i) {
+        const char* name = SDL_GetRenderDriver(i);
+        if (!name) continue;
+        if (result.tellp() > 0) result << ", ";
+        result << name;
+    }
+    return result.tellp() > 0 ? result.str() : std::string("none reported");
 }
 
 struct View {
@@ -759,25 +805,32 @@ int runApplication(const Options& options, bool smokeTest = false) {
         throw std::runtime_error(message);
     }
 
-    SDL_Renderer* renderer = SDL_CreateRenderer(window, "vulkan");
+    const std::string requestedDrivers = rendererDriverList(options.renderer);
+    SDL_Renderer* renderer = SDL_CreateRenderer(window, requestedDrivers.c_str());
     if (!renderer) {
-        const std::string message = std::string("Vulkan renderer creation failed: ") + SDL_GetError();
+        const std::string message =
+            "Could not create requested renderer '" + options.renderer +
+            "' (tried: " + requestedDrivers + "): " + SDL_GetError() +
+            ". Available SDL renderers: " + availableRendererDrivers();
         SDL_DestroyWindow(window);
         SDL_Quit();
         throw std::runtime_error(message);
     }
 
     const char* rendererName = SDL_GetRendererName(renderer);
-    if (!rendererName || std::string_view(rendererName) != "vulkan") {
-        const std::string actual = rendererName ? rendererName : "unknown";
+    const std::string actualRenderer = rendererName ? rendererName : "unknown";
+    if (!rendererMatchesBackend(options.renderer, actualRenderer)) {
         SDL_DestroyRenderer(renderer);
         SDL_DestroyWindow(window);
         SDL_Quit();
-        throw std::runtime_error("Vulkan was requested but SDL selected renderer: " + actual);
+        throw std::runtime_error(
+            "Requested renderer '" + options.renderer +
+            "', but SDL activated unexpected renderer '" + actualRenderer + "'");
     }
-    std::cout << "Renderer: " << rendererName << "\n";
+    std::cout << "Renderer: " << actualRenderer
+              << " (requested: " << options.renderer << ")\n";
 
-    // CI smoke-tests the real Vulkan window/renderer without requiring any
+    // CI smoke-tests the selected SDL renderer without requiring any
     // proprietary title art. Full resource loading remains mandatory normally.
     if (smokeTest) {
         SDL_DestroyRenderer(renderer);
@@ -1102,11 +1155,8 @@ int runApplication(const Options& options, bool smokeTest = false) {
 
 int main(int argc, char** argv) {
     try {
-        if (argc == 2 && std::string_view(argv[1]) == "--startup-smoke-test") {
-            return runApplication(Options{}, true);
-        }
         const auto options = parseArguments(argc, argv);
-        return runApplication(options);
+        return runApplication(options, options.smokeTest);
     } catch (const std::exception& exception) {
         std::cerr << "Eustrath: " << exception.what() << "\n";
         return 1;
