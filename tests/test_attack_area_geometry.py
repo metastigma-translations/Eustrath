@@ -7,9 +7,10 @@ from tools.attack_area_geometry import (
     resolve_mass_attack_area_shape,
     select_ai_area_attack_aim_point,
     select_ai_area_attack_targets,
+    select_player_area_attack_targets,
 )
 from tools.runtime_state import (
-    PilotAbility, PilotState, Position, RuntimeState, UnitState,
+    AttackAreaState, PilotAbility, PilotState, Position, RuntimeState, UnitState,
 )
 from tools.unit_movement_stats import resolve_unit_info
 from tools.validate_maps import FieldTypeGrid
@@ -413,3 +414,75 @@ class EventAreaTargetSelectionTests(unittest.TestCase):
             state, "Attacker", "Aim", area_weapon_id=4, reach=5
         )
         self.assertEqual(result.target_unit_names, ("Aim", "EnemyA", "Ally", "Outside"))
+
+
+
+class PlayerSelectedAreaTargetSelectionTests(unittest.TestCase):
+    def make_state(self):
+        state = RuntimeState()
+        positions = {
+            "Attacker": Position(10, 10),
+            "FirstTarget": Position(10, 12),
+            "SecondTarget": Position(12, 10),
+            "Outside": Position(14, 14),
+        }
+        state.stage.active_unit = "Attacker"
+        state.stage.live_units[:] = list(positions)
+        for name, position in positions.items():
+            state.units[name] = UnitState(name=name, cell_position=position)
+        return state
+
+    def make_area(self):
+        return AttackAreaState(
+            attacker_unit_name="Attacker",
+            weapon_index=3,
+            area_weapon_id=4,
+            area_class_name="BigBangAttackArea",
+            attack_position=Position(10, 10),
+            aim_point=Position(12, 12),
+            reach=5,
+        )
+
+    def test_player_uses_selected_area_without_ai_candidate_scan_or_three_unit_gate(self):
+        state = self.make_state()
+        state.stage.live_units[:] = ["Attacker", "FirstTarget", "Outside"]
+        result = select_player_area_attack_targets(state, self.make_area())
+        self.assertEqual(result.area_weapon_id, 4)
+        self.assertEqual(result.area_class_name, "BigBangAttackArea")
+        self.assertEqual(result.aim_point, Position(12, 12))
+        self.assertEqual(result.target_unit_names, ("FirstTarget",))
+        self.assertEqual(result.reach, 5)
+
+    def test_player_selected_area_preserves_live_order_and_includes_all_factions(self):
+        state = self.make_state()
+        result = select_player_area_attack_targets(state, self.make_area())
+        self.assertEqual(
+            result.target_unit_names,
+            ("FirstTarget", "SecondTarget"),
+        )
+
+    def test_player_selected_area_rejects_stale_attacker_origin_and_arch_thunder(self):
+        state = self.make_state()
+        stale = AttackAreaState(
+            attacker_unit_name="Attacker",
+            weapon_index=3,
+            area_weapon_id=4,
+            area_class_name="BigBangAttackArea",
+            attack_position=Position(9, 10),
+            aim_point=Position(12, 12),
+            reach=5,
+        )
+        with self.assertRaisesRegex(ValueError, "origin is stale"):
+            select_player_area_attack_targets(state, stale)
+        arch = AttackAreaState(
+            attacker_unit_name="Attacker",
+            weapon_index=5,
+            area_weapon_id=0,
+            area_class_name="CircularAttackArea",
+            attack_position=Position(10, 10),
+            aim_point=Position(12, 12),
+            reach=5,
+        )
+        with self.assertRaisesRegex(ValueError, "Arch Thunder"):
+            select_player_area_attack_targets(state, arch)
+
