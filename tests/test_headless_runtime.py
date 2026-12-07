@@ -4033,6 +4033,43 @@ class BattleShowSceneCompositionTests(unittest.TestCase):
             final_events.index("turn_presentation_completed"),
         )
 
+    def test_process_provoking_keeps_previous_battle_and_enter_battle_replaces_it(self):
+        runtime = HeadlessScenarioRuntime()
+        attacker = runtime._unit("Legnus")
+        attacker.cell_position = Position(10, 10)
+        opponent = runtime._unit("Inishiard")
+        opponent.cell_position = Position(11, 10)
+        stage = runtime.state.stage
+        stage.active_unit = attacker.name
+        stage.opponent_unit = opponent.name
+        stage.active_weapon = 0
+        stage.opponent_weapon = -1
+        stage.battle = BattleState(
+            attack_unit="PreviousAttacker",
+            attack_weapon=0,
+            opponent_unit="PreviousOpponent",
+            counter_weapon=-1,
+        )
+        previous_battle = stage.battle
+        document = parse_scenario(
+            "<begin 1>\\n<end 1>\\n",
+            "replace-stale-stage-battle",
+        )
+
+        worker = runtime.process_provoking(document)
+
+        self.assertTrue(worker.completed)
+        self.assertIs(stage.battle, previous_battle)
+
+        entered = runtime.enter_battle()
+
+        self.assertTrue(entered.battle_created)
+        self.assertIsNot(stage.battle, previous_battle)
+        self.assertEqual(stage.battle.attack_unit, attacker.name)
+        self.assertEqual(stage.battle.opponent_unit, opponent.name)
+        self.assertEqual(stage.battle.attack_weapon, 0)
+        self.assertEqual(stage.battle.counter_weapon, -1)
+
     def test_show_battle_scene_skips_player_pilot_save_for_ai_pilot(self):
         runtime, _attacker, _defender, pilot = self.make_runtime(counter_weapon=-1)
         pilot.player_controlled = False
