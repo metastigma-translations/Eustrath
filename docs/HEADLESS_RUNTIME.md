@@ -1227,3 +1227,10 @@ The active cell passed by `startPlayerTurn` is resolved from the active Unit pos
 The `FocusedMapUiStateUnitMenu.tappedCell:withController:` method is empty at Thumb `0x45494`; map taps while that state is active do not move selection. Button callback logic is separate. All menu, action-area, cancel, and info-panel calls remain selector requests; view rendering/button enablement is not simulated. The OpenMap UI path, player command execution and full player-turn lifecycle remain outstanding.
 
 Focused tests now cover 10 cases: default UnitMenu, co-located first Map-list occupant / UnitInfo, order preservation, class/state gating, missing and tampered handoff, duplicate callback, no gameplay mutation, and unresolved Map entries/positions. Full local suite against the supplied checkout with original Stage01 archive root set: **702 tests passed, zero skipped**; `python -m compileall -q tools tests` passed. The original Stage01 game files remain outside Git. No weighted progress change: 36.3% overall / Stage 2 61.3%; Combat/AI/full-turn remains 27%.
+
+
+## Deterministic replay recording
+
+The current recorder is documented in [DETERMINISTIC_REPLAY.md](DETERMINISTIC_REPLAY.md) and implemented in `tools/deterministic_replay.py`. It emits a versioned JSONL header plus one record per explicitly invoked callback. Each step stores caller-supplied inputs, full RuntimeState hashes before/after, the callback result, newly appended `scene_events`, and an exception record before rethrow. Canonical serialization preserves native list order, sorts mappings/sets, encodes floats exactly with `float.hex()`, and rejects unknown object types. A deterministic Stage01 event-slice regression verifies byte-identical logs and final-state hashes across two independent runs.
+
+This records a replay for later inspection; it does not itself rerun or verify a replay against a previously committed golden file. The first fixture covers the Stage01 destroyed-enemy and fixed timer-event dispatch slice, not a full early mission. Combat/area/NPC replay baselines and a full original-data win/loss replay remain open.
