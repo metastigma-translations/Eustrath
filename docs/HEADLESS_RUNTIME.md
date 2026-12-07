@@ -1470,3 +1470,23 @@ Public CI on code head 6ac2783350e0ddd5dbe867c191774e22feffae7f:
 - PR #47878621912: same result.
 
 A full local unittest discover with the original archive configured was attempted but did not complete within the command limit; no full-local-suite pass is claimed. The focused original-data Stage01 combat replay and the focused 167-test local subset above passed separately.
+
+
+## 2026-12-07 ARMv7 correction — player BattleSetup accepts the retained previous Battle
+
+The same Battle lifetime issue applies to the next player-controlled turn. Freshly checked the relevant native methods in the retained ARMv7 executable:
+
+- BattleSetupController.beginWithStage:attacker: (IMP 0x513cd, disassembly 0x513cc) stores its GameStage and attacker arguments, then builds the setup/weapon panels. The method does not read GameStage.battle or reject a non-nil previous Battle.
+- BattleSetupController.commandEngage (IMP 0x50f6d, disassembly 0x50f6c) requests the battle sound, runs updateAiPsychic and schedules the delayed callback. It does not inspect GameStage.battle.
+- BattleSetupController.engageBattle (IMP 0x5107d, disassembly 0x5107c) calls finishBattleSetup and schedules GameStage.maybeDoBattle after the transition delay. It does not inspect GameStage.battle.
+- GameStage.maybeDoBattle (IMP 0x18191, disassembly 0x18190) branches on opponentUnit: nil signals turnFinishedCondition; non-nil clears didAttack, removes sys_battledisagreed and schedules processProvoking. It does not read the GameStage.battle ivar.
+
+Removed the corresponding non-native guards from prepare_focused_player_battle_setup(...), execute_battle_setup_command_engage(...), execute_battle_setup_engage_battle(...), and execute_player_maybe_do_battle(...). They now preserve an earlier GameStage.battle reference until the native enterBattle path allocates a new Battle and stores it with setBattle:.
+
+Added test_player_attack_callbacks_replace_previous_finished_battle in tests/test_player_action_callbacks.py. The test starts with a non-nil old BattleState, executes the player attack panel, BattleSetup, commandEngage, engageBattle, maybeDoBattle and processProvoking, and asserts the old object remains unchanged through those stages. The subsequent finishedProvoking / enterBattle continuation creates a different BattleState with the current attacker, opponent and weapon indexes, then battleSceneFinished completes normally.
+
+Local player-action callback module: 24 tests passed. Public CI on code/test head bde3f461624764d2955176ea98522ea329162490:
+- Push #47879649604: 757 tests, three expected external-data skips, compileall passed.
+- PR #47879670161: same result.
+
+This is a state-lifetime correction, not a new combat subsystem; it does not change weighted project progress. Real UI scheduling, rendering, sound playback and blocking waits remain outside the headless runtime.
