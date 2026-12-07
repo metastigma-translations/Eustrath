@@ -223,6 +223,64 @@ class FocusedPlayerActionCallbackTests(unittest.TestCase):
         )
         self.assertFalse(completed["post_battle_result_presentation"])
 
+    def test_finish_turn_button_runs_the_complete_turn_presentation_handoff(self):
+        state = RuntimeState()
+        unit = UnitState(
+            name="Mover",
+            cell_position=Position(4, 5),
+            action_gauge=10000.0,
+        )
+        state.units[unit.name] = unit
+        state.stage.active_unit = unit.name
+        state.stage.live_units[:] = [unit.name]
+        state.stage.map_units[:] = [unit.name]
+        state.stage.did_move = True
+        state.stage.did_attack = False
+        state.stage.did_repair = False
+        state.stage.active_weapon = None
+        state.stage.turn_finished_condition_signaled = False
+        runtime = HeadlessScenarioRuntime(state)
+        document = parse_scenario(
+            "<begin 1>\n<end 1>\n", "player-finish-turn-button"
+        )
+
+        command = execute_focused_command_finish_turn(state)
+        self.assertTrue(command.turn_finished_condition_signaled)
+
+        before_touch = runtime.finish_turn_before_user_touch(document)
+        self.assertIsNotNone(before_touch)
+        assert before_touch is not None
+        self.assertTrue(before_touch.completed)
+        self.assertTrue(before_touch.awaiting_user_touch)
+        self.assertTrue(state.stage.turn_results_shown)
+        self.assertFalse(state.stage.user_touch_condition_signaled)
+        self.assertFalse(runtime.wait_for_user_touch())
+
+        runtime.signal_user_touch()
+        presentation = runtime.finish_turn_presentation(document)
+
+        self.assertIsNotNone(presentation)
+        assert presentation is not None
+        self.assertTrue(presentation.event_flush.completed)
+        self.assertTrue(state.stage.turn_presentation_completed)
+        types = [event.get("type") for event in state.scene_events]
+        self.assertLess(
+            types.index("native_player_finish_turn_command_completed"),
+            types.index("finish_turn_combat_branch_selected"),
+        )
+        self.assertLess(
+            types.index("finish_turn_combat_branch_selected"),
+            types.index("turn_results_screen_show_requested"),
+        )
+        self.assertLess(
+            types.index("turn_results_screen_show_requested"),
+            types.index("turn_result_screen_hide_requested"),
+        )
+        self.assertLess(
+            types.index("turn_result_screen_hide_requested"),
+            types.index("turn_presentation_completed"),
+        )
+
     def test_finish_turn_rejects_duplicate_condition_signal(self):
         state = RuntimeState()
         state.units["Active"] = UnitState(name="Active")
