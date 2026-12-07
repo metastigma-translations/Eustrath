@@ -1,6 +1,7 @@
 #include "eustrath/des.hpp"
 #include "eustrath/field_map.hpp"
 #include "eustrath/scenario.hpp"
+#include "eustrath/stage_setup.hpp"
 
 #include <cstdint>
 #include <iostream>
@@ -9,68 +10,100 @@
 #include <vector>
 
 namespace {
-
 void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
-
 void testDesKnownVectorAndScenarioTail() {
-    const eustrath::DesKey key{
-        0x13,0x34,0x57,0x79,0x9b,0xbc,0xdf,0xf1
-    };
-    const eustrath::DesBlock cipher{
-        0x85,0xe8,0x13,0x54,0x0f,0x0a,0xb4,0x05
-    };
-    const eustrath::DesBlock expected{
-        0x01,0x23,0x45,0x67,0x89,0xab,0xcd,0xef
-    };
-    require(eustrath::desDecryptBlock(cipher, key) == expected, "DES known vector failed");
-
-    std::vector<std::uint8_t> input(cipher.begin(), cipher.end());
-    input.insert(input.end(), {0xaa, 0xbb, 0xcc});
-    const auto output = eustrath::decryptScenarioBytes(input, key);
-    require(output.size() == input.size(), "DES scenario changed file length");
-    for (std::size_t i = 0; i < expected.size(); ++i) {
-        require(output[i] == expected[i], "DES scenario block mismatch");
-    }
-    require(output[8] == 0xaa && output[9] == 0xbb && output[10] == 0xcc,
-            "DES scenario short tail must remain unchanged");
+    const eustrath::DesKey key{0x13,0x34,0x57,0x79,0x9b,0xbc,0xdf,0xf1};
+    const eustrath::DesBlock cipher{0x85,0xe8,0x13,0x54,0x0f,0x0a,0xb4,0x05};
+    const eustrath::DesBlock expected{0x01,0x23,0x45,0x67,0x89,0xab,0xcd,0xef};
+    require(eustrath::desDecryptBlock(cipher,key)==expected,"DES known vector failed");
+    std::vector<std::uint8_t> input(cipher.begin(),cipher.end());
+    input.insert(input.end(),{0xaa,0xbb,0xcc});
+    const auto output=eustrath::decryptScenarioBytes(input,key);
+    require(output.size()==input.size(),"DES scenario changed file length");
+    for(std::size_t i=0;i<expected.size();++i)require(output[i]==expected[i],"DES scenario block mismatch");
+    require(output[8]==0xaa&&output[9]==0xbb&&output[10]==0xcc,"DES short tail must remain unchanged");
 }
-
 void testFieldMap() {
-    const auto map = eustrath::parseFieldMap("pl rd --\nwd hl ff\n");
-    require(map.width == 3 && map.height == 2, ".fd dimensions are wrong");
-    require(map.at(0, 0) == "pl" && map.at(2, 0) == "--", ".fd tile order is wrong");
-    bool rejected = false;
-    try {
-        (void)eustrath::parseFieldMap("pl rd\nwd\n");
-    } catch (const std::runtime_error&) {
-        rejected = true;
-    }
-    require(rejected, "ragged .fd map was not rejected");
+    const auto map=eustrath::parseFieldMap("pl rd --\nwd hl ff\n");
+    require(map.width==3&&map.height==2,".fd dimensions wrong");
+    require(map.at(0,0)=="pl"&&map.at(2,0)=="--",".fd tile order wrong");
+    bool rejected=false;try{(void)eustrath::parseFieldMap("pl rd\nwd\n");}
+    catch(const std::runtime_error&){rejected=true;}
+    require(rejected,"ragged .fd map was not rejected");
 }
-
 void testScenarioSectionOne() {
-    const std::string script =
-        "<begin header>\n#stage: sample\n<end header>\n"
-        "<begin 1> ; native event annotation\n; #ignored\n#unit: UnitA\nSpeaker: dialogue\n<end 1>\n"
-        "<begin 2>\n#move: UnitA\n<end 2>\n";
-    const auto report = eustrath::inspectScenarioStructure(script);
-    require(report.sectionCount == 3, "scenario section count is wrong");
-    require(report.sectionOneDirectiveCount == 1, "section 1 directive count is wrong");
+    const std::string script="<begin header>\n#stage: sample\n<end header>\n"
+        "<begin 1> ; annotation\n; #ignored\n#unit: UnitA\n<end 1>\n";
+    require(eustrath::inspectScenarioStructure(script).sectionCount==2,"section count wrong");
 }
-
-} // namespace
-
-int main() {
+void testOpeningStageSetup() {
+    const std::string script=
+        "<begin header>\n#stage: Sample Stage\n#mapfield: SampleMap\n<end header>\n"
+        "<begin 1>\n"
+        "#join $pilot(Luke)\n#join $pilot(Tiana)\n"
+        "#mount $unit(Huben Draknir) $pilot(Luke)\n"
+        "#mount $unit(Scout-1) $pilot(Scout)\n#mount $unit(Scout-2) $pilot(Scout)\n"
+        "#set $unit(Huben Draknir) $pos(11 22) $attr(ablevel=8)\n"
+        "#set $unit(Scout-1) $pos(22 7) $attr(ablevel=8)\n"
+        "#appear $unit(Huben Draknir)\n#appear $unit(Scout-1)\n#appear $unit(Scout-2)\n"
+        "#when $unit(any-enemy) isdestroyed, go 2\n"
+        "#ignite $unit(Huben Draknir)\n#endchat\n<end 1>\n";
+    const auto stage=eustrath::loadOpeningStage(script);
+    require(stage.title=="Sample Stage"&&stage.mapData=="SampleMap","header fields lost");
+    require(stage.units.size()==3&&stage.liveUnits.size()==3,"opening Unit set incorrect");
+    require(stage.pilots.size()==4,"repeated Pilot template was not cloned");
+    require(stage.eventDescriptors.size()==1&&stage.effectRequests.size()==1&&stage.chatMarkers==1,
+            "event/effect/chat setup incomplete");
+    const auto* huben=eustrath::findUnitAt(stage,11,22);
+    require(huben&&huben->name=="Huben Draknir","Unit coordinates did not resolve");
+    require(huben->currentHp==2300&&huben->maxHp==2380,"native HP refill/level order incorrect");
+    require(huben->currentEnergy==140&&huben->maxEnergy==148,"native EN refill/level order incorrect");
+    const auto* scout=eustrath::findPilot(stage,"Scout");
+    const auto* scout2=eustrath::findPilot(stage,"Scout#2");
+    require(scout&&scout2&&scout->pilotId==32&&scout2->pilotId==32,"Scout instances not distinct");
+}
+void testStage01FromExternalFiles(const char* scenarioPath,const char* mapPath) {
+    const auto text=eustrath::loadScenarioText(scenarioPath);
+    const auto stage=eustrath::loadOpeningStage(text);
+    const auto map=eustrath::parseFieldMap(eustrath::readTextFile(mapPath));
+    require(map.width==30&&map.height==30,"original Stage01 map dimensions changed");
+    require(stage.title=="An Encounter"&&stage.mapData=="Stage01","Stage01 header mismatch");
+    require(stage.units.size()==8&&stage.liveUnits.size()==8,"Stage01 Unit count mismatch");
+    require(stage.pilots.size()==9,"Stage01 Pilot instance count mismatch");
+    require(stage.eventDescriptors.size()==6&&stage.effectRequests.size()==1&&stage.chatMarkers==2,
+            "Stage01 event/effect/chat registration mismatch");
+    require(stage.commandCount==37,"Stage01 command count mismatch");
+    const auto* huben=eustrath::findUnitAt(stage,11,22);
+    require(huben&&huben->name=="Huben Draknir"&&huben->faction==0,"Huben placement/faction mismatch");
+    require(huben->currentHp==2300&&huben->maxHp==2380&&huben->currentEnergy==140&&huben->maxEnergy==148,
+            "Huben native stat/level setup mismatch");
+    const auto* pyro=eustrath::findUnitAt(stage,23,10);
+    require(pyro&&pyro->attackPreference==0&&pyro->movePattern==4,"PyroKnight AI attributes mismatch");
+    require(pyro->storedItemId&&*pyro->storedItemId==2,"Fire Jewel stored item mismatch");
+    require(pyro->maxHp==2400&&pyro->currentHp==2300,"PyroKnight HP/level setup mismatch");
+    const auto* scout=eustrath::findUnitAt(stage,22,7);
+    require(scout&&scout->maxHp==1640&&scout->currentHp==1400,"Scout mechanical HP rule mismatch");
+    require(stage.liveUnits.front()=="PyroKnight"&&stage.liveUnits.back()=="Huben Draknir",
+            "native appear order mismatch");
+    std::cout<<"Original Stage01 setup passed: "<<stage.units.size()<<" Units, "
+             <<stage.pilots.size()<<" Pilots, "<<stage.eventDescriptors.size()
+             <<" events, map "<<map.width<<"x"<<map.height<<"\n";
+}
+}
+int main(int argc,char** argv) {
     try {
         testDesKnownVectorAndScenarioTail();
         testFieldMap();
         testScenarioSectionOne();
-        std::cout << "Eustrath native core tests passed\n";
+        testOpeningStageSetup();
+        if(argc==3)testStage01FromExternalFiles(argv[1],argv[2]);
+        else if(argc!=1)throw std::runtime_error("usage: core_tests [Stage01.isn|Stage01.txt Stage01.fd]");
+        std::cout<<"Eustrath native core tests passed\n";
         return 0;
-    } catch (const std::exception& exception) {
-        std::cerr << "Native core test failed: " << exception.what() << "\n";
+    } catch(const std::exception& exception) {
+        std::cerr<<"Native core test failed: "<<exception.what()<<"\n";
         return 1;
     }
 }

@@ -43,6 +43,8 @@ add_library(eustrath_core
     native/src/des.cpp
     native/src/field_map.cpp
     native/src/scenario.cpp
+    native/src/stage_setup.cpp
+    native/src/stage_setup.cpp
 )
 target_include_directories(eustrath_core PUBLIC native/include)
 target_compile_features(eustrath_core PUBLIC cxx_std_17)

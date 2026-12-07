@@ -1,5 +1,6 @@
 #include "eustrath/field_map.hpp"
 #include "eustrath/scenario.hpp"
+#include "eustrath/stage_setup.hpp"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -91,15 +92,24 @@ void updateWindowTitle(
     const std::string& scenarioName,
     const eustrath::ScenarioSummary& scenario,
     const eustrath::FieldMap& map,
+    const eustrath::OpeningStage& stage,
     const View& view) {
-    std::string title = "Eustrath Native | " + scenarioName +
+    std::string title = "Eustrath | " + stage.title +
         " | " + std::to_string(scenario.sectionCount) + " sections" +
+        " | " + std::to_string(stage.liveUnits.size()) + " live units" +
         " | map " + std::to_string(map.width) + "x" + std::to_string(map.height);
     if (view.selectedX >= 0 && view.selectedY >= 0) {
         title += " | cell (" + std::to_string(view.selectedX) + "," +
             std::to_string(view.selectedY) + ") = " +
             map.at(static_cast<std::size_t>(view.selectedX),
                    static_cast<std::size_t>(view.selectedY));
+        if (const auto* unit = eustrath::findUnitAt(stage, view.selectedX, view.selectedY)) {
+            title += " | " + unit->name + " / " +
+                (unit->pilotName ? *unit->pilotName : std::string("no pilot")) +
+                " | HP " + std::to_string(unit->currentHp) + "/" + std::to_string(unit->maxHp) +
+                " EN " + std::to_string(unit->currentEnergy) + "/" + std::to_string(unit->maxEnergy) +
+                (unit->faction == 0 ? " | player" : " | enemy");
+        }
     }
     title += " | wheel/+/- zoom, arrows pan, Esc quit";
     SDL_SetWindowTitle(window, title.c_str());
@@ -110,6 +120,7 @@ void renderMap(
     const eustrath::FieldMap& map,
     int width,
     int height,
+    const eustrath::OpeningStage& stage,
     const View& view) {
     SDL_SetRenderDrawColor(renderer, 20, 22, 26, 255);
     SDL_RenderClear(renderer);
@@ -153,13 +164,36 @@ void renderMap(
             }
         }
     }
+
+    // Diagnostic Unit markers use scenario coordinates and factions; they are
+    // deliberately not substitutes for the missing original Unit sprites.
+    for (const auto& name : stage.liveUnits) {
+        const auto unitIt = std::find_if(stage.units.begin(), stage.units.end(),
+            [&](const eustrath::UnitInstance& unit) { return unit.name == name; });
+        if (unitIt == stage.units.end() || !unitIt->position) continue;
+        const auto& unit = *unitIt;
+        SDL_FRect marker{
+            geometry.left + (static_cast<float>(unit.position->x) + 0.18F) * geometry.cellSize,
+            geometry.top + (static_cast<float>(unit.position->y) + 0.18F) * geometry.cellSize,
+            geometry.cellSize * 0.64F,
+            geometry.cellSize * 0.64F
+        };
+        if (unit.faction == 0) SDL_SetRenderDrawColor(renderer, 55, 190, 170, 255);
+        else SDL_SetRenderDrawColor(renderer, 205, 85, 82, 255);
+        SDL_RenderFillRect(renderer, &marker);
+        if (view.selectedX == unit.position->x && view.selectedY == unit.position->y) {
+            SDL_SetRenderDrawColor(renderer, 245, 235, 190, 255);
+            SDL_RenderRect(renderer, &marker);
+        }
+    }
     SDL_RenderPresent(renderer);
 }
 
 int runApplication(
     const Options& options,
     const eustrath::FieldMap& map,
-    const eustrath::ScenarioSummary& scenario) {
+    const eustrath::ScenarioSummary& scenario,
+    const eustrath::OpeningStage& stage) {
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         throw std::runtime_error(std::string("SDL_Init failed: ") + SDL_GetError());
     }
@@ -191,9 +225,13 @@ int runApplication(
     std::cout << "Scenario sections: " << scenario.sectionCount
               << "; section 1 directives: " << scenario.sectionOneDirectiveCount << "\n";
     std::cout << "Field map: " << map.width << "x" << map.height << "\n";
+    std::cout << "Stage setup: " << stage.units.size() << " Units, "
+              << stage.liveUnits.size() << " visible, " << stage.pilots.size()
+              << " Pilot instances, " << stage.eventDescriptors.size()
+              << " event descriptors\n";
 
     View view;
-    updateWindowTitle(window, options.scenarioPath, scenario, map, view);
+    updateWindowTitle(window, options.scenarioPath, scenario, map, stage, view);
     bool running = true;
     while (running) {
         SDL_Event event;
@@ -252,8 +290,8 @@ int runApplication(
         int width = 0;
         int height = 0;
         SDL_GetWindowSize(window, &width, &height);
-        renderMap(renderer, map, width, height, view);
-        updateWindowTitle(window, options.scenarioPath, scenario, map, view);
+        renderMap(renderer, map, width, height, stage, view);
+        updateWindowTitle(window, options.scenarioPath, scenario, map, stage, view);
         SDL_Delay(16);
     }
 
@@ -270,9 +308,10 @@ int main(int argc, char** argv) {
         const auto options = parseArguments(argc, argv);
         const auto scenarioText = eustrath::loadScenarioText(options.scenarioPath);
         const auto scenario = eustrath::inspectScenarioStructure(scenarioText);
+        const auto stage = eustrath::loadOpeningStage(scenarioText);
         const auto mapText = eustrath::readTextFile(options.mapPath);
         const auto map = eustrath::parseFieldMap(mapText);
-        return runApplication(options, map, scenario);
+        return runApplication(options, map, scenario, stage);
     } catch (const std::exception& exception) {
         std::cerr << "Eustrath: " << exception.what() << "\n";
         return 1;
