@@ -406,6 +406,54 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertEqual(timer_flush.dispatched_events[0]["argument"], "7")
         self.assertEqual(len(timer_flush.target_reports), 1)
 
+        # Stage01's final all-enemies callback should dispatch the real section
+        # 100, but the original damage/combat sequence is deliberately not
+        # simulated here. Establish only the native post-kill collections:
+        # destroyed Units leave liveUnits and Map.unitList before collectDestroyed.
+        for unit_name in (
+            "PyroKnight", "Scout-2", "Scout-3", "Scout-4",
+            "Defender", "Swordsman",
+        ):
+            runtime.killed_unit(unit_name)
+            stage.map_units.remove(unit_name)
+        stage.map_units.remove("Scout-1")
+
+        final_flush = runtime.flush_scene_events(document)
+        self.assertTrue(final_flush.completed, final_flush.diagnostics)
+        self.assertEqual(len(final_flush.dispatched_events), 1)
+        self.assertEqual(final_flush.dispatched_events[0]["argument"], "100")
+        self.assertEqual(len(final_flush.target_reports), 1)
+        final_section = final_flush.target_reports[0]
+        self.assertTrue(final_section.completed, final_section.diagnostics)
+        self.assertEqual(stage.next_scenario_name, "Stage02")
+        self.assertIsNone(stage.ending_name)
+        self.assertFalse(stage.is_game_over)
+        self.assertEqual(stage.live_units, ["Huben Draknir"])
+        self.assertEqual(stage.map_units, ["Huben Draknir"])
+        self.assertEqual(runtime.state.units["Huben Draknir"].passenger_name, "Tiana")
+        self.assertEqual(runtime.state.pilots["Tiana"].unit_name, "Huben Draknir")
+        self.assertIn("Fire Ingot", stage.item_bag)
+        self.assertIn("Water Ingot", stage.item_bag)
+        self.assertIn("Air Ingot", stage.item_bag)
+        self.assertIn("Earth Ingot", stage.item_bag)
+        self.assertIn("Divine Ingot", stage.item_bag)
+
+        transition = next(
+            event for event in runtime.state.scene_events
+            if event["type"] == "stage_transition_requested"
+        )
+        self.assertEqual(transition["stage_name"], "Stage02")
+        self.assertFalse(transition["scenario_loaded"])
+        self.assertTrue(
+            any(event["type"] == "unit_move_processed" for event in runtime.state.scene_events)
+        )
+        self.assertTrue(
+            any(event["type"] == "scene_visual_add_requested" for event in runtime.state.scene_events)
+        )
+        self.assertTrue(
+            any(event["type"] == "scene_visual_remove_requested" for event in runtime.state.scene_events)
+        )
+
     def test_setup_commands_execute_verified_subset_without_faking_state(self):
         source = """<begin header>
 #stage: Synthetic Opening
