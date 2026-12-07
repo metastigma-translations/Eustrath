@@ -562,3 +562,18 @@ Recovered the native Thumb callback bodies in the supplied ARMv7 Mach-O for `Foc
 The callback boundaries are materially different: move performs a native reachability check and calls logical map movement; attack assigns the focused opponent and opens the attack panel without constructing a Battle; repair ends user interaction, applies `GameStage.repairUnit:` and signals the turn; `commandUseAbility` only opens the active Pilot's panel, while `MapUiController.useAbility:` later calls `Pilot.activatePP:`; area attack has a two-stage button/aim/confirmation flow. The selected player area (`effectView.massAttackArea`) must not be replaced with the existing AI nil-target aim search, and the Arch Thunder focus-cell handoff still needs proof.
 
 This is binary research and documentation, not implementation of the player button adapters. No new code tests were run or are claimed for this documentation-only checkpoint. Existing project progress remains **36.3% overall**, Stage 2 **61.3%**, with its existing Combat/AI/full-turn sub-estimate at **27%**. The original executable and game data remain outside Git.
+
+
+## 2026-12-07 — first focused player-action adapters
+
+Added `tools/player_action_callbacks.py` and six focused regressions in `tests/test_player_action_callbacks.py`:
+
+- `commandMove`: native mobility-map reachability gate; reachable path updates logical Unit positions, sets `didMove`, and requests the UnitMoved state; unreachable cells do not move or set the flag.
+- `commandRepair`: runs the existing native repair state transition between `endUserTurn` and `signalTurnFinished`.
+- `commandAttack`: assigns `opponentUnit` and requests `showAttackPanel:0`; it intentionally does not create Battle or set `didAttack`.
+- `commandUseAbility`: opens the active Pilot's panel only. The separate `MapUiController.useAbility:` adapter makes the active Unit visible through `FieldMapScreen.makeUnitVisible:`, activates the selected PP and records status/wait/resume requests.
+- `commandAreaAttack:`: implements only the unselected first press into Arch Thunder Aim or Mass Attack Aim. The selected-area confirmation callback remains open.
+
+GitHub Actions run [#47801796923](https://github.com/metastigma-translations/Eustrath/actions/runs/47801796923) passed **708 tests** with **1 expected skip** (the optional original Stage01 archive test is unavailable on the public runner); Python compile passed. This CI result includes the six new tests. The original source executable and game data remain outside Git. No full local source-backed suite was rerun in this environment.
+
+This is a partial player-action implementation, not a complete player turn: attack-panel confirmation, player-selected area geometry / Arch Thunder focus transfer, and full turn-result presentation remain open. Weighted project completion is unchanged at **36.3% overall**, Stage 2 **61.3%**, Combat/AI/full-turn sub-estimate **27%**.
