@@ -588,7 +588,7 @@ Five tests in `tests/test_pilot_info.py` cover temporary PP flags and cancellati
 
 The replay API accepts an exact tuple of low four-bit random values (`random_nibbles`), consumed only when the corresponding branch reaches its `arc4random() & 0x0f` call. Missing or unused values fail before any state is committed; the operation uses a shadow state and commits atomically. Visual effects are requests only.
 
-This is not yet the complete `runNonPlayerTurn` callback. In addition to the PP prefix and repair action, the first generic AI area-weapon branch is now composed through `HeadlessScenarioRuntime.execute_non_player_turn_area_attack_branch(...)`: after the repair branch declines, it checks the shortest-path request, `movePattern`, `attackPreference`, final area-weapon slot, native weapon availability, and nil-target area aim. A selected aim executes the separate `GameStage.areaAttackByAI:isEvent:damage:` wrapper, after which the outer callback sets `didAttack`, signals `turnFinishedCondition`, and returns. If any branch gate fails, the runtime stops at the explicit continuation boundary. The PP prefix still uses injected random nibbles; the shortest-path return value is not yet materialized, and ordinary single-target choice, movement, defend fallback, other weapon policy, real random generation, main-thread UI and blocking waits remain unimplemented. `startPlayerTurn` and the complete player scripting callback also remain unexecuted.
+Historical boundary at the first area-branch checkpoint, superseded by the 2026-12-07 one-call composer at the end of this file. At that earlier point only the repair and first generic area-weapon branches were composed; the later post-PP movement/MovePattern, Map expectation with PP9/10/12, PP5, psychic PP chain and `maybeDoBattle` branches are now connected by `execute_non_player_turn_area_then_defensive_pp_fallback(...)`. The real Objective-C callback, asynchronous worker/main-thread continuation, UI/animation/audio and blocking waits remain outside the headless runtime; `startPlayerTurn` / player scripting also remain unexecuted.
 
 ### Native runNonPlayerTurn generic area-attack branch
 
@@ -615,7 +615,7 @@ The shared generic target producer accepts the caller's validated aim selection 
 
 `tests/test_combat_resources.py` adds six availability tests. `tests/test_ai_turn_area_branch.py` covers the callback's successful BigBang attack, unavailable ammo, no aim with too few live Units, non-area attack preference, and zero movePattern. Paired CI on head `72e749668b3978218b291fc05cb6c69b47654a06`: push [#1253](https://github.com/metastigma-translations/Eustrath/actions/runs/47667989491) and pull_request [#1254](https://github.com/metastigma-translations/Eustrath/actions/runs/47667994915) both passed **582 tests** and `python -m compileall -q tools tests`.
 
-Boundary: this connects the repair action and first generic area-attack branch only. It does not execute the rest of `runNonPlayerTurn`: ordinary single-target weapon/target choice, `attackRangeAfterMove` integration, regular attack, move/defend fallback, and callback continuation remain open. The `Map.getShortestPathFromUnit:` result is a recorded headless request, not yet a live path object. Rendering, animations, audio and blocking waits remain requests rather than real presentation.
+Historical boundary at the repair/area-branch checkpoint; superseded by the later one-call composer. The native mobility/PointQueue map, selected-position route, `Map.moveAsMovePattern:` target/route phases, PP9/10/12 fallback, PP5 and psychic PP decisions have since been connected through `execute_non_player_turn_area_then_defensive_pp_fallback(...)`. The original `Map.getShortestPathFromUnit:` selector is a void preparation call; the headless Map scorer materializes its verified mobility state separately. The actual Objective-C method, worker/main-thread callbacks, visual UI, animation/audio and blocking waits remain unexecuted.
 
 ### Native Map.repairByAI: target selection, movement and repair execution
 
@@ -1055,3 +1055,22 @@ The outer aiUsePsychicsAgainst:opponentWeapon:withWeapon: call now invokes the a
 The actual attack-panel rendering, animation, audio and worker/main-thread scheduling remain requests, not rendered gameplay or real asynchronous threads. showAttackPanelForAIAttack is loaded in the native callback but is not messaged there.
 
 GitHub Actions push run #47772100052 (https://github.com/metastigma-translations/Eustrath/actions/runs/47772100052) and pull_request check #47772105342 (https://github.com/metastigma-translations/Eustrath/actions/runs/47772105342/job/146470734502) both succeeded on commit eff29917f94a99d648064606d9173cd7c7de3d24; each ran 680 tests and python -m compileall -q tools tests.
+
+## 2026-12-07 — one-call headless `runNonPlayerTurn` through `maybeDoBattle`
+
+`HeadlessScenarioRuntime.execute_non_player_turn_area_then_defensive_pp_fallback(...)` is now covered as the single callable composer for the recovered non-player decision path. Its connected order is:
+
+1. PP activation prefix (PP7 healing, gated PP13/PP8 random activations).
+2. `Unit.canRepair` / `Map.repairByAI:`; a successful repair signals `turnFinishedCondition` and returns before later work.
+3. `Map.getShortestPathFromUnit:` preparation and the first generic area-weapon policy branch. Successful AI area attack sets `didAttack` and signals the turn condition, returning early.
+4. Native `Map.battleExpectation:` and defensive PP9/PP10/PP12 temporary probes / strict-improvement activation when repair and area branches decline.
+5. If the Map report selects an opponent: PP5 `aiUseFullForce`, selected-cell movement when required, Veto PP4, Aim PP0, Strengthen PP2, the conditional Elude/Fortify PP1/PP3 gate and leaf, then `maybeDoBattle`.
+6. If the Map report has no opponent: run the reconstructed `Map.moveAsMovePattern:` selection/route branch, then `maybeDoBattle`; its nil-opponent arm signals `turnFinishedCondition` synchronously.
+
+The new `test_one_call_composes_run_non_player_turn_through_maybe_do_battle` supplies a deterministic Map expectation report for a selected opponent at the active Unit's current cell. It verifies all branch reports, state handoff, selected weapon/opponent slots, PP decision results, and scene-event order through `removeFlag:@"sys_battledisagreed"` and the `performSelectorInBackground:withObject:` request for `processProvoking`. Existing tests continue to exercise early repair/area returns and the no-opponent / MovePattern path.
+
+### Remaining execution boundary
+
+This is a headless composition of recovered state and decisions, not execution of the original Objective-C `runNonPlayerTurn` method in the game process. It does not create or run the real `processProvoking` worker thread, dispatch `finishedProvoking` on the main thread, render field/battle UI, play animation/audio, or block on native waits. Random values that would come from `arc4random()` remain deterministic injected inputs; the original `.fd` FieldTypeGrid is passed by the caller or resolved through `map_directory`. `startPlayerTurn` / player scripting and mission-level win/lose completion remain separate work.
+
+GitHub Actions push run [#47773255042](https://github.com/metastigma-translations/Eustrath/actions/runs/47773255042) passed **681 tests** and `python -m compileall -q tools tests` on commit `51685db4c5642cf60f72cc98137cb106ff10a4b9`.
