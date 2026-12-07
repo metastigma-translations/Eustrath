@@ -287,6 +287,7 @@ class PlayerBattleSetupCallbackTests(unittest.TestCase):
             current_energy=1000,
             cell_position=Position(0, 0),
             attack_type=3,
+            attack_adjust=17,
         )
         opponent = UnitState(
             name="Defender",
@@ -297,6 +298,7 @@ class PlayerBattleSetupCallbackTests(unittest.TestCase):
             current_energy=1000,
             cell_position=Position(1, 0),
             attack_type=1,
+            attack_adjust=11,
         )
         for unit in (active, opponent):
             resolve_unit_info(unit)
