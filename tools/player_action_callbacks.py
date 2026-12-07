@@ -44,6 +44,13 @@ class PlayerMoveCommandReport:
 
 
 @dataclass(frozen=True)
+class PlayerFinishTurnCommandReport:
+    sound_id: int
+    turn_finished_condition_signaled: bool
+    requested_selectors: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class PlayerRepairCommandReport:
     active_unit: str
     repair_target: str
@@ -327,6 +334,53 @@ def execute_focused_command_attack(
         attack_panel_argument=0,
         battle_created=False,
         did_attack=state.stage.did_attack,
+        requested_selectors=tuple(selectors),
+    )
+
+
+def execute_focused_command_finish_turn(
+    state: RuntimeState,
+) -> PlayerFinishTurnCommandReport:
+    """Execute the native UnitMenu commandFinishTurn callback.
+
+    The native order is sound 0x16, FieldMapScreen.endUserTurn, then
+    GameStage.signalTurnFinished. This direct menu action is distinct from
+    the post-Battle maybeDoBattle / result-presentation continuation.
+    """
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    _active_name, _active = _active_unit(state)
+    if state.stage.turn_finished_condition_signaled:
+        raise ValueError("turnFinishedCondition is already signaled for this turn")
+
+    selectors = list(_sound(
+        state, "commandFinishTurn", SOUND_ID_PLAYER_COMMAND
+    ))
+    selectors.append("-[FieldMapScreen endUserTurn]")
+    _step(state, "commandFinishTurn", selectors[-1])
+    selectors.append("-[GameStage signalTurnFinished]")
+    state.stage.turn_finished_condition_signaled = True
+    state.scene_events.append({
+        "type": "native_condition_signaled",
+        "method": "signalTurnFinished",
+        "condition": "turnFinishedCondition",
+        "source": "FocusedMapUiController.commandFinishTurn",
+        "predicate": True,
+    })
+    _step(
+        state, "commandFinishTurn", selectors[-1],
+        native_effect_applied=True,
+        condition="turnFinishedCondition",
+    )
+    state.scene_events.append({
+        "type": "native_player_finish_turn_command_completed",
+        "sound_id": SOUND_ID_PLAYER_COMMAND,
+        "turn_finished_condition_signaled": True,
+        "post_battle_result_presentation": False,
+    })
+    return PlayerFinishTurnCommandReport(
+        sound_id=SOUND_ID_PLAYER_COMMAND,
+        turn_finished_condition_signaled=True,
         requested_selectors=tuple(selectors),
     )
 
