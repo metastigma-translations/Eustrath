@@ -51,7 +51,7 @@ The production desktop client is a native **C++17 + SDL3** application. The load
 
 The native client now opens a title menu, offers New Game → Stage01 selection, displays the Russian opening story over three pages, and then enters the existing SDL field-map view. It finds Stage01.isn / Stage01.fd beside the executable or in common GameData, Data, scenarios and maps folders. Continue and Test Battle remain disabled until those systems exist. The supplied archive contains the original UIKit NIB layout metadata and opening text, but not the referenced PNG art; the current SDL title/menu is an explicitly provisional native reconstruction, not original artwork. The field-map layer resolves all 37 terrain types and Walk/Hover/Fly costs, builds the recovered reachability/backpointer map, highlights Huben Draknir's reachable empty cells and commits one logical left-click move. The native turn scheduler is still not implemented.
 
-CMake builds `Eustrath` and fetches SDL3_image / SDL3_mixer for external PNG and music resources; [the native workflow](.github/workflows/build-native.yml) produces Windows x64 and Linux x64 artifacts. See [docs/NATIVE_CLIENT.md](docs/NATIVE_CLIENT.md) for exact resource names, run commands, validation and limits.
+CMake builds `Eustrath` with SDL3_image for PNGs and native AAC-in-M4A decoding (Media Foundation on Windows, FFmpeg on Linux); BGM names come from each scenario's `#bgm` header and resolve to the original `Music_<id>.m4a` convention. [The native workflow](.github/workflows/build-native.yml) produces Windows x64 and Linux x64 artifacts. See [docs/NATIVE_CLIENT.md](docs/NATIVE_CLIENT.md) for exact resource names, run commands, validation and limits.
 
 This is a real native executable with Stage01 startup and one logical player move, but not yet a playable mission. The remaining work includes native turn scheduling, end-turn/NPC phase, subsequent scenario sections, combat, dialogue, original art/audio, save/load, Android and complete mission integration.
 
@@ -59,7 +59,7 @@ The old `tools/desktop_prototype.py` Tkinter app is retained as a research/debug
 
 ## Build the native desktop client
 
-CMake 3.21+ and a C++17 compiler are required. When no compatible packages are installed, CMake fetches SDL3 3.4.0, SDL3_image 3.2.4 and SDL3_mixer 3.2.0.
+CMake 3.21+ and a C++17 compiler are required. When no compatible packages are installed, CMake fetches SDL3 3.4.0 and SDL3_image 3.2.4. Linux additionally requires FFmpeg development packages; Windows uses Media Foundation.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
