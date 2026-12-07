@@ -148,3 +148,15 @@ The project-wide progress calculation and persistent handoff instructions live i
 - [x] Extract the complete static WeaponInfo dataset from ARMv7: Unit.initWeaponInfo: reads a 44-entry offset vector at VA 0x6b344 and 151 records of 0x40 bytes at VA 0x6d7a0, sliced by UnitInfo.unitId 0..42.
 - [x] Initialize Unit.numWeapons and Unit.ammo from those per-unit records, preserving current ammo across repeated UnitInfo resolution unless the native unitId changes.
 - [x] Generalize Unit.areaWeaponIndex / areaWeaponId / isAreaWeapon getters and Unit.usedWeapon: resource accounting to every extracted native table; keep generic event-area target generation / dispatcher integration open.
+
+
+## 2026-12-07 progress — native Map per-unit battle expectation
+
+Added the per-target scan in tools/ai_expectation.py from ARMv7 IMP Map.battleExpectationOfUnit:atPosition:moved: (0x9cfd). native_unit_is_enemy mirrors Unit.isEnemyUnit: / Pilot.isEnemy: using Pilot faction comparison, including the native nil-Pilot cases; Unit.faction and playerControlled are not substitutes. native_weapon_for_attack mirrors Unit.weaponForAttackAgainst:hasMoved:isCounter: (0x29469): ascending weapon scan, availability gate, area-weapon exclusion, native low-hit, lethal, and nonlethal good/excellent-accuracy decision tree, damage and energy preference. The counter weapon is selected with hasMoved=NO and isCounter=YES; the active weapon uses the method's moved argument and isCounter=NO.
+
+The per-unit evaluator temporarily sets the active Unit's candidate position, walks GameStage.liveUnits in order, chooses and scores each enemy counter before the active Unit's own weapon, applies the attackType combination (own; own/3-counter; own-counter/2; own-counter/10), keeps the first equal-scoring target and restores the original position in finally. Nine new tests cover faction semantics, area exclusion, good/excellent accuracy ranking, lethal/energy preference, attack/counter scoring, stable ties, no-target defaults and exception cleanup.
+
+Boundary: this completes the Map.battleExpectationOfUnit: leaf, not the outer Map.battleExpectation: path/candidate-cell scan. The returned numeric score is reconstructed; the remaining opaque 20-byte payload is not fabricated because it includes process-local native identity. The defensive PP9/PP10/PP12 helper still requires the outer Map expectation callback; the live runNonPlayerTurn defensive fallback is not yet end-to-end connected. Weighted project progress remains 36.3%.
+
+
+Weapon selection and availability both now use native Unit.energyConsumption: semantics: active PP14 removes EN cost for ordinary (non-area) weapons, but not area weapons. An additional availability test covers the PP14 discount at zero current EN. Missing weapon indexes remain `-1`; the per-unit scorer still records the first enemy with zero own/counter contribution rather than dropping the enemy candidate.

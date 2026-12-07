@@ -1,11 +1,16 @@
 from __future__ import annotations
 
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from tools.ai_expectation import (
     NativeBattleExpectation,
     try_activate_pp_for_better_expectation,
     evaluate_native_defensive_pp_sequence,
+    native_unit_is_enemy,
+    native_weapon_for_attack,
+    evaluate_native_battle_expectation_of_unit,
 )
 from tools.runtime_state import PilotState, Position, RuntimeState, UnitState
 from tools.pilot_info import resolve_pilot_info
@@ -348,6 +353,226 @@ class NativeDefensivePPSequenceTests(unittest.TestCase):
         self.assertEqual(report.activated_indices, ())
         self.assertEqual(pilot.pp_flags, (0,) * 15)
         self.assertEqual(pilot.temp_pp_flags, (0,) * 15)
+
+
+class NativeMapBattleExpectationLeafTests(unittest.TestCase):
+    def make_pair(self, *, attack_type=0):
+        state = RuntimeState()
+        active = UnitState(
+            name="Active", cell_position=Position(1, 1),
+            current_hp=100, current_energy=100, attack_type=attack_type,
+            num_weapons=3, pilot_name="OwnPilot",
+        )
+        target = UnitState(
+            name="Target", cell_position=Position(4, 1),
+            current_hp=50, current_energy=100, attack_type=0,
+            num_weapons=3, pilot_name="EnemyPilot",
+        )
+        state.units[active.name] = active
+        state.units[target.name] = target
+        state.pilots["OwnPilot"] = PilotState(name="OwnPilot", faction=0)
+        state.pilots["EnemyPilot"] = PilotState(name="EnemyPilot", faction=1)
+        state.stage.live_units[:] = ["Active", "Target"]
+        from tools.validate_maps import FieldTypeGrid
+        grid = FieldTypeGrid(path="test.fd", width=8, height=8, field_types=(0,) * 64)
+        return state, active, target, grid
+
+    def test_native_enemy_predicate_uses_pilot_faction_not_unit_flags(self):
+        state, active, target, _grid = self.make_pair()
+        active.player_controlled = False
+        target.player_controlled = False
+        self.assertTrue(native_unit_is_enemy(state, active.name, target.name))
+        state.pilots["EnemyPilot"].faction = 0
+        self.assertFalse(native_unit_is_enemy(state, active.name, target.name))
+        target.pilot_name = None
+        self.assertTrue(native_unit_is_enemy(state, active.name, target.name))
+        active.pilot_name = None
+        self.assertFalse(native_unit_is_enemy(state, active.name, target.name))
+
+    def test_weapon_selector_skips_area_entries_and_applies_good_accuracy_gate(self):
+        state, active, target, grid = self.make_pair()
+        calculations = {
+            0: SimpleNamespace(normal_damage=20, hit_chance=35),
+            1: SimpleNamespace(normal_damage=100, hit_chance=100),
+            2: SimpleNamespace(normal_damage=25, hit_chance=90),
+        }
+        energy = {0: 20, 2: 15}
+        with (
+            patch("tools.ai_expectation.unit_is_weapon_available", return_value=True),
+            patch("tools.ai_expectation.unit_is_area_weapon",
+                  side_effect=lambda _s, _u, i: SimpleNamespace(is_area_weapon=i == 1)),
+            patch("tools.ai_expectation.calculate_attack_with_weapon",
+                  side_effect=lambda _s, _u, _t, i, _g: calculations[i]) as calc,
+            patch("tools.ai_expectation.weapon_info_against_unit",
+                  side_effect=lambda _s, _u, _t, i: SimpleNamespace(energy_consumption=energy[i])),
+        ):
+            report = native_weapon_for_attack(
+                state, active.name, target.name, grid, moved=False, is_counter=False
+            )
+        self.assertEqual(report.weapon_index, 2)
+        self.assertEqual((report.normal_damage, report.hit_chance), (25, 90))
+        self.assertEqual([call.args[3] for call in calc.call_args_list], [0, 2])
+
+    def test_weapon_selector_lethal_choice_uses_excellent_accuracy_and_lower_energy(self):
+        state, active, target, grid = self.make_pair()
+        calculations = {
+            0: SimpleNamespace(normal_damage=20, hit_chance=98),
+            1: SimpleNamespace(normal_damage=60, hit_chance=95),
+            2: SimpleNamespace(normal_damage=60, hit_chance=92),
+        }
+        energy = {0: 20, 1: 10, 2: 5}
+        with (
+            patch("tools.ai_expectation.unit_is_weapon_available", return_value=True),
+            patch("tools.ai_expectation.unit_is_area_weapon",
+                  return_value=SimpleNamespace(is_area_weapon=False)),
+            patch("tools.ai_expectation.calculate_attack_with_weapon",
+                  side_effect=lambda _s, _u, _t, i, _g: calculations[i]),
+            patch("tools.ai_expectation.weapon_info_against_unit",
+                  side_effect=lambda _s, _u, _t, i: SimpleNamespace(energy_consumption=energy[i])),
+        ):
+            report = native_weapon_for_attack(
+                state, active.name, target.name, grid, moved=False, is_counter=False
+            )
+        self.assertEqual(report.weapon_index, 1)
+
+    def test_weapon_selector_prefers_accuracy_above_good_after_good_choice(self):
+        state, active, target, grid = self.make_pair()
+        calculations = {
+            0: SimpleNamespace(normal_damage=35, hit_chance=95),
+            1: SimpleNamespace(normal_damage=10, hit_chance=96),
+            2: SimpleNamespace(normal_damage=40, hit_chance=89),
+        }
+        energy = {0: 20, 1: 30, 2: 10}
+        with (
+            patch("tools.ai_expectation.unit_is_weapon_available", return_value=True),
+            patch("tools.ai_expectation.unit_is_area_weapon",
+                  return_value=SimpleNamespace(is_area_weapon=False)),
+            patch("tools.ai_expectation.calculate_attack_with_weapon",
+                  side_effect=lambda _s, _u, _t, i, _g: calculations[i]),
+            patch("tools.ai_expectation.weapon_info_against_unit",
+                  side_effect=lambda _s, _u, _t, i: SimpleNamespace(energy_consumption=energy[i])),
+        ):
+            report = native_weapon_for_attack(
+                state, active.name, target.name, grid, moved=False, is_counter=False
+            )
+        self.assertEqual(report.weapon_index, 0)
+
+    def test_weapon_selector_nonlethal_damage_gain_needs_good_accuracy_or_hit_gain(self):
+        state, active, target, grid = self.make_pair()
+        calculations = {
+            0: SimpleNamespace(normal_damage=20, hit_chance=95),
+            1: SimpleNamespace(normal_damage=35, hit_chance=90),
+            2: SimpleNamespace(normal_damage=40, hit_chance=89),
+        }
+        energy = {0: 20, 1: 10, 2: 5}
+        with (
+            patch("tools.ai_expectation.unit_is_weapon_available", return_value=True),
+            patch("tools.ai_expectation.unit_is_area_weapon",
+                  return_value=SimpleNamespace(is_area_weapon=False)),
+            patch("tools.ai_expectation.calculate_attack_with_weapon",
+                  side_effect=lambda _s, _u, _t, i, _g: calculations[i]),
+            patch("tools.ai_expectation.weapon_info_against_unit",
+                  side_effect=lambda _s, _u, _t, i: SimpleNamespace(energy_consumption=energy[i])),
+        ):
+            report = native_weapon_for_attack(
+                state, active.name, target.name, grid, moved=False, is_counter=False
+            )
+        self.assertEqual(report.weapon_index, 1)
+
+    def test_per_unit_expectation_combines_attack_and_counter_and_restores_position(self):
+        state, active, _target, grid = self.make_pair(attack_type=3)
+        ally = UnitState(name="Ally", cell_position=Position(2, 1), pilot_name="AllyPilot")
+        enemy2 = UnitState(name="Enemy2", cell_position=Position(5, 1), pilot_name="Enemy2Pilot")
+        state.units[ally.name] = ally
+        state.units[enemy2.name] = enemy2
+        state.pilots["AllyPilot"] = PilotState(name="AllyPilot", faction=0)
+        state.pilots["Enemy2Pilot"] = PilotState(name="Enemy2Pilot", faction=2)
+        state.stage.live_units[:] = ["Active", "Ally", "Target", "Enemy2"]
+
+        def choose(_state, attacker, defender, _grid, *, moved, is_counter):
+            self.assertEqual(moved, attacker == "Active")
+            self.assertEqual(is_counter, attacker != "Active")
+            index = 1 if attacker == "Target" else (2 if attacker == "Enemy2" else 0)
+            return SimpleNamespace(weapon_index=index)
+
+        def score(_state, attacker, defender, _index, _grid, *, is_counter):
+            values = {
+                ("Target", "Active"): 20.0,
+                ("Active", "Target"): 100.0,
+                ("Enemy2", "Active"): 10.0,
+                ("Active", "Enemy2"): 60.0,
+            }
+            return SimpleNamespace(score=values[(attacker, defender)])
+
+        with (
+            patch("tools.ai_expectation.native_weapon_for_attack", side_effect=choose),
+            patch("tools.ai_expectation.attack_expectation_with_weapon", side_effect=score),
+        ):
+            report = evaluate_native_battle_expectation_of_unit(
+                state, "Active", Position(3, 3), True, grid
+            )
+        self.assertEqual(report.expectation.score, 98.0)
+        self.assertEqual(report.opponent_unit_name, "Target")
+        self.assertEqual(report.selected_weapon_index, 0)
+        self.assertEqual(report.opponent_weapon_index, 1)
+        self.assertEqual(active.cell_position, Position(1, 1))
+
+    def test_per_unit_expectation_keeps_first_equal_target_and_defaults_without_enemy(self):
+        state, active, _target, grid = self.make_pair(attack_type=0)
+        second = UnitState(name="Second", cell_position=Position(6, 1), pilot_name="SecondPilot")
+        state.units[second.name] = second
+        state.pilots["SecondPilot"] = PilotState(name="SecondPilot", faction=2)
+        state.stage.live_units[:] = ["Active", "Target", "Second"]
+        with (
+            patch("tools.ai_expectation.native_weapon_for_attack",
+                  return_value=SimpleNamespace(weapon_index=0)),
+            patch("tools.ai_expectation.attack_expectation_with_weapon",
+                  return_value=SimpleNamespace(score=12.0)),
+        ):
+            report = evaluate_native_battle_expectation_of_unit(
+                state, "Active", Position(2, 2), True, grid
+            )
+        self.assertEqual(report.opponent_unit_name, "Target")
+        self.assertEqual(report.expectation.score, 12.0)
+        self.assertEqual(active.cell_position, Position(1, 1))
+
+        state.stage.live_units[:] = ["Active"]
+        empty = evaluate_native_battle_expectation_of_unit(
+            state, "Active", Position(2, 2), True, grid
+        )
+        self.assertEqual(empty.expectation.score, 0.0)
+        self.assertEqual(empty.selected_weapon_index, -1)
+        self.assertIsNone(empty.opponent_unit_name)
+        self.assertEqual(active.cell_position, Position(1, 1))
+
+    def test_per_unit_expectation_keeps_enemy_when_neither_side_has_a_weapon(self):
+        state, active, _target, grid = self.make_pair(attack_type=3)
+        with patch(
+            "tools.ai_expectation.native_weapon_for_attack",
+            return_value=SimpleNamespace(weapon_index=-1),
+        ), patch("tools.ai_expectation.attack_expectation_with_weapon") as score:
+            report = evaluate_native_battle_expectation_of_unit(
+                state, "Active", Position(2, 2), False, grid
+            )
+        score.assert_not_called()
+        self.assertEqual(report.expectation.score, 0.0)
+        self.assertEqual(report.opponent_unit_name, "Target")
+        self.assertEqual(report.selected_weapon_index, -1)
+        self.assertEqual(report.opponent_weapon_index, -1)
+        self.assertEqual(active.cell_position, Position(1, 1))
+
+    def test_per_unit_expectation_restores_position_when_evaluation_raises(self):
+        state, active, _target, grid = self.make_pair()
+        with patch(
+            "tools.ai_expectation.native_weapon_for_attack",
+            side_effect=RuntimeError("test failure"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "test failure"):
+                evaluate_native_battle_expectation_of_unit(
+                    state, "Active", Position(3, 3), False, grid
+                )
+        self.assertEqual(active.cell_position, Position(1, 1))
+
 
 
 if __name__ == "__main__":

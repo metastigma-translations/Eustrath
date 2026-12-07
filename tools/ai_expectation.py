@@ -14,6 +14,18 @@ import math
 import struct
 from typing import Callable
 
+from tools.combat_calculation import (
+    arch_thunder_manhattan_distance,
+    attack_expectation_with_weapon,
+    calculate_attack_with_weapon,
+    unit_attack_accuracy_thresholds,
+    weapon_info_against_unit,
+)
+from tools.combat_resources import unit_is_area_weapon, unit_is_weapon_available
+from tools.runtime_state import Position
+from tools.validate_maps import FieldTypeGrid
+from tools.unit_movement_stats import active_pp_level
+
 from tools.pilot_info import (
     PilotPPActivationReport,
     activate_pilot_pp,
@@ -335,4 +347,316 @@ def try_activate_pp_for_better_expectation(
         temporary_activation_cancelled=cancelled,
         expectation_improved=improved,
         pp_activation=activation,
+    )
+
+
+@dataclass(frozen=True)
+class NativeWeaponForAttack:
+    """Result of Unit.weaponForAttackAgainst:hasMoved:isCounter:."""
+
+    unit_name: str
+    target_unit_name: str
+    weapon_index: int
+    distance: int
+    moved: bool
+    is_counter: bool
+    normal_damage: int
+    hit_chance: int
+    energy_consumption: int
+
+
+@dataclass(frozen=True)
+class NativeBattleExpectationOfUnitReport:
+    """Semantic headless result of Map.battleExpectationOfUnit:atPosition:moved:.
+
+    The native return also contains an Objective-C Unit pointer. The report
+    keeps that target as a stable unit name rather than fabricating a process
+    address. The numeric score is exact; its opaque native payload is retained
+    as zero bytes until the process-pointer payload is represented separately.
+    """
+
+    unit_name: str
+    queried_position: Position
+    moved: bool
+    expectation: NativeBattleExpectation
+    selected_weapon_index: int
+    opponent_unit_name: str | None
+    opponent_weapon_index: int
+    own_attack_score: float
+    counter_attack_score: float
+
+
+def native_unit_is_enemy(
+    state: RuntimeState,
+    unit_name: str,
+    other_unit_name: str,
+) -> bool:
+    """Mirror Unit.isEnemyUnit: via Pilot.isEnemy: (ARMv7 IMPs 0xe4c1/0xc3b1).
+
+    A Unit without its own Pilot returns NO. Otherwise Pilot.isEnemy: treats
+    a missing opposing Pilot as an enemy and compares Pilot faction ivars.
+    Unit.faction and playerControlled are not inputs to this predicate.
+    """
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    if unit_name == other_unit_name:
+        return False
+    unit = state.units.get(unit_name)
+    other = state.units.get(other_unit_name)
+    if unit is None or other is None:
+        raise ValueError("both Units must be loaded")
+
+    if unit.pilot_name is None:
+        return False
+    pilot = state.pilots.get(unit.pilot_name)
+    if pilot is None:
+        raise ValueError(
+            f"unit {unit_name!r} references unloaded Pilot {unit.pilot_name!r}"
+        )
+    if other.pilot_name is None:
+        return True
+    other_pilot = state.pilots.get(other.pilot_name)
+    if other_pilot is None:
+        raise ValueError(
+            f"unit {other_unit_name!r} references unloaded Pilot {other.pilot_name!r}"
+        )
+    if (
+        isinstance(pilot.faction, bool)
+        or not isinstance(pilot.faction, int)
+        or isinstance(other_pilot.faction, bool)
+        or not isinstance(other_pilot.faction, int)
+    ):
+        raise ValueError("Pilot faction values are unresolved")
+    return pilot.faction != other_pilot.faction
+
+
+def native_weapon_for_attack(
+    state: RuntimeState,
+    unit_name: str,
+    target_unit_name: str,
+    field_grid: FieldTypeGrid,
+    *,
+    moved: bool,
+    is_counter: bool,
+) -> NativeWeaponForAttack:
+    """Mirror Unit.weaponForAttackAgainst:hasMoved:isCounter: (IMP 0x29469).
+
+    The native loop scans weapon indexes in ascending order, applies
+    isWeaponAvailable:distance:moved:isCounter:, excludes area entries, then
+    compares normal damage, hit chance, target HP, energy and the attacker's
+    good/excellent accuracy thresholds. Equal candidates keep the earlier
+    weapon. moved and is_counter are independent native arguments.
+    """
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    if type(moved) is not bool or type(is_counter) is not bool:
+        raise ValueError("moved and is_counter must be booleans")
+    if not isinstance(field_grid, FieldTypeGrid):
+        raise ValueError("field_grid must be a FieldTypeGrid")
+    unit = state.units.get(unit_name)
+    target = state.units.get(target_unit_name)
+    if unit is None or target is None:
+        raise ValueError("attacking and target Units must be loaded")
+    if unit.cell_position is None or target.cell_position is None:
+        raise ValueError("attacking and target Unit positions must be resolved")
+    target_hp = target.current_hp
+    if isinstance(target_hp, bool) or not isinstance(target_hp, int):
+        raise ValueError(f"target Unit {target_unit_name!r} HP is unresolved")
+    if (
+        isinstance(unit.num_weapons, bool)
+        or not isinstance(unit.num_weapons, int)
+        or unit.num_weapons < 0
+    ):
+        raise ValueError(f"Unit {unit_name!r} numWeapons is unresolved")
+    excellent, good, _poor = unit_attack_accuracy_thresholds(state, unit_name)
+    distance = arch_thunder_manhattan_distance(
+        unit.cell_position, target.cell_position
+    )
+
+    best_index = -1
+    best_damage = 0
+    best_hit = 0
+    best_energy = 0
+    for weapon_index in range(unit.num_weapons):
+        if not unit_is_weapon_available(
+            state,
+            unit_name,
+            weapon_index,
+            distance=distance,
+            moved=moved,
+            is_counter=is_counter,
+        ):
+            continue
+        if unit_is_area_weapon(state, unit_name, weapon_index).is_area_weapon:
+            continue
+
+        calculation = calculate_attack_with_weapon(
+            state, unit_name, target_unit_name, weapon_index, field_grid
+        )
+        energy = weapon_info_against_unit(
+            state, unit_name, target_unit_name, weapon_index
+        ).energy_consumption
+        if unit.pilot_name is not None and active_pp_level(
+            state, unit.pilot_name, 14
+        ) != 0:
+            energy = 0
+        candidate_damage = calculation.normal_damage
+        candidate_hit = calculation.hit_chance
+
+        replace = best_index < 0
+        if not replace:
+            if best_hit < good:
+                if best_hit < candidate_hit:
+                    replace = True
+            elif target_hp <= candidate_damage:
+                if candidate_hit >= excellent and best_energy > energy:
+                    replace = True
+                elif candidate_hit > best_hit:
+                    replace = True
+            elif target_hp > best_damage and best_damage < candidate_damage:
+                if candidate_hit >= good or best_hit < candidate_hit:
+                    replace = True
+
+        if replace:
+            best_index = weapon_index
+            best_damage = candidate_damage
+            best_hit = candidate_hit
+            best_energy = energy
+
+    return NativeWeaponForAttack(
+        unit_name=unit_name,
+        target_unit_name=target_unit_name,
+        weapon_index=best_index,
+        distance=distance,
+        moved=moved,
+        is_counter=is_counter,
+        normal_damage=best_damage,
+        hit_chance=best_hit,
+        energy_consumption=best_energy,
+    )
+
+
+def evaluate_native_battle_expectation_of_unit(
+    state: RuntimeState,
+    unit_name: str,
+    position: Position,
+    moved: bool,
+    field_grid: FieldTypeGrid,
+) -> NativeBattleExpectationOfUnitReport:
+    """Mirror Map.battleExpectationOfUnit:atPosition:moved: (IMP 0x9cfd).
+
+    The active Unit is temporarily moved to the candidate cell. The method
+    scans liveUnits in order, ignores itself and non-enemies, obtains each
+    enemy's counter weapon with hasMoved=NO/isCounter=YES, and scores that
+    counter. It then obtains the active Unit's weapon using the caller's moved
+    flag and isCounter=NO. The active Unit.attackType combines the two scores:
+    type 0/default: own; type 1: own/3-counter; type 2: own-counter/2;
+    type 3: own-counter/10. Strict greater-than preserves the first tie.
+    The original position is restored on all exits, including exceptions.
+    """
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    if not isinstance(position, Position):
+        raise ValueError("position must be a Position")
+    if type(moved) is not bool:
+        raise ValueError("moved must be a boolean")
+    if not isinstance(field_grid, FieldTypeGrid):
+        raise ValueError("field_grid must be a FieldTypeGrid")
+    unit = state.units.get(unit_name)
+    if unit is None:
+        raise ValueError(f"active Unit {unit_name!r} is not loaded")
+    original_position = unit.cell_position
+    if original_position is None:
+        raise ValueError(f"active Unit {unit_name!r} position is unresolved")
+    attack_type = unit.attack_type
+    if isinstance(attack_type, bool) or not isinstance(attack_type, int):
+        raise ValueError(f"active Unit {unit_name!r} attackType is unresolved")
+
+    best_score: float | None = None
+    best_weapon = -1
+    best_opponent: str | None = None
+    best_counter_weapon = -1
+    best_own_score = 0.0
+    best_counter_score = 0.0
+    try:
+        unit.cell_position = position
+        for other_name in tuple(state.stage.live_units):
+            if other_name == unit_name:
+                continue
+            if other_name not in state.units:
+                raise ValueError(f"live Unit {other_name!r} is not loaded")
+            if not native_unit_is_enemy(state, unit_name, other_name):
+                continue
+
+            counter = native_weapon_for_attack(
+                state,
+                other_name,
+                unit_name,
+                field_grid,
+                moved=False,
+                is_counter=True,
+            )
+            counter_score = 0.0
+            if counter.weapon_index >= 0:
+                counter_score = attack_expectation_with_weapon(
+                    state,
+                    other_name,
+                    unit_name,
+                    counter.weapon_index,
+                    field_grid,
+                    is_counter=True,
+                ).score
+
+            own = native_weapon_for_attack(
+                state,
+                unit_name,
+                other_name,
+                field_grid,
+                moved=moved,
+                is_counter=False,
+            )
+            own_score = 0.0
+            if own.weapon_index >= 0:
+                own_score = attack_expectation_with_weapon(
+                    state,
+                    unit_name,
+                    other_name,
+                    own.weapon_index,
+                    field_grid,
+                    is_counter=False,
+                ).score
+
+            if attack_type == 3:
+                score = own_score - counter_score / 10.0
+            elif attack_type == 2:
+                score = own_score - counter_score * 0.5
+            elif attack_type == 1:
+                score = own_score / 3.0 - counter_score
+            else:
+                score = own_score
+
+            if best_score is None or score > best_score:
+                best_score = score
+                best_weapon = own.weapon_index
+                best_opponent = other_name
+                best_counter_weapon = counter.weapon_index
+                best_own_score = own_score
+                best_counter_score = counter_score
+    finally:
+        unit.cell_position = original_position
+
+    expectation = NativeBattleExpectation(
+        score=0.0 if best_score is None else best_score,
+        opaque_tail=bytes(20),
+    )
+    return NativeBattleExpectationOfUnitReport(
+        unit_name=unit_name,
+        queried_position=position,
+        moved=moved,
+        expectation=expectation,
+        selected_weapon_index=best_weapon,
+        opponent_unit_name=best_opponent,
+        opponent_weapon_index=best_counter_weapon,
+        own_attack_score=best_own_score,
+        counter_attack_score=best_counter_score,
     )

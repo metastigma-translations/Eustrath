@@ -110,6 +110,34 @@ class WeaponResourceTests(unittest.TestCase):
             use_weapon_resources(state, unit.name, 0)
 
 
+
+    def test_weapon_availability_uses_pp14_zero_energy_discount(self):
+        state, unit = self.make_state(energy=0)
+        pilot = state.pilots[unit.pilot_name]
+        weapon = OPTIMUS_TIANERX_WEAPONS[4]
+        self.assertNotEqual(weapon.pp14_energy_discount_marker, 0)
+        pilot.will_power = 220
+        distance = weapon.values[1]
+
+        # Without PP14, zero EN is below the weapon's normal cost.
+        self.assertFalse(unit_is_weapon_available(
+            state, unit.name, 4,
+            distance=distance, moved=False, is_counter=False,
+        ))
+
+        # The temporary or permanent PP14 flag makes Unit.energyConsumption:
+        # return zero for this ordinary weapon, so availability succeeds.
+        levels = [0] * 15
+        flags = [0] * 15
+        levels[14] = 1
+        flags[14] = 1
+        pilot.pp_levels = tuple(levels)
+        pilot.pp_flags = tuple(flags)
+        self.assertTrue(unit_is_weapon_available(
+            state, unit.name, 4,
+            distance=distance, moved=False, is_counter=False,
+        ))
+
     def test_area_weapon_available_uses_will_energy_ammo_and_range(self):
         state, unit = self.make_state(ammo=(-1, -1, -1, -1, -1, 2))
         pilot = state.pilots[unit.pilot_name]

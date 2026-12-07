@@ -197,7 +197,12 @@ def unit_is_weapon_available(
     current_energy = unit.current_energy
     if isinstance(current_energy, bool) or not isinstance(current_energy, int):
         raise ValueError(f"unit {unit_name!r} current energy is unresolved")
-    if current_energy < weapon.energy_consumption:
+    energy_requirement = weapon.energy_consumption
+    if unit.pilot_name is not None:
+        pp14 = active_pp_level(state, unit.pilot_name, 14)
+        if pp14 != 0 and weapon.pp14_energy_discount_marker != 0:
+            energy_requirement = 0
+    if current_energy < energy_requirement:
         return False
 
     current_will = 0
