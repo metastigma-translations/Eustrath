@@ -22,6 +22,7 @@ if(NOT TARGET SDL3::SDL3 AND EUSTRATH_FETCH_SDL3)
     set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
     set(SDL_DISABLE_INSTALL ON CACHE BOOL "" FORCE)
     set(SDL_X11 ON CACHE BOOL "" FORCE)
+    set(SDL_X11_XTEST OFF CACHE BOOL "" FORCE)
     set(SDL_WAYLAND OFF CACHE BOOL "" FORCE)
     set(SDL_DBUS OFF CACHE BOOL "" FORCE)
     set(SDL_ALSA ON CACHE BOOL "" FORCE)
@@ -35,6 +36,13 @@ if(NOT TARGET SDL3::SDL3 AND EUSTRATH_FETCH_SDL3)
         GIT_SHALLOW TRUE
     )
     FetchContent_MakeAvailable(SDL3)
+    # FetchContent adds SDL3 as a subdirectory. Its local alias targets are not
+    # visible to sibling FetchContent projects, so import SDL3's generated
+    # build-tree package to expose SDL3::Headers and SDL3::SDL3 globally.
+    find_package(SDL3 3.4.0 CONFIG REQUIRED
+        PATHS "${sdl3_BINARY_DIR}"
+        NO_DEFAULT_PATH
+    )
 endif()
 
 if(NOT TARGET SDL3::SDL3)
