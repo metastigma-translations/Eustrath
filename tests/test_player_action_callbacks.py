@@ -551,7 +551,7 @@ class FocusedPlayerActionCallbackTests(unittest.TestCase):
         active = UnitState(
             name="Tianerx",
             unit_info_name="Tianerx Optimus",
-            pilot_name="Player Pilot",
+            pilot_name="Tiana",
             cell_position=Position(10, 10),
             current_energy=1000,
             min_hp=0,
@@ -561,7 +561,7 @@ class FocusedPlayerActionCallbackTests(unittest.TestCase):
         active.current_energy = 1000
         active.ammo = tuple(-1 for _ in range(active.num_weapons or 0))
         pilot = PilotState(
-            name="Player Pilot",
+            name="Tiana",
             ability=PilotAbility(
                 offense_power=50,
                 defense_power=50,
@@ -583,6 +583,9 @@ class FocusedPlayerActionCallbackTests(unittest.TestCase):
             pp_flags=(0,) * 15,
             unit_name=active.name,
         )
+        resolve_pilot_info(pilot)
+        pilot.faction = 0
+        pilot.kill_count = 0
         state.units[active.name] = active
         state.pilots[pilot.name] = pilot
         active.current_hp = calculate_max_hp(state, active.name)
