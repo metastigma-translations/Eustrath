@@ -1,13 +1,6 @@
 name: Build native Eustrath client
 
 on:
-  push:
-    paths:
-      - "CMakeLists.txt"
-      - "native/**"
-      - ".github/workflows/build-native.yml"
-      - "docs/NATIVE_CLIENT.md"
-      - "README.md"
   pull_request:
     paths:
       - "CMakeLists.txt"

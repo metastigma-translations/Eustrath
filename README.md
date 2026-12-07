@@ -47,9 +47,13 @@ Against the supplied Stage01 opening section, the setup pass processes all 37 co
 
 ### Native desktop executable
 
-The production desktop client is a native **C++17 + SDL3** application. The native loader decrypts the original `.isn` file with the recovered DES behavior, parses the header and matching `.fd` map, and executes the verified Stage01 section-1 startup subset: `#join`, `#mount`, `#set`, `#appear`, `#ignite` (request), `#when`, and `#endchat`. It constructs the actual eight Unit instances and nine Pilot instances (including four distinct Scout pilots), applies recovered positions, factions, level-derived HP/EN, Will, action gauge, AI attributes and Fire Jewel storage, and registers six events. The SDL3 window displays the map and diagnostic faction markers, with selected Unit/Pilot statistics. CMake builds `Eustrath`; [the native workflow](.github/workflows/build-native.yml) targets Windows x64 and Linux x64. See [docs/NATIVE_CLIENT.md](docs/NATIVE_CLIENT.md) for commands and current limits.
+The production desktop client is a native **C++17 + SDL3** application. The loader decrypts the original `.isn`, parses the matching `.fd` map, and executes the verified Stage01 section-1 startup subset: `#join`, `#mount`, `#set`, `#appear`, `#ignite` (request), `#when`, and `#endchat`. It creates the actual 8 Unit instances and 9 Pilot instances, including separate records for the four Scout mounts, and applies the recovered positions, factions, level-derived HP/EN, Will, action gauge, AI attributes, and stored Fire Jewel.
 
-This is a real native executable source milestone, but not yet a playable mission. Unit instantiation and the opening Stage01 setup subset are present; subsequent scenario sections, the turn loop, player movement commands, AI execution in the live SDL client, combat, dialogue, original art/audio, save/load, Android and full mission integration remain outstanding.
+The native field map resolves all 37 original terrain types and Walk/Hover/Fly costs. The C++ movement layer ports the native reachability expansion, occupied-cell cost, tie ordering and backpointer path. In the SDL window, the first player-controlled Unit in Stage01's appearance list is Huben Draknir: empty reachable cells are highlighted, the selected cell reports remaining mobility, and a left click commits one logical move while leaving its route outlined. The current client does **not** yet run the native turn scheduler; this is a single first-player movement slice, not a full turn loop.
+
+CMake builds `Eustrath`; [the native workflow](.github/workflows/build-native.yml) produces Windows x64 and Linux x64 artifacts. See [docs/NATIVE_CLIENT.md](docs/NATIVE_CLIENT.md) for exact run commands, validation and limits.
+
+This is a real native executable with Stage01 startup and one logical player move, but not yet a playable mission. The remaining work includes native turn scheduling, end-turn/NPC phase, subsequent scenario sections, combat, dialogue, original art/audio, save/load, Android and complete mission integration.
 
 The old `tools/desktop_prototype.py` Tkinter app is retained as a research/debugging adapter only. It is not the shipping client; see [docs/DESKTOP_PROTOTYPE.md](docs/DESKTOP_PROTOTYPE.md).
 
@@ -75,7 +79,7 @@ Run on Linux:
 ./Eustrath --scenario /path/to/Stage01.isn --map /path/to/Stage01.fd
 ```
 
-This first native client loads the Stage01 opening state; it is not yet a complete playable mission. Windows/Linux CI artifacts are configured in `.github/workflows/build-native.yml`, but the current GitHub Actions attempts have failed before job startup, so packaged binary output remains unverified.
+The first native client is not yet a complete playable mission. The GitHub Actions build for commit `b1c8daa9f2803267a2a1f577d0ef7c6cd0fd8fcf` completed successfully on both Windows x64 and Linux x64, including CMake build, CTest, install and artifact upload. The generated packages are linked from the current PR's Actions artifacts.
 
 ## Run analysis tools
 
@@ -109,7 +113,7 @@ The headless CLI accepts decoded UTF-8 scenario text. Its JSON summary omits dia
 2. Structural parser, command registry, and initial runtime data model — in place as a first pass.
 3. Headless setup, verified conditionals, event collectors, native kill-event order, and the supported event flush/actions — implemented as a limited evidence-backed subset.
 4. Deterministic simulation of one early mission — not yet achieved.
-5. Windows/Linux native client — the first C++17/SDL3 map-inspection shell and cross-platform CMake/CI path are now present; native gameplay, original assets, audio, save/load and full input/UI integration remain.
+5. Windows/Linux native client — C++17/SDL3 Stage01 loader, 37 terrain types, native mobility/reachability, first logical Huben move, CMake and CI artifacts are present; native turn scheduler, remaining gameplay, original assets, audio and save/load remain.
 6. Android platform adapter reusing the same core.
 
 See `docs/NATIVE_CLIENT.md`, `docs/DESKTOP_PROTOTYPE.md`, `docs/PROJECT_STATUS.md`, `docs/SOURCE_MATERIALS.md`, `docs/PORTABILITY_AUDIT.md`, `docs/SCENARIO_FORMAT.md`, `docs/SCRIPT_SEMANTICS.md`, `docs/HEADLESS_RUNTIME.md`, and `docs/ROADMAP.md`.

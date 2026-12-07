@@ -119,7 +119,7 @@ void testStage01FromExternalFiles(const char* scenarioPath,const char* mapPath) 
     require(stage.liveUnits.front()=="PyroKnight"&&stage.liveUnits.back()=="Huben Draknir",
             "native appear order mismatch");
     require(eustrath::firstPlayerControlledUnit(stage)=="Huben Draknir",
-            "opening scheduler player Unit mismatch");
+            "Stage01 first player-controlled Unit mismatch");
     require(eustrath::calculateNativeUnitMobility(stage,"Huben Draknir")==6 &&
             eustrath::calculateNativeMovementType(stage,"Huben Draknir")==0,
             "Huben native movement stats mismatch");
