@@ -1150,18 +1150,18 @@ def execute_player_maybe_do_battle(state: RuntimeState) -> PlayerMaybeDoBattleRe
         raise ValueError("maybeDoBattle has no preceding engageBattle callback")
     if scheduled.get("maybe_do_battle_executed") is True:
         raise ValueError("maybeDoBattle callback was already executed")
-    scheduled["maybe_do_battle_executed"] = True
     if state.stage.battle is not None:
         raise ValueError("maybeDoBattle must run before finishedProvoking creates Battle")
 
     active_name, _active = _active_unit(state)
     opponent_name = state.stage.opponent_unit
+    if opponent_name is not None and opponent_name not in state.units:
+        raise ValueError(f"GameStage.opponentUnit {opponent_name!r} is not loaded")
+    scheduled["maybe_do_battle_executed"] = True
     selectors = ["-[FieldMapScreen endUserTurn]"]
     _step(state, "maybeDoBattle", selectors[-1])
     did_attack_before = state.stage.did_attack
     if opponent_name is not None:
-        if opponent_name not in state.units:
-            raise ValueError(f"GameStage.opponentUnit {opponent_name!r} is not loaded")
         selectors.extend((
             "-[GameStage setDidAttack:]",
             "-[GameStage removeFlag:]",
