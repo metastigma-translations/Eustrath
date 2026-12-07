@@ -15,6 +15,34 @@
 #include <string_view>
 #include <system_error>
 #include <vector>
+#include <cstring>
+#include <cstdint>
+#include <limits>
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
+#include <wrl/client.h>
+#elif defined(__linux__)
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
+#include <libavutil/channel_layout.h>
+#include <libavutil/error.h>
+#include <libavutil/mathematics.h>
+#include <libavutil/samplefmt.h>
+#include <libswresample/swresample.h>
+}
+#else
+#error "Original Eustrath M4A playback is implemented for Windows and Linux"
+#endif
 
 namespace eustrath {
 namespace {
@@ -229,26 +257,212 @@ std::string htmlToPlainText(const std::string& html) {
     return output;
 }
 
-std::optional<std::filesystem::path> findMusicFile(std::string_view theme) {
-    std::vector<std::string> stems;
-    if (theme == "Stage01") {
-        stems = {"Stage01", "stage01", "BGM_Stage01", "bgm_stage01", "Stage_01", "stage_01", "BGM", "bgm"};
-    } else {
-        stems = {"Title", "title", "Menu", "menu", "BGM_Title", "bgm_title", "BGM", "bgm"};
+
+constexpr int kMusicSampleRate = 44100;
+constexpr int kMusicChannels = 2;
+constexpr int kMusicBytesPerFrame = 4;
+
+bool isSafeBgmIdentifier(std::string_view name) noexcept {
+    if (name.empty()) return false;
+    for (const unsigned char ch : name) {
+        if (!((ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z') ||
+              (ch >= 'a' && ch <= 'z') || ch == '_' || ch == '-')) return false;
     }
+    return true;
+}
 
-    static const std::array<std::string_view, 6> extensions{{
-        ".ogg", ".mp3", ".flac", ".wav", ".aiff", ".aif"
-    }};
-
-    for (const auto& stem : stems) {
-        for (const auto extension : extensions) {
-            if (auto path = findResourceFile(stem + std::string(extension))) {
-                return path;
+bool decodeOriginalM4a(
+    const std::filesystem::path& path,
+    std::vector<std::uint8_t>& pcm,
+    std::string& error) noexcept {
+    pcm.clear();
+    error.clear();
+    try {
+#if defined(_WIN32)
+        using Microsoft::WRL::ComPtr;
+        struct MFSession {
+            bool comInitialized = false;
+            bool mfStarted = false;
+            ~MFSession() {
+                if (mfStarted) MFShutdown();
+                if (comInitialized) CoUninitialize();
             }
+        } session;
+        const HRESULT coResult = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        if (SUCCEEDED(coResult)) session.comInitialized = true;
+        else if (coResult != RPC_E_CHANGED_MODE) {
+            error = "CoInitializeEx failed (HRESULT " + std::to_string(static_cast<unsigned long>(coResult)) + ")";
+            return false;
         }
-    }
-    return std::nullopt;
+        HRESULT hr = MFStartup(MF_VERSION, MFSTARTUP_FULL);
+        if (FAILED(hr)) {
+            error = "MFStartup failed (HRESULT " + std::to_string(static_cast<unsigned long>(hr)) + ")";
+            return false;
+        }
+        session.mfStarted = true;
+        const std::string utf8Path = path.u8string();
+        if (utf8Path.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+            error = "M4A path is too long"; return false;
+        }
+        const int chars = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+            utf8Path.data(), static_cast<int>(utf8Path.size()), nullptr, 0);
+        if (chars <= 0) { error = "cannot convert M4A path from UTF-8"; return false; }
+        std::wstring widePath(static_cast<std::size_t>(chars), L'\0');
+        if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8Path.data(),
+            static_cast<int>(utf8Path.size()), widePath.data(), chars) != chars) {
+            error = "cannot convert M4A path to UTF-16"; return false;
+        }
+        ComPtr<IMFSourceReader> reader;
+        hr = MFCreateSourceReaderFromURL(widePath.c_str(), nullptr, reader.GetAddressOf());
+        if (FAILED(hr)) {
+            error = "Media Foundation cannot open " + utf8Path +
+                " (HRESULT " + std::to_string(static_cast<unsigned long>(hr)) + ")";
+            return false;
+        }
+        hr = reader->SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS, FALSE);
+        if (SUCCEEDED(hr)) hr = reader->SetStreamSelection(MF_SOURCE_READER_FIRST_AUDIO_STREAM, TRUE);
+        if (FAILED(hr)) { error = "Media Foundation cannot select M4A audio stream"; return false; }
+
+        ComPtr<IMFMediaType> type;
+        hr = MFCreateMediaType(type.GetAddressOf());
+        if (SUCCEEDED(hr)) hr = type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+        if (SUCCEEDED(hr)) hr = type->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM);
+        if (SUCCEEDED(hr)) hr = type->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, kMusicChannels);
+        if (SUCCEEDED(hr)) hr = type->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, kMusicSampleRate);
+        if (SUCCEEDED(hr)) hr = type->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+        if (SUCCEEDED(hr)) hr = type->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, kMusicBytesPerFrame);
+        if (SUCCEEDED(hr)) hr = type->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, kMusicSampleRate*kMusicBytesPerFrame);
+        if (SUCCEEDED(hr)) hr = reader->SetCurrentMediaType(MF_SOURCE_READER_FIRST_AUDIO_STREAM,nullptr,type.Get());
+        if (FAILED(hr)) { error = "Media Foundation cannot negotiate 44.1 kHz stereo PCM"; return false; }
+
+        for (;;) {
+            DWORD streamIndex=0, flags=0; LONGLONG timestamp=0;
+            ComPtr<IMFSample> sample;
+            hr=reader->ReadSample(MF_SOURCE_READER_FIRST_AUDIO_STREAM,0,&streamIndex,&flags,&timestamp,sample.GetAddressOf());
+            if (FAILED(hr)) { error="Media Foundation failed while decoding M4A"; return false; }
+            if (sample) {
+                ComPtr<IMFMediaBuffer> buffer;
+                hr=sample->ConvertToContiguousBuffer(buffer.GetAddressOf());
+                if (FAILED(hr)) { error="Media Foundation cannot access decoded PCM"; return false; }
+                BYTE* data=nullptr; DWORD maxLength=0, currentLength=0;
+                hr=buffer->Lock(&data,&maxLength,&currentLength);
+                if (FAILED(hr)) { error="Media Foundation cannot lock decoded PCM"; return false; }
+                try { pcm.insert(pcm.end(),data,data+currentLength); }
+                catch (...) { buffer->Unlock(); throw; }
+                buffer->Unlock();
+            }
+            if ((flags & MF_SOURCE_READERF_ENDOFSTREAM)!=0) break;
+        }
+        if (pcm.empty() || pcm.size()%kMusicBytesPerFrame!=0) {
+            error="M4A decoder returned no complete stereo PCM frames"; pcm.clear(); return false;
+        }
+        return true;
+#elif defined(__linux__)
+        struct FFmpegState {
+            AVFormatContext* format=nullptr; AVCodecContext* decoder=nullptr;
+            AVPacket* packet=nullptr; AVFrame* frame=nullptr; SwrContext* swr=nullptr;
+            ~FFmpegState() {
+                swr_free(&swr); av_frame_free(&frame); av_packet_free(&packet);
+                avcodec_free_context(&decoder); if(format) avformat_close_input(&format);
+            }
+        } state;
+        auto fferr=[](int code) {
+            char buffer[AV_ERROR_MAX_STRING_SIZE]{}; av_strerror(code,buffer,sizeof(buffer));
+            return std::string(buffer);
+        };
+        const std::string filename=path.string();
+        int rc=avformat_open_input(&state.format,filename.c_str(),nullptr,nullptr);
+        if(rc<0) { error="FFmpeg cannot open "+filename+": "+fferr(rc); return false; }
+        rc=avformat_find_stream_info(state.format,nullptr);
+        if(rc<0) { error="FFmpeg cannot read M4A stream information: "+fferr(rc); return false; }
+        const AVCodec* codec=nullptr;
+        const int audioStream=av_find_best_stream(state.format,AVMEDIA_TYPE_AUDIO,-1,-1,&codec,0);
+        if(audioStream<0 || !codec) { error="M4A has no decodable audio stream"; return false; }
+        state.decoder=avcodec_alloc_context3(codec);
+        if(!state.decoder) { error="FFmpeg cannot allocate AAC decoder context"; return false; }
+        rc=avcodec_parameters_to_context(state.decoder,state.format->streams[audioStream]->codecpar);
+        if(rc<0) { error="FFmpeg cannot read AAC stream parameters: "+fferr(rc); return false; }
+        rc=avcodec_open2(state.decoder,codec,nullptr);
+        if(rc<0) { error="FFmpeg cannot initialise AAC decoder: "+fferr(rc); return false; }
+        if(state.decoder->sample_rate<=0 || state.decoder->ch_layout.nb_channels<=0) {
+            error="AAC stream has invalid sample-rate/channel metadata"; return false;
+        }
+        AVChannelLayout inputLayout{},outputLayout{};
+        if(av_channel_layout_copy(&inputLayout,&state.decoder->ch_layout)<0) {
+            error="FFmpeg cannot copy AAC channel layout"; return false;
+        }
+        av_channel_layout_default(&outputLayout,kMusicChannels);
+        rc=swr_alloc_set_opts2(&state.swr,&outputLayout,AV_SAMPLE_FMT_S16,kMusicSampleRate,
+            &inputLayout,state.decoder->sample_fmt,state.decoder->sample_rate,0,nullptr);
+        av_channel_layout_uninit(&inputLayout); av_channel_layout_uninit(&outputLayout);
+        if(rc<0 || !state.swr) { error="FFmpeg cannot create M4A PCM resampler"; return false; }
+        rc=swr_init(state.swr);
+        if(rc<0) { error="FFmpeg cannot initialise M4A resampler: "+fferr(rc); return false; }
+        state.packet=av_packet_alloc(); state.frame=av_frame_alloc();
+        if(!state.packet || !state.frame) { error="FFmpeg cannot allocate decode buffers"; return false; }
+
+        auto convertFrame=[&]() -> bool {
+            const auto delay=swr_get_delay(state.swr,state.decoder->sample_rate);
+            const auto capacity64=av_rescale_rnd(delay+state.frame->nb_samples,kMusicSampleRate,
+                state.decoder->sample_rate,AV_ROUND_UP);
+            if(capacity64<=0) return true;
+            if(capacity64>std::numeric_limits<int>::max()/kMusicBytesPerFrame) {
+                error="decoded M4A frame too large"; return false;
+            }
+            const int capacity=static_cast<int>(capacity64);
+            std::vector<std::uint8_t> converted(static_cast<std::size_t>(capacity)*kMusicBytesPerFrame);
+            std::uint8_t* outPlanes[]={converted.data()};
+            rc=swr_convert(state.swr,outPlanes,capacity,
+                const_cast<const std::uint8_t**>(state.frame->extended_data),state.frame->nb_samples);
+            if(rc<0) { error="FFmpeg resample error: "+fferr(rc); return false; }
+            const auto bytes=static_cast<std::size_t>(rc)*kMusicBytesPerFrame;
+            pcm.insert(pcm.end(),converted.begin(),converted.begin()+bytes);
+            return true;
+        };
+        auto receiveFrames=[&]() -> bool {
+            for(;;) {
+                rc=avcodec_receive_frame(state.decoder,state.frame);
+                if(rc==AVERROR(EAGAIN)||rc==AVERROR_EOF) return true;
+                if(rc<0) { error="AAC decode error: "+fferr(rc); return false; }
+                const bool ok=convertFrame(); av_frame_unref(state.frame);
+                if(!ok) return false;
+            }
+        };
+        while((rc=av_read_frame(state.format,state.packet))>=0) {
+            if(state.packet->stream_index==audioStream) {
+                rc=avcodec_send_packet(state.decoder,state.packet);
+                if(rc<0) { av_packet_unref(state.packet); error="AAC packet rejected: "+fferr(rc); return false; }
+                if(!receiveFrames()) { av_packet_unref(state.packet); return false; }
+            }
+            av_packet_unref(state.packet);
+        }
+        if(rc!=AVERROR_EOF) { error="M4A read failed: "+fferr(rc); return false; }
+        rc=avcodec_send_packet(state.decoder,nullptr);
+        if(rc<0 && rc!=AVERROR_EOF) { error="AAC decoder flush failed: "+fferr(rc); return false; }
+        if(!receiveFrames()) return false;
+        for(;;) {
+            const auto delay=swr_get_delay(state.swr,state.decoder->sample_rate);
+            const auto capacity64=av_rescale_rnd(delay,kMusicSampleRate,state.decoder->sample_rate,AV_ROUND_UP);
+            if(capacity64<=0) break;
+            if(capacity64>std::numeric_limits<int>::max()/kMusicBytesPerFrame) {
+                error="M4A resampler tail too large"; return false;
+            }
+            const int capacity=static_cast<int>(capacity64);
+            std::vector<std::uint8_t> converted(static_cast<std::size_t>(capacity)*kMusicBytesPerFrame);
+            std::uint8_t* outPlanes[]={converted.data()};
+            rc=swr_convert(state.swr,outPlanes,capacity,nullptr,0);
+            if(rc<0) { error="M4A resampler flush failed: "+fferr(rc); return false; }
+            if(rc==0) break;
+            const auto bytes=static_cast<std::size_t>(rc)*kMusicBytesPerFrame;
+            pcm.insert(pcm.end(),converted.begin(),converted.begin()+bytes);
+        }
+        if(pcm.empty() || pcm.size()%kMusicBytesPerFrame!=0) {
+            error="FFmpeg returned no complete stereo PCM frames"; pcm.clear(); return false;
+        }
+        return true;
+#endif
+    } catch(const std::exception& e) { error=e.what(); pcm.clear(); return false; }
+    catch(...) { error="unknown M4A decoder failure"; pcm.clear(); return false; }
 }
 
 } // namespace
@@ -308,115 +522,93 @@ void MenuAssets::destroy() noexcept {
     textures_.clear();
 }
 
-MusicPlayer::~MusicPlayer() {
-    shutdown();
-}
+MusicPlayer::~MusicPlayer() { shutdown(); }
 
 void MusicPlayer::initialize() noexcept {
-    if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
-        std::cerr << "Audio disabled: " << SDL_GetError() << "\n";
-        return;
+    if(!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+        std::cerr<<"Audio disabled: "<<SDL_GetError()<<"\n"; return;
     }
-    audioSubsystemInitialized_ = true;
+    audioSubsystemInitialized_=true;
+    SDL_AudioSpec spec{};
+    spec.format=SDL_AUDIO_S16; spec.channels=kMusicChannels; spec.freq=kMusicSampleRate;
+    stream_=SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,&spec,
+        &MusicPlayer::provideAudio,this);
+    if(!stream_) { std::cerr<<"Audio output unavailable: "<<SDL_GetError()<<"\n"; return; }
+    if(!SDL_ResumeAudioStreamDevice(stream_))
+        std::cerr<<"Cannot start audio output: "<<SDL_GetError()<<"\n";
+}
 
-    if (!MIX_Init()) {
-        std::cerr << "SDL_mixer initialization failed: " << SDL_GetError() << "\n";
-        return;
-    }
-    mixerInitialized_ = true;
+void SDLCALL MusicPlayer::provideAudio(
+    void* userdata,SDL_AudioStream* stream,int additionalAmount,int totalAmount) {
+    (void)totalAmount;
+    auto* player=static_cast<MusicPlayer*>(userdata);
+    if(!player||additionalAmount<=0) return;
+    try {
+        std::vector<std::uint8_t> chunk(static_cast<std::size_t>(additionalAmount),0);
+        if(!player->pcm_.empty()) {
+            std::size_t written=0;
+            while(written<chunk.size()) {
+                const std::size_t available=player->pcm_.size()-player->pcmOffset_;
+                const std::size_t count=std::min(available,chunk.size()-written);
+                std::memcpy(chunk.data()+written,player->pcm_.data()+player->pcmOffset_,count);
+                written+=count; player->pcmOffset_+=count;
+                if(player->pcmOffset_>=player->pcm_.size()) player->pcmOffset_=0;
+            }
+        }
+        if(!SDL_PutAudioStreamData(stream,chunk.data(),additionalAmount))
+            SDL_Log("M4A callback could not submit PCM: %s",SDL_GetError());
+    } catch(...) { SDL_Log("M4A callback could not allocate PCM buffer"); }
+}
 
-    mixer_ = MIX_CreateMixerDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, nullptr);
-    if (!mixer_) {
-        std::cerr << "Audio output unavailable: " << SDL_GetError() << "\n";
-        return;
-    }
-
-    track_ = MIX_CreateTrack(mixer_);
-    if (!track_) {
-        std::cerr << "Music track creation failed: " << SDL_GetError() << "\n";
+void MusicPlayer::stop() noexcept {
+    currentBgmId_.clear();
+    if(!stream_) { pcm_.clear(); pcmOffset_=0; return; }
+    SDL_PauseAudioStreamDevice(stream_);
+    if(SDL_LockAudioStream(stream_)) {
+        pcm_.clear(); pcmOffset_=0; SDL_ClearAudioStream(stream_);
+        SDL_UnlockAudioStream(stream_);
     }
 }
 
-void MusicPlayer::switchTheme(std::string_view theme) noexcept {
-    if (theme == currentTheme_) {
-        return;
+void MusicPlayer::playBgmName(std::string_view name) noexcept {
+    if(name.empty()) { stop(); return; }
+    if(name==currentBgmId_) return;
+    if(!isSafeBgmIdentifier(name)) {
+        std::cerr<<"Refusing invalid scenario #bgm identifier\n"; stop(); return;
     }
-    currentTheme_.assign(theme);
-
-    if (!mixer_ || !track_) {
-        return;
+    if(!stream_) return;
+    const std::string resourceName="Music_"+std::string(name)+".m4a";
+    const auto path=findResourceFile(resourceName);
+    if(!path) {
+        std::cerr<<"Original BGM resource not found: "<<resourceName<<"\n"; stop(); return;
     }
-
-    const auto path = findMusicFile(theme);
-    if (!path) {
-        MIX_StopTrack(track_, 0);
-        if (currentAudio_) {
-            MIX_DestroyAudio(currentAudio_);
-            currentAudio_ = nullptr;
-        }
-        std::cout << "No optional music file found for theme " << theme << "\n";
-        return;
+    std::vector<std::uint8_t> decoded;
+    std::string error;
+    if(!decodeOriginalM4a(*path,decoded,error)) {
+        std::cerr<<"Cannot decode original BGM "<<path->string()<<": "<<error<<"\n";
+        stop(); return;
     }
-
-    MIX_Audio* nextAudio = MIX_LoadAudio(mixer_, path->string().c_str(), false);
-    if (!nextAudio) {
-        std::cerr << "Music load failed for " << path->string()
-                  << ": " << SDL_GetError() << "\n";
-        MIX_StopTrack(track_, 0);
-        if (currentAudio_) {
-            MIX_DestroyAudio(currentAudio_);
-            currentAudio_ = nullptr;
-        }
-        return;
+    SDL_PauseAudioStreamDevice(stream_);
+    if(!SDL_LockAudioStream(stream_)) {
+        std::cerr<<"Cannot lock audio stream: "<<SDL_GetError()<<"\n"; return;
     }
-
-    MIX_StopTrack(track_, 0);
-    if (!MIX_SetTrackAudio(track_, nextAudio)) {
-        std::cerr << "Cannot assign music track: " << SDL_GetError() << "\n";
-        MIX_DestroyAudio(nextAudio);
-        return;
-    }
-
-    if (currentAudio_) {
-        MIX_DestroyAudio(currentAudio_);
-    }
-    currentAudio_ = nextAudio;
-
-    if (!MIX_PlayTrack(track_, 0)) {
-        std::cerr << "Music playback failed: " << SDL_GetError() << "\n";
-        return;
-    }
-    if (!MIX_SetTrackLoops(track_, -1)) {
-        std::cerr << "Music loop setup failed: " << SDL_GetError() << "\n";
-    }
-    std::cout << "Playing " << theme << " music: " << path->string() << "\n";
+    pcm_.swap(decoded); pcmOffset_=0; SDL_ClearAudioStream(stream_);
+    currentBgmId_.assign(name);
+    SDL_UnlockAudioStream(stream_);
+    if(!SDL_ResumeAudioStreamDevice(stream_))
+        std::cerr<<"Cannot resume original BGM: "<<SDL_GetError()<<"\n";
+    else
+        std::cout<<"Playing original BGM "<<resourceName<<" ("<<pcm_.size()<<" PCM bytes)\n";
 }
 
 void MusicPlayer::shutdown() noexcept {
-    if (track_) {
-        MIX_StopTrack(track_, 0);
-        MIX_DestroyTrack(track_);
-        track_ = nullptr;
+    stop();
+    if(stream_) { SDL_DestroyAudioStream(stream_); stream_=nullptr; }
+    if(audioSubsystemInitialized_) {
+        SDL_QuitSubSystem(SDL_INIT_AUDIO); audioSubsystemInitialized_=false;
     }
-    if (currentAudio_) {
-        MIX_DestroyAudio(currentAudio_);
-        currentAudio_ = nullptr;
-    }
-    if (mixer_) {
-        MIX_DestroyMixer(mixer_);
-        mixer_ = nullptr;
-    }
-    if (mixerInitialized_) {
-        MIX_Quit();
-        mixerInitialized_ = false;
-    }
-    if (audioSubsystemInitialized_) {
-        SDL_QuitSubSystem(SDL_INIT_AUDIO);
-        audioSubsystemInitialized_ = false;
-    }
-    currentTheme_.clear();
+    pcm_.clear(); pcmOffset_=0;
 }
-
 std::vector<std::u32string> loadOpeningTextAsset() {
     const auto path = findResourceFile("Opening.txt");
     if (!path) {
