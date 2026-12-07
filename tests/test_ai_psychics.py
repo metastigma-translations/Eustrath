@@ -583,5 +583,186 @@ class NativeAIAimTests(AIPsychicsTestCase):
 
 
 
+class NativeAIEludeFortifyTests(AIPsychicsTestCase):
+    @staticmethod
+    def calculation(*, damage: int, hit: int) -> AttackCalculation:
+        return AttackCalculation(
+            attacker_unit_name="Defender",
+            defender_unit_name="Tianerx",
+            weapon_index=0,
+            counter_weapon=-1,
+            normal_damage=damage,
+            critical_damage=damage * 5 // 4,
+            hit_chance=hit,
+            native_word_0x0c=damage,
+            native_word_0x10=damage * 5 // 4,
+            effective_barrier=0,
+            weapon_flag_0x3c=0,
+        )
+
+    @staticmethod
+    def field_grid() -> FieldTypeGrid:
+        return FieldTypeGrid("<elude-fortify>", 2, 1, (1, 1))
+
+    def enable_elude_fortify(
+        self,
+        pilot: PilotState,
+        *,
+        pp1: int = 2,
+        pp3: int = 3,
+    ) -> None:
+        levels = [0] * 15
+        levels[1] = pp1
+        levels[3] = pp3
+        pilot.pp_levels = tuple(levels)
+        pilot.pp_flags = (0,) * 15
+        pilot.temp_pp_flags = (0,) * 15
+        pilot.will_power = 160
+        pilot.is_doom_pilot = False
+
+    def test_elude_fortify_returns_before_calculation_when_neither_pp_is_learned(self):
+        state, active, opponent, pilot, _other = self.make_state()
+        pilot.pp_levels = (0,) * 15
+        with patch("tools.ai_psychics.calculate_attack_with_weapon") as calculate:
+            report = evaluate_native_ai_use_elude_and_fortify_against_unit(
+                state, active.name, opponent.name, 1, self.field_grid()
+            )
+        calculate.assert_not_called()
+        self.assertEqual(report.branch, "no_elude_or_fortify")
+        self.assertEqual(report.selected_pp_indices, ())
+        self.assertEqual(pilot.pp_flags, (0,) * 15)
+        self.assertEqual(pilot.temp_pp_flags, (0,) * 15)
+
+    def test_doom_pilot_can_select_elude_and_fortify_together(self):
+        state, active, opponent, pilot, _other = self.make_state()
+        self.enable_elude_fortify(pilot)
+        pilot.is_doom_pilot = True
+        active.current_hp = 900
+        baseline = self.calculation(damage=500, hit=80)
+        pp1_candidate = self.calculation(damage=500, hit=60)
+        pp3_candidate = self.calculation(damage=400, hit=80)
+        with patch(
+            "tools.ai_psychics.calculate_attack_with_weapon",
+            side_effect=(baseline, pp1_candidate, pp3_candidate),
+        ) as calculate:
+            report = evaluate_native_ai_use_elude_and_fortify_against_unit(
+                state, active.name, opponent.name, 1, self.field_grid()
+            )
+        self.assertEqual(calculate.call_count, 3)
+        self.assertEqual(report.selected_pp_indices, (1, 3))
+        self.assertTrue(report.pp1_probe_cancelled)
+        self.assertTrue(report.pp3_probe_cancelled)
+        self.assertEqual(report.final_activation_results, ((1, True), (3, True)))
+        self.assertEqual(pilot.pp_flags[1], 1)
+        self.assertEqual(pilot.pp_flags[3], 1)
+        self.assertEqual(pilot.temp_pp_flags[1], 1)
+        self.assertEqual(pilot.temp_pp_flags[3], 1)
+        self.assertEqual(pilot.will_power, 160)
+
+    def test_attack_type3_fortify_uses_strict_residual_hp_and_current_hp_half(self):
+        state, active, opponent, pilot, _other = self.make_state(attack_type=3)
+        active.attack_type = 3
+        self.enable_elude_fortify(pilot, pp1=1, pp3=2)
+        active.current_hp = 800
+        baseline = self.calculation(damage=500, hit=60)
+        pp1_candidate = self.calculation(damage=500, hit=50)
+        pp3_candidate = self.calculation(damage=400, hit=60)
+        with (
+            patch("tools.ai_psychics.calculate_attack_with_weapon",
+                  side_effect=(baseline, pp1_candidate, pp3_candidate)),
+            patch("tools.ai_psychics.calculate_max_hp", return_value=1000),
+        ):
+            boundary = evaluate_native_ai_use_elude_and_fortify_against_unit(
+                state, active.name, opponent.name, 1, self.field_grid()
+            )
+        # 800 - 500 == 300, exactly 30% of maxHP; native comparison is strict.
+        self.assertEqual(boundary.selected_pp_indices, ())
+
+        active.current_hp = 801
+        baseline = self.calculation(damage=501, hit=60)
+        pp1_candidate = self.calculation(damage=501, hit=50)
+        pp3_candidate = self.calculation(damage=400, hit=60)
+        with (
+            patch("tools.ai_psychics.calculate_attack_with_weapon",
+                  side_effect=(baseline, pp1_candidate, pp3_candidate)),
+            patch("tools.ai_psychics.calculate_max_hp", return_value=1000),
+        ):
+            accepted = evaluate_native_ai_use_elude_and_fortify_against_unit(
+                state, active.name, opponent.name, 1, self.field_grid()
+            )
+        self.assertEqual(accepted.selected_pp_indices, (3,))
+        self.assertTrue(accepted.final_activation_results[0][1])
+
+    def test_attack_type2_uses_two_thirds_max_hp_and_pp_level_tiebreak(self):
+        state, active, opponent, pilot, _other = self.make_state(attack_type=2)
+        active.attack_type = 2
+        self.enable_elude_fortify(pilot, pp1=2, pp3=3)
+        active.current_hp = 900
+        pilot.will_power = unit_will_requirement(state, active.name) + 10
+        # Both PP candidates are eligible: PP1 cuts hit chance by 30;
+        # PP3 lowers damage. The higher learned PP level chooses Fortify.
+        baseline = self.calculation(damage=700, hit=90)
+        pp1_candidate = self.calculation(damage=700, hit=60)
+        pp3_candidate = self.calculation(damage=600, hit=90)
+        with (
+            patch("tools.ai_psychics.calculate_attack_with_weapon",
+                  side_effect=(baseline, pp1_candidate, pp3_candidate)),
+            patch("tools.ai_psychics.calculate_max_hp", return_value=1000),
+        ):
+            fortify = evaluate_native_ai_use_elude_and_fortify_against_unit(
+                state, active.name, opponent.name, 1, self.field_grid()
+            )
+        self.assertEqual(fortify.selected_pp_indices, (3,))
+
+        self.enable_elude_fortify(pilot, pp1=3, pp3=3)
+        pilot.will_power = unit_will_requirement(state, active.name) + 10
+        with (
+            patch("tools.ai_psychics.calculate_attack_with_weapon",
+                  side_effect=(baseline, pp1_candidate, pp3_candidate)),
+            patch("tools.ai_psychics.calculate_max_hp", return_value=1000),
+        ):
+            elude = evaluate_native_ai_use_elude_and_fortify_against_unit(
+                state, active.name, opponent.name, 1, self.field_grid()
+            )
+        self.assertEqual(elude.selected_pp_indices, (1,))
+
+    def test_attack_type1_uses_max_hp_half_residual_and_current_hp_third(self):
+        state, active, opponent, pilot, _other = self.make_state(attack_type=1)
+        active.attack_type = 1
+        self.enable_elude_fortify(pilot, pp1=1, pp3=2)
+        active.current_hp = 700
+        baseline = self.calculation(damage=400, hit=30)
+        pp1_candidate = self.calculation(damage=400, hit=30)
+        pp3_candidate = self.calculation(damage=300, hit=30)
+        # 1000 - 400 = 600, not below maxHP/2: decline.
+        with (
+            patch("tools.ai_psychics.calculate_attack_with_weapon",
+                  side_effect=(baseline, pp1_candidate, pp3_candidate)),
+            patch("tools.ai_psychics.calculate_max_hp", return_value=1000),
+        ):
+            declined = evaluate_native_ai_use_elude_and_fortify_against_unit(
+                state, active.name, opponent.name, 1, self.field_grid()
+            )
+        self.assertEqual(declined.selected_pp_indices, ())
+
+        # 700 - 501 = 199 (<500), with damage >= currentHP/3.
+        active.current_hp = 700
+        baseline = self.calculation(damage=501, hit=30)
+        pp1_candidate = self.calculation(damage=501, hit=30)
+        pp3_candidate = self.calculation(damage=400, hit=30)
+        with (
+            patch("tools.ai_psychics.calculate_attack_with_weapon",
+                  side_effect=(baseline, pp1_candidate, pp3_candidate)),
+            patch("tools.ai_psychics.calculate_max_hp", return_value=1000),
+        ):
+            accepted = evaluate_native_ai_use_elude_and_fortify_against_unit(
+                state, active.name, opponent.name, 1, self.field_grid()
+            )
+        self.assertEqual(accepted.selected_pp_indices, (3,))
+
+
+
+
+
 if __name__ == "__main__":
     unittest.main()

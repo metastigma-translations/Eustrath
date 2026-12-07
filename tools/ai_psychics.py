@@ -1011,14 +1011,14 @@ def evaluate_native_ai_use_elude_and_fortify_against_unit(
                     will_margin > 9
                     and baseline_hit > 59
                     and residual_hp < (maximum_hp * 3) // 10
-                    and baseline_damage >= (current_hp + 1) // 2
+                    and baseline_damage >= current_hp // 2
                 )
             elif attack_type == 2:
                 if (
                     will_margin > 4
                     and baseline_hit > 49
-                    and residual_hp < (maximum_hp * 2) // 5
-                    and baseline_damage >= (maximum_hp * 2) // 5
+                    and residual_hp < (maximum_hp * 2) // 3
+                    and baseline_damage >= (maximum_hp * 2) // 3
                     and baseline_damage >= current_hp // 3
                 ):
                     fortify_policy_reached = True
@@ -1027,7 +1027,7 @@ def evaluate_native_ai_use_elude_and_fortify_against_unit(
                 fortify_policy_reached = (
                     will_margin > 0
                     and baseline_hit > 29
-                    and residual_hp < (current_hp + 1) // 2
+                    and residual_hp < maximum_hp // 2
                     and baseline_damage >= current_hp // 3
                 )
 
