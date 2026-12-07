@@ -46,10 +46,10 @@ class ScenarioSemanticsTests(unittest.TestCase):
 
     def test_missed_and_killed_events_link_to_verified_native_collectors(self):
         doc = parse_scenario(
-            "<begin 1>\\n"
-            "#when $unit(A) missed $unit(B), go 2\\n"
-            "#when $unit(A) killed $unit(B), go 3\\n"
-            "<end 1>\\n"
+            "<begin 1>\n"
+            "#when $unit(A) missed $unit(B), go 2\n"
+            "#when $unit(A) killed $unit(B), go 3\n"
+            "<end 1>\n"
         )
         triggers = [
             command.event_trigger
@@ -69,10 +69,10 @@ class ScenarioSemanticsTests(unittest.TestCase):
 
     def test_recovery_bundle_predicate_typos_are_not_aliased_to_native_handlers(self):
         doc = parse_scenario(
-            "<begin 1>\\n"
-            "#when $unit(any-enemy) foughtwithdb $unit(Yudenthile), go 2\\n"
-            "#when $unit(any-ally) isdestoryed, go 18\\n"
-            "<end 1>\\n"
+            "<begin 1>\n"
+            "#when $unit(any-enemy) foughtwithdb $unit(Yudenthile), go 2\n"
+            "#when $unit(any-ally) isdestoryed, go 18\n"
+            "<end 1>\n"
         )
         triggers = [
             command.event_trigger
