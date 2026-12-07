@@ -919,3 +919,21 @@ Added the first half of Map.moveAsMovePattern: (ARMv7 IMP 0xabed). The headless 
 The MovePattern switch now has a pure target-selection leaf for patterns 0–4: pattern 0 scans Map.unitList enemies and retains the first nearest Manhattan target; pattern 1 chooses the enemy cell with greatest remaining cellMobility; pattern 2 uses targetUnit.cellPosition; pattern 3 uses targetPos; pattern 4 scans targetRegion in X-major/Y-minor order for the highest remaining cellMobility. Strict comparisons preserve native first-tie behavior. Pattern 5 selects no target. The post-PP report can include this target selection when its original .fd field grid is supplied or can be loaded from map_directory.
 
 Boundary: target selection is reconstructed, but the second Map.moveAsMovePattern: phase (placeAllUnits, approach-cell selection, backpointer/queue path, final Map.moveUnit:toCell:) remains open. The post-PP headless handoff records the selected target without pretending the Unit has moved.
+
+
+## 2026-12-07 progress — native MovePattern approach routing
+
+Completed the second phase of `Map.moveAsMovePattern:` (ARMv7 IMP `0xabed`) in `tools/ai_move_pattern.py` and connected it to `HeadlessScenarioRuntime.execute_non_player_turn_post_pp_action(...)`.
+
+The native phases use two distinct mobility buffers and they must not be conflated:
+
+1. The first map is rooted at the active Unit's original cell and uses `Unit.aiMobility + 0x2710`. It remains the actor-rooted reachability map.
+2. After target selection, the method builds a second map rooted at the selected target with the fixed `0x26ac` mobility argument. Its `cellMobility` is retained temporarily for approach scoring and its `scratchPad` backpointers are retained for the later movement call. The original actor-rooted `cellMobility` buffer is restored on the Map.
+3. `Map.placeAllUnits` marks every current `Map.unitList` position. The active Unit's original cell is cleared and passed to `PointQueue.addPoint:`.
+4. The FIFO queue examines neighbours in right, down, left, up order. An occupied neighbour is enqueued only if its actor-rooted `cellMobility` is strictly greater than `0x2710`; its `unitPlaced` byte is cleared at enqueue time.
+5. Every popped cell with a cleared placement byte competes by target-rooted `cellMobility`. Higher remaining mobility wins. Equal scores use the native `abs(abs(dx) - abs(dy))` tie metric relative to the original actor cell; strict comparisons preserve the first complete tie.
+6. If the selected point equals the actor's original cell, the native method returns without waiting or invoking `Map.moveUnit:toCell:`. Otherwise it requests the native wait, hides the focus and calls `Map.moveUnit:toCell:`. The latter rebuilds enemy-only placement, resolves an empty cell with `emptyCellNearCell:`, and consumes the retained backpointer grid.
+
+The headless route report exposes the queue order, selected approach point, requested cell, enemy-safe resolved destination and backpointer waypoints. The post-PP runtime now connects this report to `Map.moveUnit:toCell:`, records the wait/focus/movement requests and applies the resolved logical waypoints to `Unit.cellPosition`. Rendering and movement animation remain external requests; the headless runtime does not claim to render the game.
+
+Regression coverage now includes an isolated target with no occupied route, an occupied ally/enemy chain, enemy-safe destination resolution, first-tie behaviour in target selection, the no-move-at-origin branch, and the post-PP runtime handoff. Paired validation on the updated branch is tracked by the CI workflow for this commit.
