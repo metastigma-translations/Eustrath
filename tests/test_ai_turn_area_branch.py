@@ -869,6 +869,9 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
         )
         attacker.current_hp = calculate_max_hp(runtime.state, attacker.name)
         enemy = targets[0]
+        # Keep the selected attack in the native nonlethal caller-gate branch
+        # so the conditional Elude/Fortify leaf is actually invoked.
+        enemy.current_hp = 100000
 
         mobility_map = MobilityMap(
             width=21,
