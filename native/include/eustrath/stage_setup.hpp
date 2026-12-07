@@ -32,12 +32,19 @@ struct UnitInstance {
     int currentHp = 0;
     int currentEnergy = 0;
     int actionGauge = 0;
+    int baseMobility = 0;
+    int mobilityUpgrade = 0;
+    int equippedMobilityIncrement = 0;
+    int pilotActiveMobilityPP = 0;
+    int baseMovementType = 0;
+    int equippedMovementTypeIncrement = 0;
     int faction = 1;
     int attackPreference = 0;
     int movePattern = 0;
     std::optional<CellPosition> position;
     std::optional<std::string> pilotName;
     std::optional<std::string> bossUnitName;
+    std::optional<int> movementTypeAsBoss;
     std::optional<std::string> storedItemName;
     std::optional<int> storedItemId;
     bool visible = false;
@@ -52,6 +59,9 @@ struct OpeningStage {
     std::vector<std::string> effectRequests;
     std::size_t commandCount = 0;
     std::size_t chatMarkers = 0;
+    bool playerDidMove = false;
+    std::string lastMovedUnit;
+    std::vector<CellPosition> lastMovementPath;
 };
 
 OpeningStage loadOpeningStage(const std::string& scenarioText);

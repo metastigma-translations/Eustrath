@@ -208,6 +208,7 @@ void applyMount(OpeningStage& stage, const std::string& unitName, const std::str
     UnitInstance unit;
     unit.name = unitName; unit.modelName = info.modelName; unit.unitInfoId = info.unitId;
     unit.baseMaxHp = info.maxHp; unit.baseMaxEnergy = info.maxEnergy;
+    unit.baseMobility = info.mobility; unit.baseMovementType = info.movementType;
     unit.maxHp = info.maxHp + pilot.level * ((info.unitId == 15 || info.unitId > 28) ? 30 : 10);
     unit.maxEnergy = info.maxEnergy + pilot.level;
     unit.currentHp = unit.maxHp; unit.currentEnergy = unit.maxEnergy;
@@ -242,6 +243,8 @@ void applyUnitAttribute(OpeningStage& stage, UnitInstance& unit,
         } else if (pilot->pilotId != 9 && pilot->pilotId != 33) {
             pilot->currentWill = std::clamp(pilot->currentWill + change, 20, 180);
         }
+    } else if (attribute == "mobility") {
+        unit.mobilityUpgrade = std::max(0, unit.mobilityUpgrade + integerValue(value, attribute));
     } else if (attribute == "attackpreference") {
         const auto mode = lower(value);
         if (mode == "passive") unit.attackPreference = 0;
@@ -258,8 +261,14 @@ void applyUnitAttribute(OpeningStage& stage, UnitInstance& unit,
         else if (mode == "nomovement" || mode == "stayuntil") unit.movePattern = 5;
         else throw std::runtime_error("unsupported movepattern value: " + value);
     } else if (attribute == "bossunit") {
-        if (!findUnit(stage, value)) throw std::runtime_error("bossunit references missing Unit: " + value);
+        const auto* boss = findUnit(stage, value);
+        if (!boss) throw std::runtime_error("bossunit references missing Unit: " + value);
         unit.bossUnitName = value;
+        const int bossMovementType = boss->movementTypeAsBoss.value_or(
+            std::max(boss->baseMovementType, boss->equippedMovementTypeIncrement));
+        const int ownMovementType = std::max(
+            unit.baseMovementType, unit.equippedMovementTypeIncrement);
+        if (bossMovementType > ownMovementType) unit.movementTypeAsBoss = bossMovementType;
     } else {
         throw std::runtime_error("unsupported Stage01 startup Unit attribute: " + attribute);
     }

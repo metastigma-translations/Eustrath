@@ -42,6 +42,7 @@ endif()
 add_library(eustrath_core
     native/src/des.cpp
     native/src/field_map.cpp
+    native/src/mobility.cpp
     native/src/scenario.cpp
     native/src/stage_setup.cpp
 )

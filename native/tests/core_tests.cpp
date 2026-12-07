@@ -1,5 +1,6 @@
 #include "eustrath/des.hpp"
 #include "eustrath/field_map.hpp"
+#include "eustrath/mobility.hpp"
 #include "eustrath/scenario.hpp"
 #include "eustrath/stage_setup.hpp"
 
@@ -29,6 +30,10 @@ void testFieldMap() {
     const auto map=eustrath::parseFieldMap("pl rd --\nwd hl ff\n");
     require(map.width==3&&map.height==2,".fd dimensions wrong");
     require(map.at(0,0)=="pl"&&map.at(2,0)=="--",".fd tile order wrong");
+    require(map.typeAt(0,0)==1&&eustrath::nativeMovementCost(map.typeAt(0,0),0)==1,
+            "native fieldType / Walk cost lookup wrong");
+    require(eustrath::nativeMovementCost(eustrath::nativeFieldTypeForCode("cf"),2)==1,
+            "native Fly cost for Cliff wrong");
     bool rejected=false;try{(void)eustrath::parseFieldMap("pl rd\nwd\n");}
     catch(const std::runtime_error&){rejected=true;}
     require(rejected,"ragged .fd map was not rejected");
@@ -67,9 +72,29 @@ void testOpeningStageSetup() {
     const auto* scout2=eustrath::findPilot(stage,"Scout#2");
     require(scout&&scout2&&scout->pilotId==32&&scout2->pilotId==32,"Scout instances not distinct");
 }
+
+void testNativeMobilityMapAndBackpointerPath() {
+    const auto map=eustrath::parseFieldMap("pl pl pl\npl pl pl\n");
+    const auto placed=eustrath::buildUnitPlacementGrid(3,2,{{0,0}});
+    const auto mobility=eustrath::buildNativeMobilityMap(map,{0,0},2,0,placed);
+    require(mobility.cellMobility==std::vector<std::int32_t>({3,2,1,2,1,0}),
+            "native mobility scores or queue tie order changed");
+    const auto path=eustrath::reconstructNativeBackpointerPath(
+        mobility.backpointers,3,2,{0,0},{1,1});
+    require(path==std::vector<eustrath::CellPosition>({{0,1},{1,1}}),
+            "native backpointer path order changed");
+
+    const auto blocked=eustrath::buildUnitPlacementGrid(2,1,{{1,0}});
+    const auto blockedMap=eustrath::parseFieldMap("pl pl\n");
+    require(!eustrath::buildNativeMobilityMap(blockedMap,{0,0},4,0,blocked).canReach({1,0}),
+            "occupied cell must use the native 36-point cost");
+    require(eustrath::buildNativeMobilityMap(blockedMap,{0,0},36,0,blocked).canReach({1,0}),
+            "occupied cell cost 36 boundary changed");
+}
+
 void testStage01FromExternalFiles(const char* scenarioPath,const char* mapPath) {
     const auto text=eustrath::loadScenarioText(scenarioPath);
-    const auto stage=eustrath::loadOpeningStage(text);
+    auto stage=eustrath::loadOpeningStage(text);
     const auto map=eustrath::parseFieldMap(eustrath::readTextFile(mapPath));
     require(map.width==30&&map.height==30,"original Stage01 map dimensions changed");
     require(stage.title=="An Encounter"&&stage.mapData=="Stage01","Stage01 header mismatch");
@@ -90,6 +115,34 @@ void testStage01FromExternalFiles(const char* scenarioPath,const char* mapPath) 
     require(scout&&scout->maxHp==1640&&scout->currentHp==1400,"Scout mechanical HP rule mismatch");
     require(stage.liveUnits.front()=="PyroKnight"&&stage.liveUnits.back()=="Huben Draknir",
             "native appear order mismatch");
+    require(eustrath::firstPlayerControlledUnit(stage)=="Huben Draknir",
+            "opening scheduler player Unit mismatch");
+    require(eustrath::calculateNativeUnitMobility(stage,"Huben Draknir")==6 &&
+            eustrath::calculateNativeMovementType(stage,"Huben Draknir")==0,
+            "Huben native movement stats mismatch");
+    require(eustrath::calculateNativeUnitMobility(stage,"Scout-1")==7 &&
+            eustrath::calculateNativeMovementType(stage,"Scout-1")==2,
+            "Scout boss mobility delegation / movement type mismatch");
+    auto movement=eustrath::buildUnitMobilityMap(stage,map,"Huben Draknir");
+    eustrath::CellPosition destination{-1,-1};
+    for(int y=0;y<static_cast<int>(map.height)&&destination.x<0;++y) {
+        for(int x=0;x<static_cast<int>(map.width);++x) {
+            if(!movement.canReach({x,y}) || (x==11&&y==22)) continue;
+            if(!eustrath::findUnitAt(stage,x,y)) { destination={x,y}; break; }
+        }
+    }
+    require(destination.x>=0,"Stage01 has no reachable empty cell for Huben");
+    const auto route=eustrath::executeNativePlayerMove(stage,"Huben Draknir",movement,destination);
+    require(!route.empty()&&stage.playerDidMove&&stage.lastMovedUnit=="Huben Draknir",
+            "native player move did not commit the reconstructed route");
+    const auto* moved=eustrath::findUnitAt(stage,destination.x,destination.y);
+    require(moved&&moved->name=="Huben Draknir","native player move did not update Unit position");
+    bool secondMoveRejected=false;
+    try { (void)eustrath::executeNativePlayerMove(stage,"Huben Draknir",movement,{11,22}); }
+    catch(const std::runtime_error&) { secondMoveRejected=true; }
+    require(secondMoveRejected,"second movement action was not gated");
+    std::cout<<"Original Stage01 mobility/move passed: Huben mobility 6, route steps "
+             <<route.size()<<", destination ("<<destination.x<<","<<destination.y<<")\n";
     std::cout<<"Original Stage01 setup passed: "<<stage.units.size()<<" Units, "
              <<stage.pilots.size()<<" Pilots, "<<stage.eventDescriptors.size()
              <<" events, map "<<map.width<<"x"<<map.height<<"\n";
@@ -101,6 +154,7 @@ int main(int argc,char** argv) {
         testFieldMap();
         testScenarioSectionOne();
         testOpeningStageSetup();
+        testNativeMobilityMapAndBackpointerPath();
         if(argc==3)testStage01FromExternalFiles(argv[1],argv[2]);
         else if(argc!=1)throw std::runtime_error("usage: core_tests [Stage01.isn|Stage01.txt Stage01.fd]");
         std::cout<<"Eustrath native core tests passed\n";
