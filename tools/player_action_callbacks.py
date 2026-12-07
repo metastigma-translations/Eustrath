@@ -859,6 +859,11 @@ def select_focused_battle_weapon(
     if not usable:
         raise ValueError(f"BattleSetupController weapon {weapon_index} is not usable")
     state.stage.active_weapon = weapon_index
+    if setup.get("ally_unit") == active_name:
+        setup["ally_weapon_index"] = weapon_index
+    elif setup.get("enemy_unit") == active_name:
+        setup["enemy_weapon_index"] = weapon_index
+    setup["active_weapon_index"] = weapon_index
     _step(
         state, "selectWeapon:", selectors[4],
         native_effect_applied=True,
@@ -904,6 +909,13 @@ def execute_battle_setup_command_engage(
     active_name, _active = _active_unit(state)
     if state.stage.battle is not None:
         raise ValueError("commandEngage cannot start when a Battle already exists")
+    if any(
+        event.get("type") == "native_player_battle_engage_scheduled"
+        and event.get("active_unit") == active_name
+        and event.get("enemy_unit") == state.stage.opponent_unit
+        for event in state.scene_events
+    ):
+        raise ValueError("commandEngage was already issued for this BattleSetupController")
     ally_name = str(setup["ally_unit"])
     enemy_name = str(setup["enemy_unit"])
     ally_weapon = setup["ally_weapon_index"]
@@ -1136,6 +1148,9 @@ def execute_player_maybe_do_battle(state: RuntimeState) -> PlayerMaybeDoBattleRe
     ), None)
     if scheduled is None or scheduled.get("maybe_do_battle_scheduled") is not True:
         raise ValueError("maybeDoBattle has no preceding engageBattle callback")
+    if scheduled.get("maybe_do_battle_executed") is True:
+        raise ValueError("maybeDoBattle callback was already executed")
+    scheduled["maybe_do_battle_executed"] = True
     if state.stage.battle is not None:
         raise ValueError("maybeDoBattle must run before finishedProvoking creates Battle")
 
