@@ -510,3 +510,10 @@ At this earlier player-attack checkpoint, the remaining blockers were selected `
 - [x] Remove stale-Battle rejection from the processProvoking and enterBattle adapters. Native processProvoking does not inspect/clear GameStage.battle; native enterBattle allocates a new Battle and overwrites that property. Add a regression for the old-object/new-object transition.
 - [x] Extend the opt-in original Stage01 combat test through the first post-Swordsman-kill NPC response. Defender takes the targetless MovePattern path, has no opponent after the entry reset, emits no new provoking request, and finishes its turn.
 - Boundary: this verifies one post-kill NPC response only. Remaining enemy turns, further player decisions/combat, later Stage01 sections, and a verified mission win/loss are still open. No weighted progress increase is claimed for this state-consistency fix.
+
+
+### 2026-12-07 checkpoint — next player Battle may replace retained GameStage.battle
+
+- [x] Verify BattleSetupController.beginWithStage:attacker:, commandEngage, engageBattle and GameStage.maybeDoBattle against ARMv7: none checks GameStage.battle. Remove the corresponding headless non-nil-Battle guards from the player setup / engage / maybeDoBattle callbacks.
+- [x] Add a regression that begins player BattleSetup with a previous BattleState still stored, keeps that object through processProvoking, and proves enterBattle replaces it with a fresh Battle for the current selected opponent.
+- Boundary: this fixes stale-Battle lifetime state only. It adds no new weapon selection, damage formula or mission outcome and does not increase weighted progress.
