@@ -1154,3 +1154,18 @@ Original input SHA-256 values remain:
 - `Stage01.fd`: `42bbd0bfe17421c2fcd41da76e5adcf676b36a61db8aeb8fbe75753f91eaced4`.
 
 This verifies Stage01 opening setup, initial terrain mobility and the two startup event paths. It is not a complete win/lose mission replay and does not change weighted project progress (36.3% overall / Stage 2 61.3%).
+
+
+## 2026-12-07 — startPlayerTurn player-facing UI handoff
+
+Added `tools/player_turn_handoff.py` as the first callable continuation after `prepare_active_unit_turn()` selects `startPlayerTurn`. The original ARMv7 `GameStage.startPlayerTurn` method (IMP `0x17f75` / Thumb `0x17f74`) sends the confirmed top-level sequence: `+[DarkTouch darkTouch]` → `-[DarkTouch takeSnapshot]` → `-[FieldMapScreen beginUserTurn]` → `-[FieldMapScreen turnStarted]` → `-[FieldMapScreen focusAndActivateActiveUnit]`.
+
+`FieldMapScreen.beginUserTurn` expands into `MapUiController.beginUserTurn`, `showFieldInfo`, `showUnitInfo`, `resumeUserInteraction`, and the `DarkTouch.tutorialPanel` / `TutorialPanel.maybeShowTutorial:` request using `fieldTutorialName`. `turnStarted` resets `TurnResultPanel`, calls `focusActiveUnit`, then sends the ordered `GameStage.liveUnits` list to `ActiveUnitList.setActiveUnitList:`. Each `focusActiveUnit` call sends `setFocusPointerEffect:0`, checks `Unit.isAllyUnit` and selects focus-pointer style 1 for Pilot faction 0 or style 2 otherwise, then calls `MapUiController.setFocusOnActiveUnit`. The final `focusAndActivateActiveUnit` call focuses again and forwards `FieldMapScreen.focusCell` to `MapUiController.tappedCell:`.
+
+Native method evidence: `FieldMapScreen.beginUserTurn` `0x2f151` / Thumb `0x2f150`; `turnStarted` `0x2f595` / `0x2f594`; `focusActiveUnit` `0x2f8c5` / `0x2f8c4`; `focusAndActivateActiveUnit` `0x30a4d` / `0x30a4c`; `Unit.isAllyUnit` `0xe451` / `0xe450`; `Pilot.isAlly` `0xb611` / `0xb610`; `MapUiController.setFocusOnActiveUnit` `0x45359` / `0x45358`.
+
+The helper requires the matching player-controlled, non-autoplay `TurnStartReport`, the same active Unit/Pilot, a resolved cell position and faction, all live-unit objects loaded in native order, reset action flags and an unsignaled `turnFinishedCondition`. It consumes the latest matching `native_turn_dispatch_requested` record exactly once and appends the selector trace to `RuntimeState.scene_events`.
+
+The helper stops at the dynamic `MapUiController.tappedCell:` input request. It does not choose or execute the active UI controller's concrete state handler, render UI, resolve the `FieldMapScreen.focusCell` CGPoint, create a movement/attack/ability action, mutate action flags, or signal turn completion. Focused/open controller behavior, default action-menu handling and player command policy remain outstanding. This is a headless trace of a callback boundary, not execution of Objective-C in the original app process.
+
+Validation on the supplied checkout with `EUSTRATH_ORIGINAL_ARCHIVE_ROOT` set to the extracted original archive: **692 tests passed, zero skipped**, including the original Stage01 `.isn` + `.fd` opt-in test; `python -m compileall -q tools tests` passed. Seven new focused tests cover selector order, both focus-pointer styles, invalid/stale dispatch rejection, duplicate prevention, unresolved state, and the non-fabrication of player actions.
