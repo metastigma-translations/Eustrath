@@ -134,9 +134,32 @@ There are 317 active `#when` directives across the 57 scenarios:
 | `foughtwithdb` | 1 | unresolved spelling |
 | `isdestoryed` | 1 | unresolved spelling |
 
-The semantic parser extracts subject, predicate, optional object, and the `go N` target. It does not decide when events are flushed, whether events are queued or immediate, or whether the two rare misspellings are accepted aliases by the original runtime.
+The semantic parser extracts subject, predicate, optional object, and the `go N` target. The original executable's condition vocabulary contains nine exact spellings: `moved`, `provokedwith`, `foughtwith`, `missed`, `attacked`, `killing`, `killed`, `isdestroyed`, and `timeelapsed`. The headless metadata now maps all nine to their named native `GameStage` collectors (pair collectors for `missed` and `killed` use the already reconstructed generic pair matcher). `missed` and `killed` are present in the executable and condition-ID table, although neither occurs in the 57 decoded scenario files.
 
 Two scenario-level cross-reference observations remain unresolved: `Stage43` and `Stage46` contain an active `go 2` target without an active numeric section `2`. These are reported as data observations, not strict parser errors, and are not rewritten.
+
+### Wildcard Unit nouns
+
+A corpus scan of all 317 active `#when` expressions found six wildcard Unit spellings:
+
+| Wildcard | Occurrences | Native matching path |
+|---|---:|---|
+| `any-enemy` | 51 | `Unit.isEnemyUnit:` via mounted Pilot faction; an unpiloted Unit follows native nil-Pilot enemy behavior |
+| `any-ally` | 94 | `Unit.isEnemyUnit:` / inverse ally classification |
+| `any-allies` | 1 | Same ally classification as singular `any-ally` |
+| `any-Sniper` | 2 | `Unit.isSameModel:` with case-sensitive model-name comparison |
+| `all-enemies` | 44 | Special all-destroyed collector checks remaining live enemy Units; never a per-Unit match |
+| `all-allies` | 5 | Special all-destroyed collector checks remaining live ally Units; never a per-Unit match |
+
+All six forms are implemented in `tools/event_dispatch.py`. `Noun.matchesUnit:` handles the `any-*` forms; `all-*` deliberately returns false for an individual Unit and is evaluated only by the all-destroyed collection path. The original scenario corpus contains no `all-*` moved subjects. Direct regressions cover the plural `any-allies` form, model matching, and the special all-destroyed branches.
+
+The other 31 distinct `$unit(...)` values in the corpus are exact Unit names, including multiword names; they are not wildcard expressions.
+
+Two active scenario lines do not match the executable vocabulary:
+- Stage09 line 123 uses `foughtwithdb`; the executable contains `foughtwith` and `collectFoughtWithSubject:object:`, but no `foughtwithdb` token or collector.
+- Stage61 line 176 uses the transposed spelling `isdestoryed`; the executable contains `isdestroyed` / `collectDestroyed`, but no `isdestoryed` token.
+
+Neither spelling is aliased to a supported predicate. The semantic descriptor is retained with no runtime handler or native condition ID, so it remains inert/unsupported in the headless runtime rather than being silently rewritten. The scenario source files are not modified.
 
 ## Conditional expressions
 
@@ -150,7 +173,7 @@ The ARMv7 `ScriptInterpreter.ifStatement` body confirms these basic checks:
 
 Comma is AND and colon is OR. The native interpreter short-circuits false AND and true OR, and a postfix `not` negates the preceding condition. These basic checks and nested branch selection are implemented in `tools/if_conditions.py` and `tools/headless_runtime.py`.
 
-The same native method also calls `Unit.isAttribute:value:withInterpreter:` for `$attr(...)` qualifiers. The data model does not yet reconstruct the effective values needed by `hpisbelow` (`hp` and computed `maxHP`), `side` (faction resolution), or `levelisabove` (native object relationship and level getter), so these conditions remain unsupported and fail closed. Wildcard nouns are also deferred until `Noun.matchesUnit:` semantics are implemented. The parser still preserves their original tokens and payloads.
+The same native method also calls `Unit.isAttribute:value:withInterpreter:` for `$attr(...)` qualifiers. The data model does not yet reconstruct the effective values needed by `hpisbelow` (`hp` and computed `maxHP`), `side` (faction resolution), or `levelisabove` (native object relationship and level getter), so these attribute-qualified conditions remain unsupported and fail closed. Wildcard matching for `#when` is implemented separately by the native `Noun.matchesUnit:` path described above.
 
 ## Runtime state schema recovered from metadata
 
@@ -173,11 +196,11 @@ The Python records model these fields only. They are not yet a simulation and do
 ## Remaining unknowns before a real interpreter
 
 1. Formal grammar and types for each `$attr` value, including enum and compound movement-pattern forms.
-2. Attribute-qualified `#if` values and wildcard noun matching.
+2. Attribute-qualified `#if` values (the `hpisbelow`, `side`, and `levelisabove` forms); `#when` wildcard Unit noun matching is implemented.
 3. Event registration timing, event queue ordering, and edge cases for missing targets.
 4. Exact effects and preconditions for each `#set` modifier and each unit/pilot lifecycle command.
 5. Whether the original interpreter accepts duplicate/reordered weapon and damage nouns; all ten decoded `#attack` instances use one `$weapon` followed by one `$hit`.
-6. Whether rare misspellings are tolerated by the original dispatcher or are unreachable legacy script lines.
+6. Whether the Stage09 `foughtwithdb` and Stage61 `isdestoryed` misspellings were intended as unreachable legacy lines or parser errors; neither has a matching native token or collector.
 
 The next implementation milestone is scenario `#attack` execution through the recovered native event route, followed by actual player/AI callback dispatch. The event-area generic weapon path remains distinct from the already implemented active-turn Arch Thunder caller.
 
