@@ -11,6 +11,7 @@
 #include <iterator>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -473,7 +474,7 @@ MenuAssets::~MenuAssets() {
 
 std::size_t MenuAssets::load(SDL_Renderer* renderer) {
     if (!renderer) {
-        return 0;
+        throw std::invalid_argument("MenuAssets::load requires a Vulkan renderer");
     }
 
     static const std::array<const char*, 9> filenames{{
@@ -489,21 +490,32 @@ std::size_t MenuAssets::load(SDL_Renderer* renderer) {
     }};
 
     destroy();
+    std::vector<std::string> failures;
     for (const char* filename : filenames) {
         const auto path = findResourceFile(filename);
         if (!path) {
+            failures.emplace_back(std::string(filename) + " (not found in the resource directories)");
             continue;
         }
 
         SDL_Texture* texture = IMG_LoadTexture(renderer, path->string().c_str());
         if (!texture) {
-            std::cerr << "PNG load failed for " << path->string()
-                      << ": " << SDL_GetError() << "\n";
+            failures.emplace_back(path->string() + " (PNG load failed: " + SDL_GetError() + ")");
             continue;
         }
         SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
         textures_.emplace(filename, texture);
         std::cout << "Loaded title image: " << path->string() << "\n";
+    }
+
+    if (!failures.empty()) {
+        destroy();
+        std::ostringstream message;
+        message << "Required title-screen textures are missing or unreadable:";
+        for (const auto& failure : failures) {
+            message << "\n  - " << failure;
+        }
+        throw std::runtime_error(message.str());
     }
     return textures_.size();
 }
