@@ -602,6 +602,7 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
         self.assertFalse(report.ai_use_full_force_requested)
         self.assertFalse(report.ai_use_psychics_requested)
         self.assertFalse(report.attack_panel_requested)
+        self.assertEqual(report.move_pattern_attack_panel_argument, 2)
         self.assertTrue(report.maybe_do_battle_requested)
         self.assertFalse(report.provoking_background_requested)
         self.assertEqual(active.cell_position, Position(10, 8))
@@ -619,6 +620,22 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
         self.assertIn("map_move_pattern_approach_selected", event_types)
         self.assertIn("map_move_unit_to_cell_requested", event_types)
         self.assertIn("map_move_unit_to_cell_completed", event_types)
+        self.assertIn("field_map_focus_hidden_requested", event_types)
+        self.assertIn("field_map_attack_panel_requested", event_types)
+        panel_event = next(
+            event for event in runtime.state.scene_events
+            if event.get("type") == "field_map_attack_panel_requested"
+        )
+        self.assertEqual(panel_event["method"], "FieldMapScreen.showAttackPanel:")
+        self.assertEqual(panel_event["argument"], 2)
+        self.assertLess(
+            event_types.index("map_move_unit_to_cell_completed"),
+            event_types.index("field_map_attack_panel_requested"),
+        )
+        self.assertLess(
+            event_types.index("field_map_attack_panel_requested"),
+            event_types.index("map_ui_end_user_turn_requested"),
+        )
 
     def test_post_pp_current_position_skips_wait_and_map_move(self):
         runtime, _attacker, _targets, grid, _rolls = self.make_runtime(
