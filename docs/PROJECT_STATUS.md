@@ -524,3 +524,12 @@ Input identity:
 - `Stage01.fd`: SHA-256 `42bbd0bfe17421c2fcd41da76e5adcf676b36a61db8aeb8fbe75753f91eaced4`.
 
 This supersedes the earlier note that the full local opt-in integration test had not yet been executed. Public CI still skips that source-backed test because the private archive is unavailable on its runner; the local run is the evidence for the original-data path. No weighted project-progress increase is claimed: 36.3% overall / Stage 2 61.3%. This is not a full Stage01 win/lose mission replay.
+
+
+## 2026-12-07 — player-turn UI entry trace added
+
+`tools/player_turn_handoff.py` now composes the verified `GameStage.startPlayerTurn` selector sequence after the existing `playATurn` prefix. It records DarkTouch snapshot, FieldMapScreen begin/turn-start/focus operations, tutorial and info-panel requests, native ally focus-pointer style, ordered ActiveUnitList refresh, and the final dynamic `MapUiController.tappedCell:` request. Eight focused tests cover the planner/trace boundaries and fail-closed preconditions.
+
+The new helper is invoked after `runtime.prepare_active_unit_turn(auto_play_mode=False)` as `execute_start_player_turn_handoff(runtime.state, dispatch_report)`. It validates the latest dispatch and records requests only. It does not execute the Focused/Open UI-state handler, resolve the actual focusCell CGPoint, render the map, or simulate player move/attack/ability decisions. Those remain the player-side work still outstanding.
+
+Local validation on the supplied checkout, with `EUSTRATH_ORIGINAL_ARCHIVE_ROOT` pointing to the extracted original archive: **692 tests passed, zero skipped**, including the original Stage01 `.isn` / `.fd` source-backed test; `python -m compileall -q tools tests` passed. The project completion estimate remains **36.3% overall** (Stage 0 86%, Stage 1 75%, Stage 2 61.3%, Stage 3 0%, Stage 4 0%). The Combat/AI/full-turn estimate remains 27%; no weighted increase is claimed for a UI handoff trace without player command execution or mission-level validation.
