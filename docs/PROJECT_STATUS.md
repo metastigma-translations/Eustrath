@@ -483,3 +483,10 @@ After the AI composer removes `sys_battledisagreed` and requests `processProvoki
 The Map report in this end-to-end fixture is controlled/injected so the test focuses on continuity across the AI / worker / main-thread / Battle / finishTurn handoffs. Native Map expectation calculation, per-leaf AI decisions, provoking event collection and each Battle/finishTurn component continue to have separate focused tests. The worker and main-thread callback entry points are called explicitly and sequentially in this deterministic headless test; no actual OS worker/main thread is created.
 
 GitHub Actions push run [#47777843891](https://github.com/metastigma-translations/Eustrath/actions/runs/47777843891) passed **681 tests** and `python -m compileall -q tools tests` on code commit `92bd9e0d5a55ab5d74d419a5c4d656cdd114d618`. Weighted progress remains **36.3% overall / Stage 2 61.3%**; the battle lifecycle test is not a complete early-mission win/lose replay.
+
+
+### 2026-12-07 — Stage01 original-map integration hook
+
+The existing Stage01 opening fixture continues to verify native Unit/Pilot definition resolution. Added an opt-in external-data regression that, when `EUSTRATH_RECOVERY_BUNDLE` points to the extracted Library bundle, executes the actual `Stage01.txt` section 1 and builds movement maps for all eight starting units from the original 30×30 `Stage01.fd` grid. The original scenario/map payloads remain outside Git. Public CI skips the opt-in source-data check when the Library bundle is not present; its test result is reported separately from the standard CI suite.
+
+This is a stage-start / terrain-mobility integration check, not a complete Stage01 mission replay and not a weighted-progress increase. Overall progress remains 36.3%; Stage 2 remains 61.3%.

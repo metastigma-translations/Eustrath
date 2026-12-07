@@ -1092,3 +1092,18 @@ The test's Map-expectation report is injected to keep this integration fixture f
 This covers one ordinary NPC battle and the subsequent turn-finalization lifecycle, not a full early mission from opening through a win/lose result. `startPlayerTurn` / player scripting, later AI actions outside the recovered branch, full mission victory/defeat rules, and the desktop/Android presentation layer remain open.
 
 GitHub Actions push run [#47777843891](https://github.com/metastigma-translations/Eustrath/actions/runs/47777843891) passed **681 tests** and `python -m compileall -q tools tests` on commit `92bd9e0d5a55ab5d74d419a5c4d656cdd114d618`.
+
+
+## 2026-12-07 — original Stage01 map / mobility integration hook
+
+The recovery bundle remains external to Git. When `EUSTRATH_RECOVERY_BUNDLE` points to its extracted root, the opt-in regression `test_external_stage01_recovery_bundle_uses_original_map_for_starting_unit_mobility` loads the actual `scenarios/Stage01.txt` and `maps/Stage01.fd` rather than the embedded Stage01 opening fragment.
+
+The test executes the original section 1 through `HeadlessScenarioRuntime`, checks the 8 live/Map units, 9 resolved Pilots and 6 event registrations, validates the original 30×30 / 900-cell field grid, then calls `calculate_unit_mobility_map` for each of the eight starting units using the parsed original terrain IDs and the native Map.unitList occupancy state. It asserts every source position is on-map and every returned map is rooted at the corresponding initial cell.
+
+Run it from the repository root with `EUSTRATH_RECOVERY_BUNDLE` set to the extracted `eustrath_recovery_bundle` directory:
+```powershell
+$env:EUSTRATH_RECOVERY_BUNDLE = "C:\path\to\eustrath_recovery_bundle"
+python -m unittest tests.test_headless_runtime.HeadlessRuntimeTests.test_external_stage01_recovery_bundle_uses_original_map_for_starting_unit_mobility -v
+```
+
+The archive is private Library source material and is deliberately not copied into the repository. Public GitHub Actions therefore skips this single external-data test unless that environment variable and archive are supplied; the regular CI result must not be described as having exercised the original Stage01 map. This check covers scenario startup and movement-map construction only. It does not claim a completed mission or an integrated native AI turn.

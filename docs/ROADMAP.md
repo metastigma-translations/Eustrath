@@ -268,3 +268,11 @@ The fixture uses an injected native Map-expectation report to select its opponen
 This is a single deterministic battle lifecycle replay, not a complete early-mission replay and not real OS thread execution. `processProvoking` and `finishedProvoking` are explicit sequential callback steps in headless mode. The test does not render the battle scene or simulate visual timing/audio/blocking waits. The full mission-level exit condition remains open.
 
 GitHub Actions push run [#47777843891](https://github.com/metastigma-translations/Eustrath/actions/runs/47777843891) passed **681 tests** and `python -m compileall -q tools tests` on commit `92bd9e0d5a55ab5d74d419a5c4d656cdd114d618`. Weighted progress remains 36.3% overall / Stage 2 61.3%.
+
+
+### 2026-12-07 checkpoint — Stage01 source-data mobility check
+
+- The opening setup remains covered by the existing Stage01 Unit/Pilot resolution test.
+- Added an opt-in integration test driven by the external recovery bundle: execute the real Stage01 opening section, parse its original 30×30 field grid, and calculate native mobility maps for all eight starting Map.unitList entries.
+- Source scripts and maps stay outside Git. Public CI skips the opt-in integration when `EUSTRATH_RECOVERY_BUNDLE` is not configured; do not treat that skip as a successful run against the original data.
+- Scope remains limited to startup state and terrain mobility. Full Stage01 event progression, all AI turns, and win/lose completion remain outstanding. Weighted progress is unchanged.

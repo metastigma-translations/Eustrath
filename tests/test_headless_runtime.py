@@ -1,3 +1,4 @@
+import os
 import unittest
 import tempfile
 from pathlib import Path
@@ -5,9 +6,9 @@ from pathlib import Path
 from tools.headless_runtime import HeadlessScenarioRuntime, state_summary
 from tools.runtime_state import Position, RuntimeState, AttackResult, BattleState, PilotState, UnitState
 from tools.pilot_info import resolve_pilot_info
-from tools.scenario_parser import parse_scenario
+from tools.scenario_parser import parse_file, parse_scenario
 from tools.unit_movement_stats import calculate_max_energy, calculate_max_hp, resolve_unit_info
-from tools.validate_maps import FieldTypeGrid
+from tools.validate_maps import FieldTypeGrid, parse_field_type_grid
 
 
 class HeadlessRuntimeTests(unittest.TestCase):
@@ -104,6 +105,79 @@ class HeadlessRuntimeTests(unittest.TestCase):
             self.assertIsNotNone(pilot.ability.offense_power)
             self.assertEqual(len(pilot.pp_levels), 15)
             self.assertEqual(len(pilot.pp_flags), 15)
+
+    def test_external_stage01_recovery_bundle_uses_original_map_for_starting_unit_mobility(self):
+        bundle_value = os.environ.get("EUSTRATH_RECOVERY_BUNDLE")
+        if not bundle_value:
+            self.skipTest(
+                "set EUSTRATH_RECOVERY_BUNDLE to the extracted recovery bundle root "
+                "to run the original Stage01 integration check"
+            )
+
+        bundle_root = Path(bundle_value)
+        scenario_path = bundle_root / "scenarios" / "Stage01.txt"
+        map_directory = bundle_root / "maps"
+        map_path = map_directory / "Stage01.fd"
+        self.assertTrue(scenario_path.is_file(), scenario_path)
+        self.assertTrue(map_path.is_file(), map_path)
+
+        runtime = HeadlessScenarioRuntime(map_directory=map_directory)
+        document = parse_file(scenario_path)
+        report = runtime.execute_section(document, "1")
+        self.assertIsNone(report.stopped_at, report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+
+        stage = runtime.state.stage
+        self.assertEqual(stage.stage_title, "An Encounter")
+        self.assertEqual(stage.map_data_filename, "Stage01")
+        self.assertEqual(len(stage.live_units), 8)
+        self.assertEqual(len(stage.map_units), 8)
+        self.assertEqual(len(runtime.state.pilots), 9)
+        self.assertEqual(len(stage.event_set), 6)
+
+        expected_positions = {
+            "PyroKnight": Position(23, 10),
+            "Scout-1": Position(22, 7),
+            "Scout-2": Position(26, 13),
+            "Scout-3": Position(20, 7),
+            "Scout-4": Position(26, 11),
+            "Defender": Position(18, 17),
+            "Swordsman": Position(16, 15),
+            "Huben Draknir": Position(11, 22),
+        }
+        self.assertEqual(set(stage.map_units), set(expected_positions))
+
+        grid = parse_field_type_grid(
+            map_path.read_text(encoding="utf-8"),
+            str(map_path),
+        )
+        self.assertEqual((grid.width, grid.height), (30, 30))
+        self.assertEqual(len(grid.field_types), 900)
+
+        mobility_maps = {}
+        for unit_name, expected_position in expected_positions.items():
+            unit = runtime.state.units[unit_name]
+            self.assertEqual(unit.cell_position, expected_position)
+            self.assertFalse(unit.is_placeholder, unit_name)
+            self.assertTrue(0 <= expected_position.x < grid.width, unit_name)
+            self.assertTrue(0 <= expected_position.y < grid.height, unit_name)
+
+            mobility_map = runtime.calculate_unit_mobility_map(
+                unit_name,
+                grid.field_types,
+                grid.width,
+                grid.height,
+            )
+            self.assertEqual(mobility_map.start, expected_position)
+            self.assertEqual(len(mobility_map.cell_mobility), grid.width * grid.height)
+            self.assertGreater(mobility_map.remaining_at(expected_position), 0)
+            self.assertGreater(
+                sum(value > 0 for value in mobility_map.cell_mobility),
+                0,
+            )
+            mobility_maps[unit_name] = mobility_map
+
+        self.assertEqual(set(mobility_maps), set(expected_positions))
 
     def test_setup_commands_execute_verified_subset_without_faking_state(self):
         source = """<begin header>
