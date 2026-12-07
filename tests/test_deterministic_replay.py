@@ -222,7 +222,6 @@ def run_npc_single_target_battle_replay() -> tuple[str, RuntimeState]:
     attacker.move_pattern = 1
     attacker.repair_module = 0
     resolve_unit_info(attacker)
-    attacker.current_hp = calculate_max_hp(runtime.state, attacker.name)
     attacker.current_energy = 5000
     attacker.action_gauge = 10000.0
     ammo = list(attacker.ammo)
@@ -240,6 +239,7 @@ def run_npc_single_target_battle_replay() -> tuple[str, RuntimeState]:
     attacker_pilot.player_controlled = False
     attacker_pilot.pp_levels = (0,) * 15
     attacker_pilot.pp_flags = (0,) * 15
+    attacker.current_hp = calculate_max_hp(runtime.state, attacker.name)
 
     opponent = runtime._unit("Inishiard")
     opponent.cell_position = Position(11, 10)
