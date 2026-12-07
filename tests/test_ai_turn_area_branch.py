@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
+from tools.ai_expectation import NativeBattleExpectation
 from tools.headless_runtime import HeadlessScenarioRuntime
 from tools.runtime_state import Position, Region
 from tools.unit_movement_stats import resolve_unit_info
@@ -246,6 +248,160 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
         ]
         self.assertNotIn("Unit.attackPreference", methods)
         self.assertNotIn("Unit.areaWeaponIndex", methods)
+
+
+    def test_area_fallback_runs_native_map_expectation_for_initial_and_temporary_pp_scores(self):
+        runtime, _attacker, _targets, grid, _rolls = self.make_runtime(
+            attack_preference=1
+        )
+        pilot = runtime.state.pilots["Tiana"]
+        levels = [0] * 15
+        for index in (9, 10, 12):
+            levels[index] = 1
+        pilot.pp_levels = tuple(levels)
+
+        observed = []
+
+        def score(state, unit_name, field_grid):
+            self.assertEqual(unit_name, "Legnus")
+            self.assertIs(field_grid, grid)
+            p = state.pilots["Tiana"]
+            temporary = tuple(i for i, flag in enumerate(p.temp_pp_flags) if flag)
+            permanent = tuple(i for i, flag in enumerate(p.pp_flags) if flag)
+            observed.append((temporary, permanent))
+            value = (
+                4.0 if not temporary
+                else 3.0 if temporary == (9,)
+                else 6.0 if temporary == (10,)
+                else 5.5 if temporary == (12,)
+                else -100.0
+            )
+            return type("MapExpectationStub", (), {
+                "expectation": NativeBattleExpectation(value),
+                "selected_position": Position(10, 10),
+                "selected_unit_report": None,
+                "evaluated_positions": (Position(10, 10),),
+            })()
+
+        with patch(
+            "tools.headless_runtime.evaluate_native_map_battle_expectation",
+            side_effect=score,
+        ) as scorer:
+            composed = runtime.execute_non_player_turn_area_then_defensive_pp_fallback(
+                [0] * (grid.width * grid.height),
+                grid.width,
+                grid.height,
+                field_grid=grid,
+                terrain_costs={1: (1, 1, 1)},
+            )
+
+        self.assertTrue(composed.area_branch.ai_policy_continues)
+        self.assertFalse(composed.area_branch.callback_returned_early)
+        self.assertIsNotNone(composed.defensive_pp)
+        report = composed.defensive_pp
+        self.assertEqual(
+            tuple(attempt.ability_index for attempt in report.attempts),
+            (9, 10, 12),
+        )
+        self.assertEqual(report.activated_indices, (10,))
+        self.assertEqual(report.initial_expectation.score, 4.0)
+        self.assertEqual(report.final_expectation.score, 6.0)
+        self.assertEqual(
+            observed,
+            [
+                ((), ()),       # initial native Map expectation
+                ((9,), ()),     # temporary PP9 probe
+                ((10,), ()),    # temporary PP10 probe
+                ((12,), (10,)), # PP12 sees permanently activated PP10
+            ],
+        )
+        self.assertEqual(scorer.call_count, 4)
+        self.assertEqual(pilot.pp_flags[10], 1)
+        self.assertEqual(pilot.pp_flags[9], 0)
+        self.assertEqual(pilot.pp_flags[12], 0)
+        self.assertEqual(pilot.temp_pp_flags, (0,) * 15)
+        self.assertFalse(runtime.state.stage.turn_finished_condition_signaled)
+        self.assertEqual(
+            len([
+                event for event in runtime.state.scene_events
+                if event.get("type") == "non_player_turn_map_battle_expectation_evaluated"
+            ]),
+            4,
+        )
+        self.assertFalse(
+            runtime.state.scene_events[-1]["map_expectation_evaluator_injected"]
+        )
+
+    def test_area_fallback_rejects_successful_early_return(self):
+        runtime, _attacker, _targets, grid, rolls = self.make_runtime()
+        area_report = self.execute(runtime, grid, rolls)
+        self.assertTrue(area_report.callback_returned_early)
+        with self.assertRaisesRegex(ValueError, "only reachable when the area branch continues"):
+            runtime.execute_non_player_turn_defensive_pp_fallback(
+                area_report,
+                initial_expectation=NativeBattleExpectation(1.0),
+                evaluate_candidate=lambda *_: NativeBattleExpectation(2.0),
+            )
+
+    def test_defensive_pp_sequence_can_load_map_from_runtime_map_directory(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        runtime, _attacker, _targets, grid, _rolls = self.make_runtime(
+            attack_preference=1
+        )
+        area_report = self.execute(runtime, grid, {})
+        pilot = runtime.state.pilots["Tiana"]
+        levels = [0] * 15
+        levels[9] = 1
+        pilot.pp_levels = tuple(levels)
+
+        with TemporaryDirectory() as directory:
+            map_path = Path(directory) / "Stage01.fd"
+            rows = [" ".join(["pl"] * grid.width) for _ in range(grid.height)]
+            map_path.write_text("\\n".join(rows), encoding="utf-8")
+            runtime.map_directory = Path(directory)
+            runtime.state.stage.map_data_filename = "Stage01"
+
+            with patch(
+                "tools.headless_runtime.evaluate_native_map_battle_expectation",
+                side_effect=lambda state, unit, loaded_grid: type("MapExpectationStub", (), {
+                    "expectation": NativeBattleExpectation(4.0 if not state.pilots["Tiana"].temp_pp_flags[9] else 5.0),
+                    "selected_position": None,
+                    "selected_unit_report": None,
+                    "evaluated_positions": (),
+                })(),
+            ) as scorer:
+                report = runtime.execute_non_player_turn_defensive_pp_fallback(
+                    area_report
+                )
+
+        self.assertEqual(report.activated_indices, (9,))
+        self.assertEqual(scorer.call_count, 2)
+        self.assertEqual(scorer.call_args_list[0].args[2].width, grid.width)
+
+
+    def test_composed_area_then_defensive_sequence_skips_pp_after_area_early_return(self):
+        runtime, _attacker, _targets, grid, rolls = self.make_runtime()
+        pilot = runtime.state.pilots["Tiana"]
+        levels = [0] * 15
+        levels[9] = 1
+        pilot.pp_levels = tuple(levels)
+
+        with patch("tools.headless_runtime.evaluate_native_map_battle_expectation") as scorer:
+            report = runtime.execute_non_player_turn_area_then_defensive_pp_fallback(
+                [0] * (grid.width * grid.height),
+                grid.width,
+                grid.height,
+                field_grid=grid,
+                rolls_by_target=rolls,
+                terrain_costs={1: (1, 1, 1)},
+            )
+
+        self.assertTrue(report.area_branch.callback_returned_early)
+        self.assertIsNone(report.defensive_pp)
+        scorer.assert_not_called()
+        self.assertTrue(runtime.state.stage.turn_finished_condition_signaled)
 
 
 if __name__ == "__main__":

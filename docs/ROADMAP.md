@@ -187,3 +187,12 @@ The ARMv7 listing distinguishes two queues in this calculation. Map.getShortestP
 The outer unitPlaced rebuild explicitly skips the active Unit by pointer identity (Map.unitList item == argument Unit), so the origin itself is scored first with moved=NO. This is separate from the occupancy input used by the earlier buildMobilityMap pass, which sees the map's pre-existing unit-placement state and applies the fixed 0x24 cost to occupied terrain entries. Tests and docs now model these two phases independently.
 
 The seed point is appended without clearing its own cellMobility value. Once the first adjacent point is removed, that point can enqueue the origin one more time; the neighbour is then marked zero, preventing later duplicates. The scorer therefore preserves this native duplicate rather than imposing a visited-set deduplication.
+
+## 2026-12-07 progress — defensive PP fallback now uses the native Map scorer
+
+Connected the reconstructed outer Map.battleExpectation: evaluator to the continuation reached after the repair and generic area-weapon branches decline. HeadlessScenarioRuntime.execute_non_player_turn_defensive_pp_fallback(...) accepts the preceding area-branch report, rejects early-return cases, computes the initial Map expectation, and supplies the same native scorer for PP9/PP10/PP12 temporary candidates. The original .fd field grid is loaded via the runtime's existing map_directory when not passed explicitly. PP9 improvement still short-circuits PP10/PP12; if PP10 improves, the PP12 evaluator observes PP10 permanently active plus the temporary PP12 flag.
+
+This is a headless continuation API, not a claim that the remaining native movement / ordinary weapon / battle-start tail is complete. The selected opponent remains represented by a stable host-side name and the 28-byte native struct's process-local identity word is not fabricated. Three integration tests cover initial/candidate scorer invocation, PP10→PP12 chaining, refusal after an early return, and loading the .fd map from map_directory.
+
+
+The repair + area + defensive-PP boundary is now available as one explicit headless composer: execute_non_player_turn_area_then_defensive_pp_fallback(...). It always runs the verified repair and area branches first, runs the native initial/candidate Map scorer plus PP9/10/12 only when those branches report that the callback continues, and skips PP evaluation after a repair/area early return. The composer still stops at the post-PP movement / ordinary-attack decision boundary.

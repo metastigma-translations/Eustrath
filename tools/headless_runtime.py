@@ -18,6 +18,7 @@ try:
         NativeDefensivePPActionsReport,
         try_activate_pp_for_better_expectation,
         evaluate_native_defensive_pp_sequence,
+        evaluate_native_map_battle_expectation,
     )
     from tools.ai_repair import (
         AIRepairExecution, AIRepairSelection, GameStageRepairApplication,
@@ -72,6 +73,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
         NativeDefensivePPActionsReport,
         try_activate_pp_for_better_expectation,
         evaluate_native_defensive_pp_sequence,
+        evaluate_native_map_battle_expectation,
     )
     from ai_repair import (
         AIRepairExecution, AIRepairSelection, GameStageRepairApplication,
@@ -581,6 +583,25 @@ class NonPlayerTurnAreaAttackBranchReport:
     area_attack: NonPlayerAIAreaAttackExecutionReport | None
     callback_returned_early: bool
     ai_policy_continues: bool
+
+
+@dataclass(frozen=True)
+class NonPlayerTurnAreaAndDefensivePPReport:
+    """Headless composition of the area branch and its defensive-PP fallback."""
+
+    area_branch: NonPlayerTurnAreaAttackBranchReport
+    defensive_pp: NativeDefensivePPActionsReport | None
+
+    @property
+    def callback_returned_early(self) -> bool:
+        return self.area_branch.callback_returned_early
+
+    @property
+    def ai_policy_continues(self) -> bool:
+        return (
+            self.area_branch.ai_policy_continues
+            and self.defensive_pp is not None
+        )
 
 
 @dataclass(frozen=True)
@@ -4583,18 +4604,78 @@ class HeadlessScenarioRuntime:
 
     def try_non_player_turn_defensive_pp_sequence(
         self,
-        initial_expectation: NativeBattleExpectation,
-        evaluate_candidate,
+        initial_expectation: NativeBattleExpectation | None = None,
+        evaluate_candidate=None,
+        *,
+        field_grid: FieldTypeGrid | None = None,
     ) -> NativeDefensivePPActionsReport:
-        """Expose the verified PP9 -> PP10 -> PP12 defensive PP probe order.
+        """Run the native PP9 -> PP10 -> PP12 sequence with a real Map scorer.
 
-        The branch order and Will thresholds are recovered from
-        GameStage.runNonPlayerTurn. The initial / candidate Map.battleExpectation
-        calculations remain injected until the native scorer is implemented.
+        When no evaluator is supplied, use evaluate_native_map_battle_expectation
+        for both the initial score and every temporary-PP candidate score. The
+        original .fd grid is loaded from map_directory unless a parsed
+        FieldTypeGrid is passed explicitly. An injected evaluator remains
+        available for isolated leaf tests and synthetic native replays.
         """
         active_name = self.state.stage.active_unit
         if not isinstance(active_name, str) or not active_name:
             raise ValueError("GameStage.activeUnit is unknown during defensive PP sequence")
+
+        evaluator_injected = evaluate_candidate is not None
+        resolved_grid = field_grid
+        evaluation_index = 0
+
+        if evaluate_candidate is None:
+            if resolved_grid is None:
+                resolved_grid = self._load_current_map_grid()
+
+            def evaluate_candidate(candidate_state, candidate_unit):
+                nonlocal evaluation_index
+                native_report = evaluate_native_map_battle_expectation(
+                    candidate_state,
+                    candidate_unit,
+                    resolved_grid,
+                )
+                kind = "initial" if evaluation_index == 0 else "temporary_pp_candidate"
+                evaluation_index += 1
+                selected = native_report.selected_unit_report
+                self.state.scene_events.append({
+                    "type": "non_player_turn_map_battle_expectation_evaluated",
+                    "method": "Map.battleExpectation:",
+                    "unit": candidate_unit,
+                    "evaluation_kind": kind,
+                    "score": native_report.expectation.score,
+                    "selected_position": (
+                        None if native_report.selected_position is None else {
+                            "x": native_report.selected_position.x,
+                            "y": native_report.selected_position.y,
+                        }
+                    ),
+                    "selected_opponent": (
+                        None if selected is None else selected.opponent_unit_name
+                    ),
+                    "selected_weapon_index": (
+                        -1 if selected is None else selected.selected_weapon_index
+                    ),
+                    "evaluated_position_count": len(native_report.evaluated_positions),
+                    "field_grid": resolved_grid.path,
+                    "temporary_pp_flags": (
+                        list(candidate_state.pilots[
+                            candidate_state.units[candidate_unit].pilot_name
+                        ].temp_pp_flags)
+                        if candidate_state.units[candidate_unit].pilot_name is not None
+                        else None
+                    ),
+                })
+                return native_report.expectation
+
+        if initial_expectation is None:
+            initial_expectation = evaluate_candidate(self.state, active_name)
+            if not isinstance(initial_expectation, NativeBattleExpectation):
+                raise ValueError(
+                    "initial Map expectation evaluator must return NativeBattleExpectation"
+                )
+
         report = evaluate_native_defensive_pp_sequence(
             self.state,
             active_name,
@@ -4611,9 +4692,103 @@ class HeadlessScenarioRuntime:
             "activated_indices": list(report.activated_indices),
             "initial_score": report.initial_expectation.score,
             "final_score": report.final_expectation.score,
-            "map_expectation_evaluator_injected": True,
+            "map_expectation_evaluator_injected": evaluator_injected,
+            "native_map_scorer_used": not evaluator_injected,
+            "field_grid": (
+                resolved_grid.path if not evaluator_injected and resolved_grid is not None
+                else None
+            ),
         })
         return report
+
+    def execute_non_player_turn_defensive_pp_fallback(
+        self,
+        area_branch: NonPlayerTurnAreaAttackBranchReport,
+        *,
+        initial_expectation: NativeBattleExpectation | None = None,
+        evaluate_candidate=None,
+        field_grid: FieldTypeGrid | None = None,
+    ) -> NativeDefensivePPActionsReport:
+        """Continue runNonPlayerTurn after repair and area-weapon branches decline.
+
+        The ARMv7 branch at 0x1de3c first evaluates Map.battleExpectation:,
+        then calls unit:mayUsePP:minWill:expectation: for PP9 (Will >110),
+        PP10 (>110) and PP12 (>125), with PP9 improvement short-circuiting the
+        later probes. This method requires the preceding area-branch report to
+        prove the callback actually reached that continuation.
+
+        It intentionally stops after the defensive PP sequence. The returned
+        28-byte native struct contains process-local Unit identity in its
+        opaque tail; the headless scorer preserves the selected Unit by stable
+        name in its report but does not fabricate a host pointer or claim the
+        following move / ordinary attack / battle wait is implemented.
+        """
+        if not isinstance(area_branch, NonPlayerTurnAreaAttackBranchReport):
+            raise ValueError("area_branch must be a NonPlayerTurnAreaAttackBranchReport")
+        if area_branch.callback_returned_early or not area_branch.ai_policy_continues:
+            raise ValueError(
+                "defensive PP fallback is only reachable when the area branch continues"
+            )
+        active_name = self.state.stage.active_unit
+        if active_name != area_branch.active_unit_name:
+            raise ValueError(
+                "area branch active Unit does not match the current GameStage.activeUnit"
+            )
+        self.state.scene_events.append({
+            "type": "non_player_turn_defensive_pp_fallback_entered",
+            "method": "GameStage.runNonPlayerTurn",
+            "active_unit": active_name,
+            "after": "repair_and_area_weapon_branches_declined",
+            "area_weapon_index": area_branch.area_weapon_index,
+            "area_weapon_id": area_branch.area_weapon_id,
+        })
+        return self.try_non_player_turn_defensive_pp_sequence(
+            initial_expectation,
+            evaluate_candidate,
+            field_grid=field_grid,
+        )
+
+    def execute_non_player_turn_area_then_defensive_pp_fallback(
+        self,
+        terrain_types: list[int] | tuple[int, ...],
+        width: int,
+        height: int,
+        *,
+        field_grid: FieldTypeGrid | None = None,
+        rolls_by_target: dict[str, tuple[int, int | None]] | None = None,
+        terrain_costs: Mapping[int, tuple[int, ...] | list[int]] | None = None,
+        random_nibbles: tuple[int, ...] = (),
+        initial_expectation: NativeBattleExpectation | None = None,
+        evaluate_candidate=None,
+    ) -> NonPlayerTurnAreaAndDefensivePPReport:
+        """Compose runNonPlayerTurn through the native defensive-PP fallback.
+
+        A successful repair or area attack returns early and skips this PP
+        fallback. When both branches decline, the native Map expectation and
+        PP9/PP10/PP12 sequence run before the still-unimplemented
+        move/ordinary-attack/battle continuation.
+        """
+        area_report = self.execute_non_player_turn_area_attack_branch(
+            terrain_types,
+            width,
+            height,
+            field_grid=field_grid,
+            rolls_by_target=rolls_by_target,
+            terrain_costs=terrain_costs,
+            random_nibbles=random_nibbles,
+        )
+        defensive_report = None
+        if area_report.ai_policy_continues and not area_report.callback_returned_early:
+            defensive_report = self.execute_non_player_turn_defensive_pp_fallback(
+                area_report,
+                initial_expectation=initial_expectation,
+                evaluate_candidate=evaluate_candidate,
+                field_grid=field_grid,
+            )
+        return NonPlayerTurnAreaAndDefensivePPReport(
+            area_branch=area_report,
+            defensive_pp=defensive_report,
+        )
 
     def try_non_player_turn_pp_for_better_expectation(
         self,
@@ -4625,10 +4800,10 @@ class HeadlessScenarioRuntime:
         """Expose GameStage.unit:mayUsePP:minWill:expectation: as a headless leaf.
 
         The exact temporary-PP / cancellation / strict-improvement / permanent
-        activation sequence is modeled here. The expectation evaluator remains
-        an injected dependency until Map.battleExpectation: has been fully
-        reconstructed; this method therefore does not claim to execute the
-        complete defensive-PP policy in runNonPlayerTurn.
+        activation sequence is modeled here. This single-attempt convenience
+        still accepts an evaluator explicitly; the complete PP9/PP10/PP12
+        continuation can use the native Map scorer through
+        try_non_player_turn_defensive_pp_sequence(...).
         """
         active_name = self.state.stage.active_unit
         if not isinstance(active_name, str) or not active_name:
