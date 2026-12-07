@@ -291,11 +291,13 @@ def route_native_ai_move_pattern(
     """Reconstruct the second, target-rooted phase of Map.moveAsMovePattern:.
 
     ARMv7 order:
-    1. Build a fresh mobility/backpointer map rooted at the selected target,
-       using Unit.aiMobility + 0x26ac and Unit.movementType.
+    1. Build a temporary backpointer map rooted at the selected target with
+       the fixed 0x26ac mobility argument and Unit.movementType. Restore the
+       original actor-rooted cellMobility buffer while retaining these target
+       backpointers.
     2. Call Map.placeAllUnits, then clear the selected target's unitPlaced byte.
     3. Seed PointQueue with the target. FIFO expansion checks right/down/left/up;
-       it enqueues only occupied neighbours whose target-rooted cellMobility is
+       it enqueues only occupied neighbours whose actor-rooted cellMobility is
        strictly greater than 0x2710, clearing unitPlaced as each is enqueued.
     4. Every popped cell with unitPlaced == 0 competes by descending
        cellMobility. Equal mobility is resolved by the smaller
@@ -330,10 +332,8 @@ def route_native_ai_move_pattern(
     # fixed 0x26ac budget, then restores the original actor-rooted cellMobility
     # array while retaining the target-rooted scratchPad/backpointers.
     target_path_map = build_mobility_map(
-        # FieldTypeGrid is not retained by the selection report, but the
-        # first pass stores a cell for every map location. The field types
-        # therefore travel with the selection via this explicit argument
-        # attached below by select_native_ai_move_pattern_target.
+        # The FieldTypeGrid is retained with the target-selection result so
+        # this temporary backpointer map uses the original terrain.
         selection.field_types,
         first_map.width,
         first_map.height,
