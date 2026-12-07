@@ -1077,3 +1077,40 @@ bde3f461624764d2955176ea98522ea329162490:
 Weighted progress remains **37.2% overall / Stage 2 63.60%**. This repairs
 state continuity between consecutive player Battles but adds no new combat
 subsystem and does not satisfy the full original Stage01 mission exit condition.
+
+## 2026-12-07 — original Stage01 Section 4 and loss callback
+
+The original script's Section 4 exposed a parser bug:
+specificunit Huben Draknir is one Unit-name argument, not two whitespace
+tokens. _apply_move_pattern now splits the raw attribute only once and
+keeps the complete remainder as the target name. Unit-level and full
+#set integration regressions cover the original spelling.
+
+Added opt-in original-data tests:
+- Run original Stage01 Section 1 then Section 4 and verify Defender receives
+  MovePattern 2 targeting Huben Draknir.
+- Seed the already-selected PyroKnight-versus-Huben Battle with Huben HP
+  1065; the original tables calculate a 1306-damage lethal result from
+  explicit rolls. The native-derived Battle finish callback dispatches
+  original Section 4, completes finishTurn and user-touch presentation, and
+  the final destroyed collection matches allied Luke / Pilot ID 1. The next
+  scheduler pass returns activeUnit=None, isGameOver=True,
+  isStageOver=True.
+
+This confirms the original-data defeat callback, not a continuous replay of
+every preceding Stage01 movement and NPC cycle. The test deliberately seeds
+the selected Battle boundary. A complete uninterrupted original Stage01
+mission replay remains outstanding.
+
+Local with original archive configured:
+- test_unit_attributes.py: 16 passed.
+- test_headless_runtime.py: 145 passed, one expected skip.
+- test_original_stage01_combat_replay.py: 3 passed.
+- python -m compileall -q tools tests: passed.
+
+Public push #47885475322 and PR #47885492151 on code head
+032975639087d6865f9fcb3a97a5c4b593a4bf05 passed 760 tests with five expected
+external-data skips and compileall.
+
+Weighted progress remains 37.2% overall / Stage 2 63.60%. The complete
+uninterrupted original-data mission exit condition remains open.
