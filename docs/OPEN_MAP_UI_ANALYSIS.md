@@ -306,6 +306,68 @@ The tab action methods therefore perform the content operation first and use `se
 
 This explains why `showMap` only has to play sound 0x16 and call `setMapPane`: the latter creates the miniature map from the current screen's Map, replaces the pane content, and selects the Map button.
 
+## OpenMap Area Attack, ability panel, and Heal-target commands
+
+These methods are the OpenMap controller's own actions. Their flow is distinct from the similarly named `FocusedMapUiController` callbacks.
+
+### `commandAreaAttack:` — aim mode and confirmation
+
+`OpenMapUiController.commandAreaAttack:` (Thumb IMP `0x47b01`, body starts `0x47b00`) first plays SoundManager sound **0x16**, then reads the sender UIButton's `isSelected`.
+
+When the button is **not selected**, it reads `mapScreen.activeUnit.areaWeaponId` and changes the current OpenMap state:
+
+- ID **0** → `[OpenMapUiState stateArchThunderAim]`.
+- Nonzero ID → `[OpenMapUiState stateMassAttackAim]`.
+
+When the button **is selected**, the same callback confirms the attack. It reads `activeUnit.areaWeaponId` again and branches:
+
+- ID **0**: the zero value is passed as the object argument to `GameStage.setAttackArea:` (effectively `nil`). It does **not** read the view-owned MassAttackArea.
+- Nonzero ID (the generic shape path): obtains `mapScreen.effectView.massAttackArea.attackArea` and passes that object to `GameStage.setAttackArea:`.
+
+Both confirmation branches then call `FieldMapScreen.endUserTurn` followed by `GameStage.areaAttack`. The ID0 nil-attack-area call is directly visible in the branch at Thumb `0x47b46–0x47b74`; the generic AttackArea getter chain is at `0x47b4a–0x47b62`. The state selection is at `0x47b9a–0x47bd6`.
+
+This is a material difference worth preserving: OpenMap does not send an Arch Thunder view-area object. It sets GameStage.attackArea to nil, and the separate native Arch Thunder producer obtains the screen-owned focus point.
+
+### OpenMap area-aim cancel and button presentation
+
+The mode-specific cancellation callbacks also differ:
+
+- `cancelMassAttackAimMode` (Thumb `0x47d01`): obtain `mapScreen.effectView`, call `clearMassAttackArea`, hide UnitMenu, then change to `[OpenMapUiState stateUnitMenu]`.
+- `cancelArchThunderAimMode` (Thumb `0x47d61`): obtain `mapScreen.effectView`, call `clearMassAttackArea` **and** `clearAttackArea`, hide UnitMenu, then change to UnitMenu.
+
+Thus Arch Thunder cancellation clears an additional AttackArea object; it is not just an alias of MassAttack cancellation.
+
+`showAreaAttackMenu` (Thumb `0x47dd1`) configures the UnitMenu buttons by setting **Use Ability hidden**, **Wait hidden**, **Done hidden**, and **Area Attack selected**. It does not itself run either area-attack producer.
+
+### `commandUseAbility` — only opens the panel
+
+`OpenMapUiController.commandUseAbility` (Thumb IMP `0x47c25`, body starts `0x47c24`) sends sound **0x1a**, hides the Tactics button, disables FieldMapScreen user interaction, obtains `GameStage.activePilot`, and calls `FieldMapScreen.showAbilityPanel:` with that Pilot.
+
+The callback stops at panel presentation. There is no `Pilot.activatePP:`, Will charge, PP-flag write, or turn-finished signal in this method. The selected ability's actual application is a later panel callback and must not be attributed to `commandUseAbility`.
+
+### `tryHealCell:` and Heal-target mode
+
+`OpenMapUiController.tryHealCell:` (Thumb IMP `0x47e19`, body starts `0x47e18`) receives a CGPoint cell and checks the Unit at that map cell:
+
+1. `Map.unitAtCell:` resolves the occupant.
+2. `Unit.isAllyUnit` must be true.
+3. `Unit.isMaxHP` must be false.
+
+An empty cell, a non-ally, or an ally already at max HP returns without invoking the heal operation. For an eligible target, the callback disables user interaction, sends `GameStage.healUnit:` with the Unit, calls `FieldMapScreen.unitStatusChanged:` for that same Unit, re-enables interaction, then invokes `cancelHealTargetMode`. It does not call `GameStage.repairUnit:` and does not directly set `turnFinishedCondition` in this handler.
+
+`setHealTargetMode` (Thumb `0x47f1d`) prepares the target-selection presentation in order:
+
+1. Hide Tactics.
+2. Hide UnitMenu.
+3. Hide the normal action area.
+4. Hide the current focus marker.
+5. Obtain `FieldMapScreen.activeUnit` and call `FieldMapScreen.highlightHealTargetsOfUnit:`.
+6. Show the Cancel button.
+
+`cancelHealTargetMode` (Thumb `0x47eb9`) clears the repair-area overlay through `FieldMapScreen.hideRepairArea`, hides Cancel, moves focus back to the active Unit, then returns to `[OpenMapUiState stateUnitMenu]`.
+
+These callbacks establish that OpenMap's Heal target selection ends at `GameStage.healUnit:`; the detailed HP / PP11 semantics are documented separately for the Focused controller and GameStage. No automatic equivalence between the two controller families is assumed here.
+
 ## Important boundaries / still not claimed
 
 - This analysis reconstructs tap routing, eligibility gates, and target-selection transitions from the original ARMv7 code.
