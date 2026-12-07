@@ -1001,3 +1001,18 @@ Important ABI correction: `Battle.counterWeapon` is copied from `GameStage.oppon
 Added `HeadlessScenarioRuntime.execute_battle_show_battle_scene(...)`. It preflights both result calculations and both resource mutations on a detached state before committing anything, requires injected dice only for the branches that actually roll, then reuses the existing primary and counter result/resource helpers. It returns with an explicit `awaiting_battle_scene_finish` state; it does not apply HP/EXP yet. The already reconstructed `finish_battle_scene()` remains the separate callback that applies primary then counter results and signals `turnFinishedCondition`.
 
 Regression coverage includes the no-counter branch and `savePlayerStatus` player/non-player behavior, the complete primary → resource → counter → resource → animation order, missing counter dice atomic rejection, and positive counter-slot parity with the unmodified primary calculation. GitHub Actions push run [#1385](https://github.com/metastigma-translations/Eustrath/actions/runs/47760635681) and pull_request run [#1384](https://github.com/metastigma-translations/Eustrath/actions/runs/47760632371) both passed **655 tests** and `python -m compileall -q tools tests`.
+
+
+## 2026-12-07 progress — complete ordinary Battle → finishTurn → touch lifecycle
+
+Extended the ordinary Tianerx Optimus battle composition test into a single cross-callback replay:
+
+`enterBattle` → `execute_battle_show_battle_scene` → `finish_battle_scene` → `finish_turn_before_user_touch` → external `signal_user_touch` → `finish_turn_presentation`.
+
+This exercises Battle construction, primary result/resource use, no-counter sentinel, battle-result HP application and turn-finished signaling, the ordinary `finishBattle` branch, active-Unit finish-turn gauge / PP accounting, Pilot Will display flush, the user-touch condition, then the hide / clear Battle reference / stop battle music / scene-event flush tail. The battle scene itself remains a UI request; dice are injected, not generated.
+
+The integration also exposed and fixed a no-counter finalization assumption: when `counterResult.damage < 0`, native `opponentCountered` is false and the player-Pilot experience selector does not read `counterResult.destroyed`, `experience` or `level`. `prepare_battle_finish_experience` now reads reverse-result fields only when `damage >= 0`; the no-counter sentinel is sufficient to preserve the primary result's experience/level.
+
+The test fixture explicitly sets Tiana to allied faction 0 and Inishiard to enemy faction 1. This avoids leaving either faction unresolved for the already reconstructed `collectDestroyed → checkGameOver` pass and prevents the fixture from accidentally using the living ally Luke game-over predicate.
+
+The complete lifecycle is covered in one test, while the component leaves retain their own focused tests. GitHub Actions push run [#1407](https://github.com/metastigma-translations/Eustrath/actions/runs/47761553986) and pull_request run [#1406](https://github.com/metastigma-translations/Eustrath/actions/runs/47761545661) both passed **656 tests** and `python -m compileall -q tools tests`.
