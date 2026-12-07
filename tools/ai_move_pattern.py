@@ -288,21 +288,22 @@ def route_native_ai_move_pattern(
     state: RuntimeState,
     selection: NativeAIMovePatternSelection,
 ) -> NativeAIMovePatternRoute:
-    """Reconstruct the second, target-rooted phase of Map.moveAsMovePattern:.
+    """Reconstruct the second phase of Map.moveAsMovePattern: from ARMv7.
 
-    ARMv7 order:
+    Native order:
     1. Build a temporary backpointer map rooted at the selected target with
-       the fixed 0x26ac mobility argument and Unit.movementType. Restore the
-       original actor-rooted cellMobility buffer while retaining these target
-       backpointers.
-    2. Call Map.placeAllUnits, then clear the selected target's unitPlaced byte.
-    3. Seed PointQueue with the target. FIFO expansion checks right/down/left/up;
-       it enqueues only occupied neighbours whose actor-rooted cellMobility is
-       strictly greater than 0x2710, clearing unitPlaced as each is enqueued.
+       the fixed 0x26ac mobility argument and Unit.movementType. Keep its
+       cellMobility array for candidate scoring and its scratchPad for routing;
+       restore the first actor-rooted cellMobility array on Map.
+    2. Call Map.placeAllUnits, clear the actor's original cell, and seed
+       PointQueue with that original CGPoint.
+    3. FIFO expansion checks right, down, left, up. It enqueues only occupied
+       neighbours whose actor-rooted cellMobility is strictly greater than
+       0x2710, clearing unitPlaced as each is enqueued.
     4. Every popped cell with unitPlaced == 0 competes by descending
-       cellMobility. Equal mobility is resolved by the smaller
-       abs(abs(dx) - abs(dy)) relative to the active Unit's original cell.
-       Strict comparisons retain the first full tie.
+       target-rooted cellMobility. Equal mobility is resolved by the smaller
+       abs(abs(dx) - abs(dy)) relative to the actor's original cell. Strict
+       comparisons retain the first full tie.
     5. The selected point is passed to Map.moveUnit:toCell:. That method uses
        placeEnemiesOfUnit: / emptyCellNearCell: and the retained scratchPad
        backpointers to resolve the final empty destination and movement path.
