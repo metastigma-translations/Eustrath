@@ -3254,6 +3254,77 @@ class BattleShowSceneCompositionTests(unittest.TestCase):
             before[2:],
         )
 
+
+    def test_enter_battle_show_scene_battle_callback_and_finish_turn_pipeline(self):
+        runtime, attacker, defender, pilot = self.make_runtime(counter_weapon=-1)
+        stage = runtime.state.stage
+        stage.battle = None
+        stage.live_units[:] = [attacker.name, defender.name]
+        stage.map_units[:] = [attacker.name, defender.name]
+        stage.did_move = False
+        stage.did_attack = False
+        stage.did_repair = False
+        stage.turn_finished_condition_signaled = False
+        attacker.action_gauge = 8000.0
+        defender.action_gauge = 8000.0
+
+        entered = runtime.enter_battle()
+        self.assertTrue(entered.battle_created)
+        self.assertIsNotNone(stage.battle)
+        battle = stage.battle
+
+        scene = runtime.execute_battle_show_battle_scene(
+            FieldTypeGrid("<enter-to-finish-turn>", 2, 1, (1, 1)),
+            primary_hit_die_roll=0,
+            primary_critical_die_roll=99,
+        )
+        self.assertTrue(scene.awaiting_battle_scene_finish)
+        self.assertFalse(stage.turn_finished_condition_signaled)
+        self.assertFalse(battle.attack_result.destroyed)
+        hp_before = defender.current_hp
+
+        callback = runtime.finish_battle_scene()
+
+        self.assertTrue(callback.turn_finished_condition_signaled)
+        self.assertTrue(stage.did_attack)
+        self.assertTrue(stage.turn_finished_condition_signaled)
+        self.assertLess(defender.current_hp, hp_before)
+
+        finish = runtime.finish_turn_before_user_touch(
+            parse_scenario(
+                "<begin 1>\n<end 1>\n",
+                "battle-show-scene-finish-turn",
+            )
+        )
+        self.assertIsNotNone(finish)
+        assert finish is not None
+        self.assertTrue(finish.completed)
+        self.assertTrue(finish.awaiting_user_touch)
+        self.assertEqual(finish.combat.branch.dispatch_selector, "finishBattle")
+        self.assertIsNotNone(finish.combat.battle_finish)
+        self.assertEqual(finish.unit_effects.action_gauge_cost, 10000.0)
+        self.assertEqual(attacker.action_gauge, -2000.0)
+        self.assertTrue(stage.turn_results_shown)
+        self.assertFalse(stage.user_touch_condition_signaled)
+
+        event_types = [event["type"] for event in runtime.state.scene_events]
+        ordered = [
+            "battle_initialized",
+            "battle_show_battle_scene_started",
+            "battle_primary_attack_result_built",
+            "battle_primary_weapon_resources_consumed",
+            "battle_counter_skipped",
+            "battle_animation_requested",
+            "native_condition_signaled",
+            "finish_battle_completed_from_finish_turn",
+            "finish_turn_unit_accounting_applied",
+            "turn_results_screen_show_requested",
+            "finish_turn_waiting_for_user_touch",
+        ]
+        positions = [event_types.index(kind) for kind in ordered]
+        self.assertEqual(positions, sorted(positions))
+        self.assertEqual(pilot.pp_flags[10], 0)
+
     def test_show_battle_scene_skips_player_pilot_save_for_ai_pilot(self):
         runtime, _attacker, _defender, pilot = self.make_runtime(counter_weapon=-1)
         pilot.player_controlled = False
