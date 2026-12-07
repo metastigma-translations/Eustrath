@@ -469,35 +469,43 @@ std::vector<UiButton> makeButtons(
     float logicalHeight,
     bool fullscreen) {
     std::vector<UiButton> buttons;
-    const float width = (screen == Screen::Title) ? 250.0F : 270.0F;
+    const float width = 270.0F;
     const float height = 25.0F;
-    const float x = (logicalWidth - width) * 0.5F;
-    const float gap = 7.0F;
-
-    auto add = [&](std::u32string_view label, bool enabled = true) {
-        const float y = (logicalHeight * 0.5F - 82.0F) +
-            static_cast<float>(buttons.size()) * (height + gap);
+    const float centeredX = (logicalWidth - width) * 0.5F;
+    const auto add = [&](float x, float y, std::u32string_view label, bool enabled = true) {
         buttons.push_back({SDL_FRect{x, y, width, height}, label, enabled});
     };
 
     if (screen == Screen::Title) {
-        add(U"\u041d\u041e\u0412\u0410\u042f \u0418\u0413\u0420\u0410");
-        add(U"\u041f\u0420\u041e\u0414\u041e\u041b\u0416\u0418\u0422\u042c", false);
-        add(U"\u041d\u0410\u0421\u0422\u0420\u041e\u0419\u041a\u0418");
-        add(U"\u041e\u0411 \u0418\u0413\u0420\u0415");
-        add(U"\u0422\u0415\u0421\u0422\u041e\u0412\u042b\u0419 \u0411\u041e\u0419", false);
-        add(U"\u0412\u042b\u0425\u041e\u0414");
+        const float titleWidth = 250.0F;
+        const float x = (logicalWidth - titleWidth) * 0.5F;
+        const float firstY = logicalHeight * 0.5F - 82.0F;
+        const auto addTitle = [&](int row, std::u32string_view label, bool enabled = true) {
+            buttons.push_back({SDL_FRect{x, firstY + static_cast<float>(row) * 32.0F,
+                titleWidth, height}, label, enabled});
+        };
+        addTitle(0, U"\u041d\u043e\u0432\u0430\u044f \u0438\u0433\u0440\u0430");
+        addTitle(1, U"\u041f\u0440\u043e\u0434\u043e\u043b\u0436\u0438\u0442\u044c", false);
+        addTitle(2, U"\u041d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438");
+        addTitle(3, U"\u041e\u0431 \u0438\u0433\u0440\u0435");
+        addTitle(4, U"\u0422\u0435\u0441\u0442\u043e\u0432\u044b\u0439 \u0431\u043e\u0439", false);
+        addTitle(5, U"\u0412\u044b\u0445\u043e\u0434");
     } else if (screen == Screen::StageSelect) {
-        add(U"\u041d\u0410\u0427\u0410\u0422\u042c \u0413\u041b\u0410\u0412\u0423 01");
-        add(U"\u041d\u0410\u0417\u0410\u0414");
+        const float firstY = logicalHeight * 0.5F + 5.0F;
+        add(centeredX, firstY, U"\u041d\u0430\u0447\u0430\u0442\u044c \u0433\u043b\u0430\u0432\u0443 01");
+        add(centeredX, firstY + 32.0F, U"\u041d\u0430\u0437\u0430\u0434");
     } else if (screen == Screen::Opening) {
-        add(U"\u0414\u0410\u041b\u0415\u0415");
-        add(U"\u041d\u0410\u0417\u0410\u0414");
+        const float rowY = logicalHeight - 58.0F;
+        add(logicalWidth * 0.5F - 250.0F, rowY, U"\u0414\u0430\u043b\u0435\u0435");
+        add(logicalWidth * 0.5F + 10.0F, rowY, U"\u041d\u0430\u0437\u0430\u0434");
     } else if (screen == Screen::Options) {
-        add(fullscreen ? U"\u041f\u041e\u041b\u041d\u042b\u0419 \u042d\u041a\u0420\u0410\u041d: \u0412\u041a\u041b\u042e\u0427\u0401\u041d" : U"\u041f\u041e\u041b\u041d\u042b\u0419 \u042d\u041a\u0420\u0410\u041d: \u0412\u042b\u041a\u041b\u042e\u0427\u0415\u041d");
-        add(U"\u041d\u0410\u0417\u0410\u0414");
+        const float firstY = logicalHeight * 0.5F - 10.0F;
+        add(centeredX, firstY, fullscreen
+            ? U"\u041f\u043e\u043b\u043d\u044b\u0439 \u044d\u043a\u0440\u0430\u043d: \u0432\u043a\u043b\u044e\u0447\u0451\u043d"
+            : U"\u041f\u043e\u043b\u043d\u044b\u0439 \u044d\u043a\u0440\u0430\u043d: \u0432\u044b\u043a\u043b\u044e\u0447\u0435\u043d");
+        add(centeredX, firstY + 32.0F, U"\u041d\u0430\u0437\u0430\u0434");
     } else if (screen == Screen::About) {
-        add(U"\u041d\u0410\u0417\u0410\u0414");
+        add(centeredX, logicalHeight - 58.0F, U"\u041d\u0430\u0437\u0430\u0434");
     }
     return buttons;
 }
@@ -578,11 +586,11 @@ void renderMenu(
             y += drawWrappedText(renderer, 32.0F, y, paragraphs[i], 90, 1, 220, 224, 220);
             y += 8.0F;
         }
-        drawTextLine(renderer, 32.0F, logicalHeight - 48.0F,
+        drawTextLine(renderer, 32.0F, logicalHeight - 82.0F,
             U"ВОЙНА МЕЖДУ ВЕФРАДОМ И КРАДИОНОМ", 1, 151, 185, 183);
         const std::u32string pageLabel = openingPage == 0 ? U"1 / 3" :
             (openingPage == 1 ? U"2 / 3" : U"3 / 3");
-        drawCenteredText(renderer, logicalWidth * 0.5F, logicalHeight - 48.0F,
+        drawCenteredText(renderer, logicalWidth * 0.5F, logicalHeight - 82.0F,
             pageLabel, 1, 198, 180, 138);
     } else if (screen == Screen::About) {
         drawCenteredText(renderer, logicalWidth * 0.5F, 55.0F, U"THE WAR OF EUSTRATH", 2, 226, 204, 153);

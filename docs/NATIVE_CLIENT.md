@@ -16,7 +16,7 @@ The PR CI builds Windows x64 and Linux x64. The preceding verified desktop build
 
 The application can start without command-line arguments. Keep the original encrypted scenario and matching field map next to the executable:
 
-    Eustrath.exe
+    Eustrath/
     ├── Eustrath.exe
     ├── Stage01.isn
     └── Stage01.fd
