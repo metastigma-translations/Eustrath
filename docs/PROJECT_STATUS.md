@@ -509,3 +509,18 @@ Source-data verification against the retained archive:
 The original script and map are therefore byte-verified against the recovery copies. This source-identity check is not a claim that the full local HeadlessScenarioRuntime opt-in test has been executed in this session. The test/code change is commit `6d2778c099166cb2ff5da0995fcdca0668670501`; paired GitHub Actions push run [#47786745308](https://github.com/metastigma-translations/Eustrath/actions/runs/47786745308) and pull_request run [#47786752923](https://github.com/metastigma-translations/Eustrath/actions/runs/47786752923) both passed **684 tests** with one skipped opt-in source-data test, plus `python -m compileall -q tools tests`. The skip is expected: public CI cannot access the private Library archive. The updated test's invocation is documented in `docs/HEADLESS_RUNTIME.md`.
 
 No weighted progress increase is claimed. Overall remains **36.3%**; Stage 2 remains **61.3%**. The test covers Stage01 startup, initial mobility maps, and opening events, not a complete win/lose mission replay.
+
+
+## 2026-12-07 — local original-archive regression completed
+
+The source ZIP supplied for this verification has embedded commit marker `0536df1bd7829f2552f8909cc2522554c1f38a1f`, exactly matching the PR #3 head tested. Extracted original game data stayed in a temporary local workspace and was not committed or uploaded to GitHub.
+
+Set `EUSTRATH_ORIGINAL_ARCHIVE_ROOT` to the extracted original archive root. The specific opt-in regression `test_external_stage01_original_isn_and_map_drive_starting_unit_mobility` passed against the original `Stage01.isn` and `Stage01.fd`. The full suite also passed with that variable set: **684 tests, zero skipped** (`Ran 684 tests in 0.471s`); `python -m compileall -q tools tests` passed.
+
+The run exercised runtime DES decryption of the 10,617-byte original `.isn`, parsing and execution of Stage01 section 1, resolution of 8 starting Units and 9 Pilots, registration of 6 events, parsing of the 30×30 original map and generation of all 8 starting-unit mobility maps. It then killed Scout-1 and verified the real section-2 conditional dispatch, followed by the 100-tick event dispatch to section 7.
+
+Input identity:
+- `Stage01.isn`: SHA-256 `df90a125f56fac07a5d4d028edd51895c0cf6649c3647356c5f56c641808c130`.
+- `Stage01.fd`: SHA-256 `42bbd0bfe17421c2fcd41da76e5adcf676b36a61db8aeb8fbe75753f91eaced4`.
+
+This supersedes the earlier note that the full local opt-in integration test had not yet been executed. Public CI still skips that source-backed test because the private archive is unavailable on its runner; the local run is the evidence for the original-data path. No weighted project-progress increase is claimed: 36.3% overall / Stage 2 61.3%. This is not a full Stage01 win/lose mission replay.
