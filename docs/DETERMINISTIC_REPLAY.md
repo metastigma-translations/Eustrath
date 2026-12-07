@@ -67,8 +67,10 @@ not perform file I/O.
 
 ## First regression slice
 
-`tests/test_deterministic_replay.py` records a known Stage01 event-lifecycle
-fixture in five explicit steps:
+`tests/test_deterministic_replay.py` records a compact Stage01-shaped
+event-lifecycle regression fixture in five explicit steps. It mirrors the
+relevant destroyed-enemy and fixed-timer event patterns; it does **not** load
+the original encrypted `Stage01.isn` or claim an original-data mission replay:
 
 1. Register the `any-enemy isdestroyed` and `timeelapsed` events.
 2. Destroy the unpiloted enemy Scout-1.
@@ -81,6 +83,10 @@ requires byte-identical JSONL output and identical final state hashes. It also
 checks mapping/set ordering, preservation of native list order, unsupported
 object rejection, and fail-closed exception recording.
 
-This is a deterministic event slice, not a complete Stage01 mission replay.
-The mission exit condition remains: run an entire early mission from original
-startup data to a verified win or loss with deterministic state transitions.
+This is a synthetic deterministic event fixture, not a replay of the original
+encrypted `Stage01.isn`, and not a complete Stage01 mission replay. The
+separate opt-in original-archive test still provides the original-data startup
+and map validation; public CI skips it because the archive is not present on
+the runner. The mission exit condition remains: run an entire early mission
+from original startup data to a verified win or loss with deterministic state
+transitions.
