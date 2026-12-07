@@ -414,6 +414,92 @@ class OriginalStage01CombatReplayTests(unittest.TestCase):
         self.assertEqual(defender.target.kind, "unit")
         self.assertEqual(defender.target.unit_name, "Huben Draknir")
 
+    def test_original_stage01_defeat_runs_section4_and_stops_scheduler(self):
+        archive_value = os.environ.get("EUSTRATH_ORIGINAL_ARCHIVE_ROOT")
+        if not archive_value:
+            self.skipTest(
+                "set EUSTRATH_ORIGINAL_ARCHIVE_ROOT to a directory containing original Stage01.isn and Stage01.fd"
+            )
+
+        archive_root = Path(archive_value)
+        scenario_path = archive_root / "Stage01.isn"
+        map_path = archive_root / "Stage01.fd"
+        self.assertTrue(scenario_path.is_file(), scenario_path)
+        self.assertTrue(map_path.is_file(), map_path)
+        document = parse_scenario(
+            decrypt_scenario_bytes(scenario_path.read_bytes()).decode(
+                "utf-8", errors="strict"
+            ),
+            str(scenario_path),
+        )
+        field_grid = parse_field_type_grid(
+            map_path.read_text(encoding="utf-8"), str(map_path)
+        )
+        runtime = HeadlessScenarioRuntime(map_directory=archive_root)
+        opening = runtime.execute_section(document, "1")
+        self.assertIsNone(opening.stopped_at, opening.stopped_at)
+        self.assertEqual(opening.diagnostics, [])
+
+        # Seed the already-selected NPC Battle and the player's remaining HP.
+        # The original primary result is then calculated from Stage01 Unit,
+        # Pilot, WeaponInfo and the original map tables, using explicit dice.
+        stage = runtime.state.stage
+        stage.is_resuming = False
+        stage.active_unit = "PyroKnight"
+        stage.opponent_unit = "Huben Draknir"
+        stage.active_weapon = 0
+        stage.opponent_weapon = -1
+        stage.did_move = False
+        stage.did_attack = False
+        stage.did_repair = False
+        stage.turn_finished_condition_signaled = False
+        runtime.state.units["Huben Draknir"].current_hp = 1065
+
+        entered = runtime.enter_battle()
+        self.assertTrue(entered.battle_created)
+        scene = runtime.execute_battle_show_battle_scene(
+            field_grid,
+            primary_hit_die_roll=0,
+            primary_critical_die_roll=99,
+        )
+        battle = stage.battle
+        self.assertIsNotNone(battle)
+        self.assertTrue(scene.primary_attack.result.destroyed)
+        self.assertEqual(scene.primary_attack.result.damage, 1306)
+        runtime.finish_battle_scene()
+        self.assertEqual(runtime.state.units["Huben Draknir"].current_hp, 0)
+
+        finish = runtime.finish_turn_before_user_touch(document)
+        self.assertIsNotNone(finish)
+        self.assertTrue(finish.completed, finish.unsupported_reason)
+        self.assertTrue(finish.combat.battle_finish.events.completed)
+        self.assertIn("Huben Draknir", stage.destroyed_units)
+        self.assertNotIn("Huben Draknir", stage.live_units)
+
+        # Original Stage01 Section 4 assigns the multiword specificunit target.
+        defender = runtime.state.units["Defender"]
+        self.assertEqual(defender.attack_preference, 2)
+        self.assertEqual(defender.move_pattern, 2)
+        self.assertEqual(defender.target.kind, "unit")
+        self.assertEqual(defender.target.unit_name, "Huben Draknir")
+        self.assertTrue(any(
+            event.get("type") == "event_dispatched"
+            and event.get("argument") == "4"
+            for event in runtime.state.scene_events
+        ))
+
+        runtime.signal_user_touch()
+        presentation = runtime.finish_turn_presentation(document)
+        self.assertIsNotNone(presentation)
+        self.assertTrue(presentation.event_flush.completed)
+        self.assertTrue(stage.is_game_over)
+        self.assertTrue(stage.turn_presentation_completed)
+
+        selection = runtime.find_next_active_unit()
+        self.assertIsNone(selection.active_unit)
+        self.assertTrue(selection.game_over)
+        self.assertTrue(selection.stage_over)
+
     def test_original_stage01_first_player_battle_applies_native_kill_and_finish_turn(self):
         archive_value = os.environ.get("EUSTRATH_ORIGINAL_ARCHIVE_ROOT")
         if not archive_value:
