@@ -238,9 +238,6 @@ class GameStageState:
     # for consumables while preserving equipment uniqueness in the runtime helper.
     temp_item_bag: list[str] = field(default_factory=list)
     active_unit: str | None = None
-    # Native GameStage.focusCell CGPoint copied to +[Unit setArchThunderAimPoint:]
-    # at the start of GameStage.archThunderAttack.
-    focus_cell: Position | None = None
     # Native GameStage float ivars; updated by findNextActiveUnit.
     time_tick: float | None = 0.0
     stage_time: float | None = 0.0
@@ -270,6 +267,19 @@ class GameStageState:
     battle: BattleState | None = None
 
 
+@dataclass(frozen=True)
+class ArchThunderAimState:
+    """UI-owned Arch Thunder overlay state backed by MapEffectView layers."""
+
+    attacker_unit_name: str
+    weapon_index: int
+    attack_position: Position
+    focus_cell: Position
+    aim_range: int
+    attack_range: int
+    aim_cell_valid: bool
+
+
 @dataclass
 class RuntimeState:
     # Native +[Unit archThunderAimPoint] class-global CGPoint at 0x91360.
@@ -280,10 +290,15 @@ class RuntimeState:
     pilots: dict[str, PilotState] = field(default_factory=dict)
     flags: set[str] = field(default_factory=set)
     scene_events: list[dict[str, object]] = field(default_factory=list)
-    # MapEffectView.massAttackArea is UI-owned and is distinct from GameStage.attackArea.
-    map_effect_mass_attack_area: AttackAreaState | None = None
-    # MapUiController.focusCell is distinct from GameStage.focusCell (Arch Thunder).
+    # FieldMapScreen.focusCell is the UI-owned CGPoint read by
+    # GameStage.fieldScreen.focusCell when archThunderAttack begins.
+    field_screen_focus_cell: Position | None = None
+    # Computed MapUiController.focusCell view of FieldMapScreen.focusCell.
     map_controller_focus_cell: Position | None = None
+    # UI-owned Arch Thunder attack overlay; distinct from MassAttackArea.
+    map_effect_arch_thunder_aim: ArchThunderAimState | None = None
+    # MapEffectView.massAttackArea is UI-owned and distinct from GameStage.attackArea.
+    map_effect_mass_attack_area: AttackAreaState | None = None
 
     def unit(self, name: str) -> UnitState:
         """Return/create a named unit record without imposing game defaults."""
