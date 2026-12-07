@@ -11,6 +11,7 @@ from tools.player_action_callbacks import (
     UI_STATE_MASS_ATTACK_AIM,
     execute_focused_command_attack,
     execute_focused_command_finish_turn,
+    execute_focused_command_heal,
     execute_focused_command_move,
     execute_focused_command_repair,
     execute_focused_command_use_ability,
@@ -234,6 +235,90 @@ class FocusedPlayerActionCallbackTests(unittest.TestCase):
             execute_focused_command_finish_turn(state)
 
         self.assertEqual(len(state.scene_events), before)
+
+    def test_heal_restores_target_by_pp11_and_pays_will_without_finishing_turn(self):
+        state = self.make_repair_state()
+        active = state.units["Repairer"]
+        target = state.units["Wounded"]
+        pilot = state.pilots["Evelin"]
+        levels = list(pilot.pp_levels)
+        levels[11] = 2
+        pilot.pp_levels = tuple(levels)
+        hp_before = target.current_hp
+        max_hp = resolve_unit_info(target).max_hp
+        expected_hp = min(max_hp, hp_before + (max_hp * 3) // 10)
+        will_before = pilot.will_power
+
+        report = execute_focused_command_heal(state, "Wounded")
+
+        self.assertEqual(report.ability_index, 11)
+        self.assertEqual(report.ability_level, 2)
+        self.assertEqual(report.hp_before, hp_before)
+        self.assertEqual(report.hp_after, expected_hp)
+        self.assertEqual(target.current_hp, expected_hp)
+        self.assertEqual(report.hp_restored, expected_hp - hp_before)
+        self.assertEqual(report.will_power_before, will_before)
+        self.assertEqual(report.will_power_after, will_before - 5)
+        self.assertEqual(pilot.will_power, will_before - 5)
+        self.assertEqual(pilot.pp_flags[11], 0)
+        self.assertEqual(report.wait_argument, 0x3FD33333)
+        self.assertFalse(state.stage.turn_finished_condition_signaled)
+        self.assertFalse(state.stage.did_repair)
+        self.assertEqual(
+            [
+                event["method"]
+                for event in state.scene_events
+                if event.get("type") == "native_focused_player_command_step"
+                and event.get("command") == "commandHeal"
+            ],
+            [
+                "+[SoundManager soundManager]",
+                "-[SoundManager playSound:]",
+                "-[FieldMapScreen disableUserInteraction]",
+                "_DLWaitTime",
+                "-[GameStage healUnit:]",
+                "-[FieldMapScreen showRepairAimingFromCell:toCell:]",
+                "-[Unit restoreByAbility:]",
+                "-[Unit maxHP]",
+                "-[Unit repair:]",
+                "-[Unit adjustHP:]",
+                "-[Map includesUnit:]",
+                "-[Map setEffect:]",
+                "-[Map animateHPChangeForUnit:from:to:]",
+                "-[GameStage activeUnit]",
+                "-[Unit pilot]",
+                "-[Pilot ppLevel:]",
+                "-[Pilot activatePP:]",
+                "-[FieldMapScreen unitStatusChanged:]",
+                "-[FocusedMapUiController hideHealButton]",
+                "-[MapUiController setFocusOnActiveUnit]",
+                "-[FieldMapScreen enableUserInteraction]",
+                "+[FocusedMapUiState stateUnitMenu]",
+                "-[FocusedMapUiController changeToUiState:]",
+            ],
+        )
+        complete = next(
+            event for event in state.scene_events
+            if event.get("type") == "native_player_heal_command_completed"
+        )
+        self.assertEqual(complete["heal_target"], "Wounded")
+        self.assertEqual(complete["next_state"], "FocusedMapUiStateUnitMenu")
+
+    def test_heal_preflights_pp11_will_before_changing_target_hp(self):
+        state = self.make_repair_state()
+        target = state.units["Wounded"]
+        pilot = state.pilots["Evelin"]
+        levels = list(pilot.pp_levels)
+        levels[11] = 1
+        pilot.pp_levels = tuple(levels)
+        pilot.will_power = None
+        before = (target.current_hp, tuple(state.scene_events))
+
+        with self.assertRaisesRegex(ValueError, "Will power is unknown"):
+            execute_focused_command_heal(state, "Wounded")
+
+        self.assertEqual(target.current_hp, before[0])
+        self.assertEqual(tuple(state.scene_events), before[1])
 
     def test_attack_selects_opponent_and_opens_panel_without_creating_battle(self):
         state = RuntimeState()
