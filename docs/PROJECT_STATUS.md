@@ -943,3 +943,39 @@ Current code/test HEAD:
 - PR CI [#47863676666](https://github.com/metastigma-translations/Eustrath/actions/runs/47863676666): same result.
 
 Weighted progress remains **37.2% overall / Stage 2 63.60%**. These replays extend deterministic regression coverage but do not claim a new functional subsystem or a completed Stage01 mission. Full original-data Stage01 execution from startup through a verified win or loss remains the Stage 2 exit condition.
+
+
+## 2026-12-07 — original-data Stage01 first player turn
+
+Added the opt-in deterministic replay
+\`tests/test_original_stage01_player_replay.py\`. With
+\`EUSTRATH_ORIGINAL_ARCHIVE_ROOT\` pointing to the original archive, the test
+decrypts original \`Stage01.isn\`, executes opening section 1, loads original
+\`Stage01.fd\`, and follows the real first scheduler decision to
+Huben Draknir / Luke. It records \`playATurn\` → \`startPlayerTurn\` handoff,
+then applies the explicit player input cell (11,16) through the computed
+original-map mobility/backpointer route from (11,22). It then executes
+\`commandFinishTurn\`, the shared \`finishTurn\` accounting, explicit
+user-touch signal and final presentation. Two fresh runs must produce
+byte-identical JSONL and identical full RuntimeState hashes.
+
+Verified original input hashes:
+- \`Stage01.isn\`: \`df90a125f56fac07a5d4d028edd51895c0cf6649c3647356c5f56c641808c130\`
+- \`Stage01.fd\`: \`42bbd0bfe17421c2fcd41da76e5adcf676b36a61db8aeb8fbe75753f91eaced4\`
+
+This proves one original-data player move and completed player turn. It does
+not simulate combat, enemy damage/kills or the full mission. The player target
+cell is a deterministic input, not a claimed AI/pathfinding choice.
+
+Full local suite with the original archive configured: **754 tests passed,
+zero skips**, and \`python -m compileall -q tools tests\` passed.
+
+Public CI on code head
+\`927941441627690ea358b3ac83447306ec964169\`:
+- Push [#47865996246](https://github.com/metastigma-translations/Eustrath/actions/runs/47865996246): **754 tests**, two expected external-archive skips, compileall passed.
+- PR [#47866014100](https://github.com/metastigma-translations/Eustrath/actions/runs/47866014100): same result.
+
+Weighted progress remains **37.2% overall / Stage 2 63.60%**. The first
+original-data player turn extends integration evidence but does not satisfy
+the complete early-mission Stage 2 exit condition. Full original Stage01
+combat and verified win/loss remain outstanding.
