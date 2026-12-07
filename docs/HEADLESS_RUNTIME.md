@@ -937,3 +937,17 @@ The native phases use two distinct mobility buffers and they must not be conflat
 The headless route report exposes the queue order, selected approach point, requested cell, enemy-safe resolved destination and backpointer waypoints. The post-PP runtime now connects this report to `Map.moveUnit:toCell:`, records the wait/focus/movement requests and applies the resolved logical waypoints to `Unit.cellPosition`. Rendering and movement animation remain external requests; the headless runtime does not claim to render the game.
 
 Regression coverage now includes an isolated target with no occupied route, an occupied ally/enemy chain, enemy-safe destination resolution, first-tie behaviour in target selection, the no-move-at-origin branch, and the post-PP runtime handoff. GitHub Actions push run [#1347](https://github.com/metastigma-translations/Eustrath/actions/runs/47755822103) passed **643 tests** and `python -m compileall -q tools tests`.
+
+
+## 2026-12-07 ARMv7 recheck — MovePattern post-move UI selector
+
+Verified the tail of `Map.moveAsMovePattern:` directly in the retained ARMv7 executable (`Map.moveAsMovePattern:` IMP `0xabed`, Thumb `0xabec`). When the selected approach point differs from the active Unit's saved original CGPoint, the native sequence is:
+
+1. `_DLWaitTime(0x33333333)`;
+2. obtain `Map.fieldScreen` and send `FieldMapScreen.hideFocus`;
+3. call `Map.moveUnit:toCell:` with the active Unit and selected approach CGPoint;
+4. obtain `Map.fieldScreen` again and send `FieldMapScreen.showAttackPanel:` with integer argument `2`.
+
+The final message is **not** `showAttackPanelForAIAttack`, and it is not sent when the selected point equals the actor's current position. The post-PP integration now records the precise selector and argument as `field_map_attack_panel_requested` / `move_pattern_attack_panel_argument`; it does not claim that a panel was rendered. The focus-hide request is now correctly attributed to `FieldMapScreen.hideFocus`.
+
+Regression coverage asserts the exact argument `2` and ordering after `Map.moveUnit:toCell:` but before `maybeDoBattle`. The no-move-at-origin route remains free of the wait, focus-hide, movement and attack-panel requests.
