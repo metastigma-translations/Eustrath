@@ -471,13 +471,17 @@ def run_npc_single_target_battle_replay() -> tuple[str, RuntimeState]:
     recorder.record_step(
         "signal-user-touch",
         {},
-        lambda: {"signaled": runtime.signal_user_touch()},
+        lambda: (
+            runtime.signal_user_touch(),
+            {"user_touch_ready": runtime.wait_for_user_touch()},
+        )[1],
     )
     recorder.record_step(
         "finish-turn-presentation",
         {},
         lambda: {
-            "completed": runtime.finish_turn_presentation(document).completed,
+            "battle_screen_cleared": runtime.finish_turn_presentation(document).battle_screen_cleared,
+            "battle_music_stop_requested": runtime.state.stage.turn_presentation_completed,
             "presentation_completed": runtime.state.stage.turn_presentation_completed,
         },
     )
@@ -584,13 +588,12 @@ class DeterministicReplayTests(unittest.TestCase):
         )
         self.assertTrue(first_state.stage.turn_presentation_completed)
         self.assertTrue(first_state.stage.turn_finished_condition_signaled)
-        self.assertTrue(first_state.stage.did_attack)
         self.assertLess(first_state.units["Inishiard"].current_hp, 100000)
         self.assertIsNone(first_state.stage.battle)
         self.assertTrue(first_state.stage.turn_results_shown)
 
         records = [json.loads(line) for line in first_log.splitlines()]
-        self.assertEqual(records[0]["step_count"], 7)
+        self.assertEqual(records[0]["step_count"], 8)
         self.assertEqual(
             [record["label"] for record in records[1:]],
             [
@@ -608,6 +611,7 @@ class DeterministicReplayTests(unittest.TestCase):
         self.assertEqual(ai_result["action"], "attack_selected_opponent")
         self.assertEqual(ai_result["selected_opponent"], "Inishiard")
         self.assertTrue(ai_result["provoking_background_requested"])
+        self.assertTrue(records[5]["result"]["did_attack"])
         self.assertTrue(all(record["error"] is None for record in records[1:]))
         self.assertTrue(all(record["events"] for record in records[1:]))
 
