@@ -1166,6 +1166,21 @@ Native method evidence: `FieldMapScreen.beginUserTurn` `0x2f151` / Thumb `0x2f15
 
 The helper requires the matching player-controlled, non-autoplay `TurnStartReport`, the same active Unit/Pilot, a resolved cell position and faction, all live-unit objects loaded in native order, reset action flags and an unsignaled `turnFinishedCondition`. It consumes the latest matching `native_turn_dispatch_requested` record exactly once and appends the selector trace to `RuntimeState.scene_events`.
 
-The helper stops at the dynamic `MapUiController.tappedCell:` input request. It does not choose or execute the active UI controller's concrete state handler, render UI, resolve the `FieldMapScreen.focusCell` CGPoint, create a movement/attack/ability action, mutate action flags, or signal turn completion. Focused/open controller behavior, default action-menu handling and player command policy remain outstanding. This is a headless trace of a callback boundary, not execution of Objective-C in the original app process.
+The helper stops at the dynamic `MapUiController.tappedCell:` input request. It does not choose or execute the active UI controller's concrete state handler, render UI, resolve the `FieldMapScreen.focusCell` CGPoint, create a movement/attack/ability action, mutate action flags, or signal turn completion. The focused/default tap handler is now traced through `showDefaultMenu` and `updateBasicInfoPanels` requests; menu internals, the separate OpenMap controller branch and player command policy remain outstanding. This is a headless trace of a callback boundary, not execution of Objective-C in the original app process.
 
-Validation on the supplied checkout with `EUSTRATH_ORIGINAL_ARCHIVE_ROOT` set to the extracted original archive: **692 tests passed, zero skipped**, including the original Stage01 `.isn` + `.fd` opt-in test; `python -m compileall -q tools tests` passed. Seven new focused tests cover selector order, both focus-pointer styles, invalid/stale dispatch rejection, duplicate prevention, unresolved state, and the non-fabrication of player actions.
+Validation on the supplied checkout with `EUSTRATH_ORIGINAL_ARCHIVE_ROOT` set to the extracted original archive: **692 tests passed, zero skipped**, including the original Stage01 `.isn` + `.fd` opt-in test; `python -m compileall -q tools tests` passed. Eight new focused tests cover selector order, both focus-pointer styles, invalid/stale dispatch rejection, duplicate prevention, unresolved state, and the non-fabrication of player actions.
+
+## 2026-12-07 — focused default map-tap state callback
+
+Added `tools/focused_map_ui_state.py` as a separate continuation after the `MapUiController.tappedCell:` request. The exact branch is accepted only when the caller provides the already-resolved `FocusedMapUiController` and `FocusedMapUiStateDefault` class names; the helper does not infer a focused controller from the generic UI handoff.
+
+Original ARMv7 Thumb evidence:
+- `FocusedMapUiController.beginUserTurn` `0x46508`: sends `showUnitMenu`, obtains `+[FocusedMapUiState stateDefault]`, and sets it through `changeToUiState:`.
+- `FocusedMapUiController.tappedCell:` `0x45f4c`: loads the current `uiState` and forwards the tap plus controller to `tappedCell:withController:`.
+- `FocusedMapUiStateDefault.tappedCell:withController:` `0x457a8`: sends `-[FocusedMapUiController showDefaultMenu]` and then `-[FocusedMapUiController updateBasicInfoPanels]` in that order.
+- `FocusedMapUiController.showDefaultMenu` `0x46700`; internal menu logic remains a request-only boundary.
+- `MapUiController.updateBasicInfoPanels` `0x451b8`.
+
+The new helper checks the exact controller/state arguments, latest input-handoff / dispatch identity and duplicate use, then records the four selector steps. It does not choose the controller class, resolve the focus CGPoint, execute menu internals or render the basic information panels. The `OpenMapUiController` / `OpenMapUiStateDefault` branch remains unimplemented.
+
+Seven focused tests cover selector order, explicit class gating, dispatch reference validation, duplicate prevention, and the no-gameplay-mutation / no-fabricated-point boundary. The complete local suite with the original Stage01 archive root set passed **699 tests, zero skipped**; `python -m compileall -q tools tests` passed. The original game data remains external. Weighted project completion remains 36.3% overall / Stage 2 61.3%; the Combat/AI/full-turn estimate stays 27%.
