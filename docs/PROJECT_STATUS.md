@@ -324,7 +324,7 @@ Implemented the `mayUsePP` leaf in `tools/ai_expectation.py`: require `canUsePP:
 
 Also composed the defensive PP priority order seen in `runNonPlayerTurn`: PP9 at minimum Will 110; if PP9 improves the expectation, skip PP10 / PP12; otherwise try PP10 at 110 and then PP12 at 125, comparing each attempt against the most recent expectation. Headless APIs are `try_non_player_turn_pp_for_better_expectation(...)` and `try_non_player_turn_defensive_pp_sequence(...)`.
 
-Boundary: `Map.battleExpectation:` / `Map.battleExpectationOfUnit:atPosition:moved:` is the evaluator that computes the actual combat expectation. It remains unreconstructed; the helper explicitly accepts injected candidate scores/structs instead of inventing a formula. This therefore recovers and tests the PP temporary-state contract, strict score decision and PP9/10/12 thresholds/order, but does **not** claim that the complete defensive expectation decision is integrated into the live AI callback.
+Historical boundary at the PP temporary-state checkpoint: at that point the Map expectation evaluator was unreconstructed. The 2026-12-07 implementation below now supplies the outer Map candidate-cell sweep and inner per-unit scorer as headless leaves. Automatic integration into the live `runNonPlayerTurn` defensive-PP callback remains outstanding.
 
 Five tests in `tests/test_pilot_info.py` cover temporary PP flags and cancellation. Twelve tests in `tests/test_ai_expectation.py` cover the 28-byte expectation layout, strict comparison, cleanup on exceptions, real activation and PP9/10/12 score chaining. Paired CI on code/test head `ed01bf4564b6dd7e1378110cc91c59dfcc1be850`: push [#1281](https://github.com/metastigma-translations/Eustrath/actions/runs/47671041662) and pull_request [#1282](https://github.com/metastigma-translations/Eustrath/actions/runs/47671050037) both passed **599 tests** and `python -m compileall -q tools tests`.
 
@@ -348,7 +348,33 @@ Added the per-target scan in tools/ai_expectation.py from ARMv7 IMP Map.battleEx
 
 The per-unit evaluator temporarily sets the active Unit's candidate position, walks GameStage.liveUnits in order, chooses and scores each enemy counter before the active Unit's own weapon, applies the attackType combination (own; own/3-counter; own-counter/2; own-counter/10), keeps the first equal-scoring target and restores the original position in finally. Nine new tests cover faction semantics, area exclusion, good/excellent accuracy ranking, lethal/energy preference, attack/counter scoring, stable ties, no-target defaults and exception cleanup.
 
-Boundary: this completes the Map.battleExpectationOfUnit: leaf, not the outer Map.battleExpectation: path/candidate-cell scan. The returned numeric score is reconstructed; the remaining opaque 20-byte payload is not fabricated because it includes process-local native identity. The defensive PP9/PP10/PP12 helper still requires the outer Map expectation callback; the live runNonPlayerTurn defensive fallback is not yet end-to-end connected. Weighted project progress remains 36.3%.
+Historical boundary at the per-unit scorer checkpoint; superseded by the later outer Map.battleExpectation: implementation. The returned numeric score is reconstructed; the remaining opaque 20-byte payload is not fabricated because it includes process-local native identity. The defensive PP9/PP10/PP12 helper still requires the outer Map expectation callback; the live runNonPlayerTurn defensive fallback is not yet end-to-end connected. Weighted project progress remains 36.3%.
 
 
 Weapon selection and availability both now use native Unit.energyConsumption: semantics: active PP14 removes EN cost for ordinary (non-area) weapons, but not area weapons. An additional availability test covers the PP14 discount at zero current EN. Missing weapon indexes remain `-1`; the per-unit scorer still records the first enemy with zero own/counter contribution rather than dropping the enemy candidate.
+
+## 2026-12-07 progress — outer Map.battleExpectation: scorer
+
+Implemented the outer Map.battleExpectation: layer from ARMv7 IMP 0x9939. Initial draft, superseded by the ARMv7 recheck below: the outer method does not reuse the sorted mobility-builder queue. It resets PointQueue, seeds the origin, then runs its own FIFO addPoint: traversal.
+
+The two occupancy/enemy sources remain distinct: Map.unitList builds mobility/candidate occupancy, while GameStage.liveUnits is enumerated by the inner per-unit scorer. The outer FIFO traversal is implemented independently of the sorted mobility-map pass; it clears a cellMobility word when enqueuing a neighbour and preserves the native un-cleared seed behaviour.
+
+Four tests cover native queue tie order, Map.unitList versus liveUnits occupancy, first-negative/strict-greater selection, zero-struct no-op result, and missing map-unit failure. The 28-byte return's opaque identity payload is deliberately not synthesized; the selected opponent is exposed as its stable host-side name.
+
+
+## 2026-12-07 progress — outer Map.battleExpectation: scorer
+
+Implemented the outer Map.battleExpectation: layer from ARMv7 IMP 0x9939. The method first obtains the active Unit's origin, mobility and movement type through the native shortest-path/mobility path. It then builds the occupied bitmap from Map.unitList (RuntimeState.stage.map_units), resets PointQueue and drains the native FIFO candidate sweep, and calls the existing battleExpectationOfUnit:atPosition:moved: scorer only for reachable, unoccupied cells. The moved flag is the native CGPoint inequality against the original Unit.cellPosition.
+
+MobilityMap now retains PointQueue pop order, including repeated pops caused by a cell receiving a better remaining-mobility value while older queue entries remain pending. The outer reduction accepts the first result with a non-nil opponent even when its score is negative; subsequent results replace it only when their double score is strictly greater. If no candidate has an opponent, the native result stays the zero-initialized 28-byte record. Objective-C pointer payload bytes are not fabricated; the selected opponent remains available by stable unit name in the headless report.
+
+The two occupancy/enemy sources remain distinct: Map.unitList populates unitPlaced in the outer scorer, while GameStage.liveUnits is enumerated by the inner scorer for enemy selection. Four new tests cover PointQueue-order consumption, the Map.unitList versus liveUnits distinction, negative-score/strict-greater reduction, no-opponent zero result, and unresolved Map.unitList references. The defensive PP sequence can now be supplied with the outer scorer, but the live runNonPlayerTurn callback still needs its terrain-grid/evaluator handoff.
+
+
+## 2026-12-07 disassembly correction — two distinct PointQueue passes
+
+The ARMv7 listing distinguishes two queues in this calculation. Map.getShortestPathFromUnit: calls buildMobilityMap:mobility:movement:; that method uses PointQueue.addPoint:priority: and sorted-priority insertion. After that preparation, Map.battleExpectation: clears the same queue, adds the original cell through PointQueue.addPoint: (the no-priority overload, which inserts at the tail), and performs a separate FIFO traversal. The outer traversal expands fixed right, down, left, up neighbours; it admits only positive cellMobility entries whose unitPlaced byte is zero, and clears each cellMobility word when the point is enqueued.
+
+The outer unitPlaced rebuild explicitly skips the active Unit by pointer identity (Map.unitList item == argument Unit), so the origin itself is scored first with moved=NO. This is separate from the occupancy input used by the earlier buildMobilityMap pass, which sees the map's pre-existing unit-placement state and applies the fixed 0x24 cost to occupied terrain entries. Tests and docs now model these two phases independently.
+
+The seed point is appended without clearing its own cellMobility value. Once the first adjacent point is removed, that point can enqueue the origin one more time; the neighbour is then marked zero, preventing later duplicates. The scorer therefore preserves this native duplicate rather than imposing a visited-set deduplication.

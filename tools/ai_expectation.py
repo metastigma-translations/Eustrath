@@ -10,6 +10,8 @@ terrain/combat model has been reconstructed.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from collections import deque
+from collections.abc import Mapping, Sequence
 import math
 import struct
 from typing import Callable
@@ -24,7 +26,12 @@ from tools.combat_calculation import (
 from tools.combat_resources import unit_is_area_weapon, unit_is_weapon_available
 from tools.runtime_state import Position
 from tools.validate_maps import FieldTypeGrid
-from tools.unit_movement_stats import active_pp_level
+from tools.unit_movement_stats import active_pp_level, calculate_unit_movement_stats
+from tools.mobility_map import (
+    MobilityMap,
+    build_mobility_map,
+    build_unit_placement_grid,
+)
 
 from tools.pilot_info import (
     PilotPPActivationReport,
@@ -659,4 +666,200 @@ def evaluate_native_battle_expectation_of_unit(
         opponent_weapon_index=best_counter_weapon,
         own_attack_score=best_own_score,
         counter_attack_score=best_counter_score,
+    )
+
+
+@dataclass(frozen=True)
+class NativeMapBattleExpectationReport:
+    """Headless result for Map.battleExpectation: (ARMv7 IMP 0x9939)."""
+
+    unit_name: str
+    origin: Position
+    mobility: int
+    movement_type: int
+    mobility_map: MobilityMap
+    mobility_occupancy: bytes
+    unit_placed: bytes
+    queue_positions: tuple[Position, ...]
+    evaluated_positions: tuple[Position, ...]
+    selected_position: Position | None
+    selected_unit_report: NativeBattleExpectationOfUnitReport | None
+    expectation: NativeBattleExpectation
+
+
+def _native_map_expectation_queue(
+    mobility_map: MobilityMap,
+    unit_placed: bytes,
+) -> tuple[Position, ...]:
+    """Mirror the second PointQueue pass in Map.battleExpectation:.
+
+    Unlike buildMobilityMap's sorted addPoint:priority: pass, the outer
+    scorer calls PointQueue.addPoint:, which appends at the tail. It seeds the
+    origin, removes from the head, and considers right/down/left/up neighbours.
+    A reachable unoccupied neighbour is marked visited by clearing its
+    cellMobility word when it is enqueued. The seed itself is not cleared by
+    the initial addPoint: call.
+    """
+    if len(unit_placed) != mobility_map.width * mobility_map.height:
+        raise ValueError("unit_placed dimensions do not match mobility map")
+
+    remaining = list(mobility_map.cell_mobility)
+    origin = mobility_map.start
+    queue = deque([origin])
+    removed: list[Position] = []
+
+    # The ARM loop uses this fixed order for every removed point:
+    # addPoint:(x+1,y), addPoint:(x,y+1), addPoint:(x-1,y), addPoint:(x,y-1).
+    directions = ((1, 0), (0, 1), (-1, 0), (0, -1))
+    while queue:
+        current = queue.popleft()
+        removed.append(current)
+        for dx, dy in directions:
+            x = current.x + dx
+            y = current.y + dy
+            if not (0 <= x < mobility_map.width and 0 <= y < mobility_map.height):
+                continue
+            index = y * mobility_map.width + x
+            if remaining[index] <= 0 or unit_placed[index] != 0:
+                continue
+            queue.append(Position(x, y))
+            remaining[index] = 0
+    return tuple(removed)
+
+
+def evaluate_native_map_battle_expectation(
+    state: RuntimeState,
+    unit_name: str,
+    field_grid: FieldTypeGrid,
+    *,
+    terrain_costs: Mapping[int, Sequence[int]] | None = None,
+) -> NativeMapBattleExpectationReport:
+    """Mirror Map.battleExpectation: (ARMv7 IMP 0x9939).
+
+    The shortest-path preparation first creates the mobility map with the
+    native sorted-priority PointQueue. The outer expectation then rebuilds
+    unitPlaced from Map.unitList while excluding the active Unit, resets that
+    queue and performs a separate FIFO traversal using PointQueue.addPoint:.
+
+    During the mobility preparation, occupied cells from Map.unitList cost
+    the native fixed 0x24 movement points. During the outer candidate sweep,
+    occupied cells are not enqueued at all. The active Unit is excluded from
+    the outer bitmap, so its original position is evaluated first with moved=NO.
+
+    Map.unitList and GameStage.liveUnits remain separate: Map.unitList supplies
+    both occupancy passes; the inner per-unit scorer enumerates liveUnits.
+    """
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    if not isinstance(field_grid, FieldTypeGrid):
+        raise ValueError("field_grid must be a FieldTypeGrid")
+    if not isinstance(unit_name, str) or not unit_name:
+        raise ValueError("unit_name must be a non-empty string")
+    if field_grid.width <= 0 or field_grid.height <= 0:
+        raise ValueError("field grid dimensions must be positive")
+    if len(field_grid.field_types) != field_grid.width * field_grid.height:
+        raise ValueError("field grid dimensions do not match its field-type array")
+
+    active = state.units.get(unit_name)
+    if active is None:
+        raise ValueError(f"active Unit {unit_name!r} is not loaded")
+    origin = active.cell_position
+    if origin is None:
+        raise ValueError(f"active Unit {unit_name!r} cellPosition is unresolved")
+
+    mobility, movement_type = calculate_unit_movement_stats(state, unit_name)
+
+    map_unit_positions: list[Position] = []
+    candidate_positions: list[Position] = []
+    for mapped_name in tuple(state.stage.map_units):
+        mapped_unit = state.units.get(mapped_name)
+        if mapped_unit is None:
+            raise ValueError(
+                f"Map.unitList references unloaded Unit {mapped_name!r}"
+            )
+        if mapped_unit.cell_position is None:
+            raise ValueError(
+                f"Map.unitList Unit {mapped_name!r} cellPosition is unresolved"
+            )
+        map_unit_positions.append(mapped_unit.cell_position)
+        if mapped_name != unit_name:
+            candidate_positions.append(mapped_unit.cell_position)
+
+    # Map.getShortestPathFromUnit: runs before the outer method rebuilds
+    # unitPlaced. The map's pre-existing occupancy includes every Map.unitList
+    # Unit, including the active Unit, for visitCell's 36-point occupied cost.
+    mobility_occupancy = build_unit_placement_grid(
+        field_grid.width,
+        field_grid.height,
+        map_unit_positions,
+    )
+    movement_map = build_mobility_map(
+        field_grid.field_types,
+        field_grid.width,
+        field_grid.height,
+        origin,
+        mobility,
+        movement_type,
+        terrain_costs=terrain_costs,
+        unit_placed=mobility_occupancy,
+    )
+
+    # The outer selector clears/rebuilds unitPlaced from Map.unitList but skips
+    # the active object (seen in the pointer identity comparison at 0x99ca).
+    unit_placed = build_unit_placement_grid(
+        field_grid.width,
+        field_grid.height,
+        candidate_positions,
+    )
+    queue_positions = _native_map_expectation_queue(movement_map, unit_placed)
+
+    evaluated: list[Position] = []
+    best_report: NativeBattleExpectationOfUnitReport | None = None
+    best_position: Position | None = None
+
+    for candidate in queue_positions:
+        index = movement_map.index(candidate)
+        # The seed is the active Unit's original cell and is deliberately
+        # unmarked in unitPlaced; all subsequent cells were enqueued only
+        # after the native positive-cellMobility / unoccupied checks.
+        if unit_placed[index] != 0:
+            continue
+        moved = candidate.x != origin.x or candidate.y != origin.y
+        candidate_report = evaluate_native_battle_expectation_of_unit(
+            state,
+            unit_name,
+            candidate,
+            moved,
+            field_grid,
+        )
+        evaluated.append(candidate)
+
+        if candidate_report.opponent_unit_name is None:
+            continue
+        if (
+            best_report is None
+            or candidate_report.expectation.score
+            > best_report.expectation.score
+        ):
+            best_report = candidate_report
+            best_position = candidate
+
+    expectation = (
+        best_report.expectation
+        if best_report is not None
+        else NativeBattleExpectation(0.0, bytes(20))
+    )
+    return NativeMapBattleExpectationReport(
+        unit_name=unit_name,
+        origin=origin,
+        mobility=mobility,
+        movement_type=movement_type,
+        mobility_map=movement_map,
+        mobility_occupancy=mobility_occupancy,
+        unit_placed=unit_placed,
+        queue_positions=queue_positions,
+        evaluated_positions=tuple(evaluated),
+        selected_position=best_position,
+        selected_unit_report=best_report,
+        expectation=expectation,
     )

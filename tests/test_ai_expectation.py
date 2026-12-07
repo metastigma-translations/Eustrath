@@ -11,6 +11,7 @@ from tools.ai_expectation import (
     native_unit_is_enemy,
     native_weapon_for_attack,
     evaluate_native_battle_expectation_of_unit,
+    evaluate_native_map_battle_expectation,
 )
 from tools.runtime_state import PilotState, Position, RuntimeState, UnitState
 from tools.pilot_info import resolve_pilot_info
@@ -575,5 +576,150 @@ class NativeMapBattleExpectationLeafTests(unittest.TestCase):
 
 
 
-if __name__ == "__main__":
-    unittest.main()
+
+
+class NativeMapBattleExpectationOuterTests(unittest.TestCase):
+    def make_state(self):
+        state = RuntimeState()
+        active = UnitState(
+            name="Active", cell_position=Position(1, 1),
+            current_hp=100, current_energy=100, attack_type=0,
+        )
+        enemy = UnitState(
+            name="Enemy", cell_position=Position(4, 1),
+            current_hp=50, current_energy=100, attack_type=0,
+        )
+        mapped_only = UnitState(
+            name="MapOnly", cell_position=Position(0, 1),
+            current_hp=50, current_energy=100, attack_type=0,
+        )
+        live_only = UnitState(
+            name="LiveOnly", cell_position=Position(1, 0),
+            current_hp=50, current_energy=100, attack_type=0,
+        )
+        state.units.update({
+            active.name: active,
+            enemy.name: enemy,
+            mapped_only.name: mapped_only,
+            live_only.name: live_only,
+        })
+        state.stage.map_units[:] = ["Active", "Enemy", "MapOnly"]
+        # The inner scorer has its own liveUnits source. The outer occupied
+        # bitmap must not accidentally use this list.
+        state.stage.live_units[:] = ["Active", "Enemy", "LiveOnly"]
+        from tools.validate_maps import FieldTypeGrid
+        grid = FieldTypeGrid(
+            path="outer-battle-test.fd",
+            width=5,
+            height=3,
+            field_types=(1,) * 15,
+        )
+        return state, active, grid
+
+    def test_outer_scorer_uses_fifo_queue_map_unit_list_and_excludes_active_unit(self):
+        state, active, grid = self.make_state()
+        score_by_position = {
+            Position(1, 1): 10.0,  # native seed is evaluated with moved=NO
+            Position(2, 1): 10.0,  # first right neighbour
+            Position(1, 2): 10.0,  # then down
+            Position(1, 0): 10.0,  # then up; MapOnly blocks the left cell
+        }
+        seen = []
+
+        def evaluate(_state, _unit, position, moved, _grid):
+            seen.append((position, moved))
+            return SimpleNamespace(
+                expectation=NativeBattleExpectation(
+                    score=score_by_position.get(position, -1.0),
+                ),
+                opponent_unit_name="Enemy",
+            )
+
+        with (
+            patch("tools.ai_expectation.calculate_unit_movement_stats",
+                  return_value=(2, 0)),
+            patch("tools.ai_expectation.evaluate_native_battle_expectation_of_unit",
+                  side_effect=evaluate),
+        ):
+            report = evaluate_native_map_battle_expectation(state, "Active", grid)
+
+        # The outer PointQueue is reset and seeded with the active origin.
+        # addPoint: appends at the tail; the native fixed order is R,D,L,U.
+        self.assertEqual(
+            [position for position, _moved in seen[:4]],
+            [
+                Position(1, 1),
+                Position(2, 1),
+                Position(1, 2),
+                Position(1, 0),
+            ],
+        )
+        self.assertTrue(all(
+            moved == (position != Position(1, 1))
+            for position, moved in seen
+        ))
+        self.assertEqual(report.selected_position, Position(1, 1))
+        self.assertEqual(report.expectation.score, 10.0)
+        self.assertEqual(report.mobility, 2)
+        self.assertEqual(report.movement_type, 0)
+        self.assertEqual(report.mobility_occupancy[1 * grid.width + 1], 1)
+        self.assertEqual(report.unit_placed[1 * grid.width + 1], 0)
+        self.assertEqual(report.unit_placed[1 * grid.width + 0], 1)
+        self.assertEqual(report.unit_placed[0 * grid.width + 1], 0)
+        self.assertNotIn(Position(0, 1), [position for position, _moved in seen])
+        # Native seeding leaves origin.cellMobility positive. The first
+        # adjacent point can therefore enqueue the origin one additional time;
+        # that duplicate is later harmless to the strict-greater reduction.
+        self.assertEqual(
+            [position for position, _moved in seen].count(Position(1, 1)),
+            2,
+        )
+
+    def test_outer_scorer_accepts_first_valid_negative_score_and_then_requires_strict_gain(self):
+        state, _active, grid = self.make_state()
+        values = iter([-4.0, -4.0, -8.0, -2.0])
+
+        def evaluate(_state, _unit, _position, _moved, _grid):
+            return SimpleNamespace(
+                expectation=NativeBattleExpectation(score=next(values, -9.0)),
+                opponent_unit_name="Enemy",
+            )
+
+        with (
+            patch("tools.ai_expectation.calculate_unit_movement_stats",
+                  return_value=(1, 0)),
+            patch("tools.ai_expectation.evaluate_native_battle_expectation_of_unit",
+                  side_effect=evaluate),
+        ):
+            report = evaluate_native_map_battle_expectation(state, "Active", grid)
+
+        self.assertIsNotNone(report.selected_position)
+        self.assertEqual(report.expectation.score, -2.0)
+
+    def test_outer_scorer_returns_zero_struct_when_no_candidate_has_an_opponent(self):
+        state, _active, grid = self.make_state()
+        with (
+            patch("tools.ai_expectation.calculate_unit_movement_stats",
+                  return_value=(1, 0)),
+            patch("tools.ai_expectation.evaluate_native_battle_expectation_of_unit",
+                  return_value=SimpleNamespace(
+                      expectation=NativeBattleExpectation(score=123.0),
+                      opponent_unit_name=None,
+                  )),
+        ):
+            report = evaluate_native_map_battle_expectation(state, "Active", grid)
+
+        self.assertIsNone(report.selected_position)
+        self.assertIsNone(report.selected_unit_report)
+        self.assertEqual(report.expectation.score, 0.0)
+        self.assertEqual(report.expectation.opaque_tail, bytes(20))
+
+    def test_outer_scorer_rejects_unresolved_map_unit_occupancy(self):
+        state, _active, grid = self.make_state()
+        state.stage.map_units.append("MissingMapUnit")
+        with patch("tools.ai_expectation.calculate_unit_movement_stats",
+                   return_value=(1, 0)):
+            with self.assertRaisesRegex(ValueError, "Map.unitList references unloaded Unit"):
+                evaluate_native_map_battle_expectation(state, "Active", grid)
+
+
