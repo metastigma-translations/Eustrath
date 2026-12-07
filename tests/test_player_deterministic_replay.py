@@ -438,9 +438,9 @@ class PlayerDeterministicReplayTests(unittest.TestCase):
         self.assertEqual(
             [record["label"] for record in records[1:]],
             [
-                "player-mass-open-mass-attack-aim",
-                "player-mass-update-mass-attack-focus",
-                "player-mass-confirm-mass-attack",
+                "player-open-mass-attack-aim",
+                "player-update-mass-attack-focus",
+                "player-confirm-mass-attack",
                 "player-mass-finish-turn-before-touch",
                 "player-mass-signal-user-touch",
                 "player-mass-finish-turn-presentation",
