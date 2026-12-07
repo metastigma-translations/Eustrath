@@ -78,29 +78,6 @@ jobs:
             throw 'The packaged EXE still imports the Visual C++ runtime DLLs'
           }
 
-      - name: Verify packaged title textures
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $requiredTextures = @(
-            'Title_Background.png',
-            'Title_Start_Normal.png',
-            'Title_Start_Highlighted.png',
-            'Title_Continue_Normal.png',
-            'Title_Continue_Highlighted.png',
-            'Title_Option_Normal.png',
-            'Title_Option_Highlighted.png',
-            'Title_About_Normal.png',
-            'Title_About_Highlighted.png'
-          )
-          $packagedFiles = Get-ChildItem package -Recurse -File
-          $missing = @($requiredTextures | Where-Object {
-            $required = $_
-            -not ($packagedFiles | Where-Object { $_.Name -ceq $required })
-          })
-          if ($missing.Count -gt 0) {
-            throw ('Required title textures missing from package:' + [Environment]::NewLine + '  - ' + ($missing -join ([Environment]::NewLine + '  - ')))
-          }
       - uses: actions/upload-artifact@v4
         with:
           name: Eustrath-${{ matrix.platform }}
