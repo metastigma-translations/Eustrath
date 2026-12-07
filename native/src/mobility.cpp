@@ -58,10 +58,6 @@ const UnitInstance* findUnit(const OpeningStage& stage, const std::string& name)
     return found == stage.units.end() ? nullptr : &*found;
 }
 
-const PilotInstance* findPilot(const OpeningStage& stage, const std::string& name) {
-    return eustrath::findPilot(stage, name);
-}
-
 int mobilityRecursive(
     const OpeningStage& stage,
     const std::string& name,
@@ -322,7 +318,7 @@ std::string firstPlayerControlledUnit(const OpeningStage& stage) {
     for (const auto& name : stage.liveUnits) {
         const auto* unit = findUnit(stage, name);
         if (!unit || unit->faction != 0 || !unit->pilotName) continue;
-        const auto* pilot = findPilot(stage, *unit->pilotName);
+        const auto* pilot = eustrath::findPilot(stage, *unit->pilotName);
         if (pilot && pilot->playerControlled) return name;
     }
     return {};
