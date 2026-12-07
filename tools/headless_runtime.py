@@ -5980,7 +5980,25 @@ class HeadlessScenarioRuntime:
         The final processProvoking work is recorded as a background-selector
         request. Its actual worker thread, main-thread finishedProvoking
         callback, UI/animation/audio and blocking waits are not executed.
+
+        Native GameStage.runNonPlayerTurn (ARMv7 IMP 0x1dc21) clears the
+        GameStage.opponentUnit ivar at 0x1dc46 before the repair/area/Map
+        decision chain. This must happen for every NPC turn, including early
+        repair/area returns and the targetless MovePattern fallback, so a
+        previous turn's opponent is never reused accidentally.
         """
+
+        stage = self.state.stage
+        previous_opponent = stage.opponent_unit
+        stage.opponent_unit = None
+        self.state.scene_events.append({
+            "type": "native_non_player_turn_opponent_cleared",
+            "method": "GameStage.runNonPlayerTurn",
+            "native_ivar": "opponentUnit",
+            "previous_opponent": previous_opponent,
+            "opponent_unit": None,
+            "native_store_address": "0x1dc46",
+        })
 
         area_report = self.execute_non_player_turn_area_attack_branch(
             terrain_types,
@@ -6658,8 +6676,9 @@ class HeadlessScenarioRuntime:
             raise ValueError(f"processProvoking active Unit {active_name!r} is not loaded")
         if opponent_name not in self.state.units:
             raise ValueError(f"processProvoking opponent Unit {opponent_name!r} is not loaded")
-        if stage.battle is not None:
-            raise ValueError("processProvoking cannot replace an existing Battle")
+        # GameStage.battle may still reference the preceding ordinary Battle:
+        # native processProvoking does not inspect or clear that property.
+        # enterBattle later overwrites it through GameStage.setBattle:.
 
         matched = collect_pair_events(
             self.state,
@@ -6745,8 +6764,10 @@ class HeadlessScenarioRuntime:
             raise ValueError("enterBattle requires a resolved GameStage.activeWeapon")
         if isinstance(opponent_weapon, bool) or not isinstance(opponent_weapon, int):
             raise ValueError("enterBattle requires a resolved GameStage.opponentWeapon")
-        if stage.battle is not None:
-            raise ValueError("GameStage.enterBattle cannot replace an existing Battle")
+        # The native enterBattle path allocates a fresh Battle and unconditionally
+        # stores it through GameStage.setBattle:. The previous GameStage.battle
+        # reference can remain populated after an ordinary finishTurn; it is
+        # replaced here rather than treated as an active-scene conflict.
 
         # Preflight completes before the native object graph is mutated.
         battle = BattleState(
