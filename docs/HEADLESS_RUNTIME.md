@@ -951,3 +951,20 @@ Verified the tail of `Map.moveAsMovePattern:` directly in the retained ARMv7 exe
 The final message is **not** `showAttackPanelForAIAttack`, and it is not sent when the selected point equals the actor's current position. The post-PP integration now records the precise selector and argument as `field_map_attack_panel_requested` / `move_pattern_attack_panel_argument`; it does not claim that a panel was rendered. The focus-hide request is now correctly attributed to `FieldMapScreen.hideFocus`.
 
 Regression coverage asserts the exact argument `2` and ordering after `Map.moveUnit:toCell:` but before `maybeDoBattle`. The no-move-at-origin route remains free of the wait, focus-hide, movement and attack-panel requests.
+
+
+## 2026-12-07 progress — composed GameStage.finishTurn through user-touch handoff
+
+Added `HeadlessScenarioRuntime.finish_turn_before_user_touch(document)` as the orchestration layer over the existing verified finishTurn leaves. The method is deliberately a connector, not a second implementation of combat or turn accounting.
+
+The order was checked in ARMv7 `-[GameStage finishTurn]` (IMP `0x1da61`, Thumb `0x1da60`) and matches the current helpers:
+
+1. Wait for the `turnFinishedCondition` predicate as a nonblocking gate.
+2. Run `finish_turn_combat_branch(document)`: when `didAttack` is set, dispatch the correct `finishAreaAttack` or `finishBattle` branch and require its resource/result handoff to be complete.
+3. Run `apply_signaled_finish_turn_accounting()`: final-cell `collectMovedWithUnit:toCell:`, `Pilot.movePPUsed` (PP flag 10), idle `triggerWillPowerChange:10` when appropriate, and the native action-gauge decrement / PP13 suppression.
+4. Call `prepareWaitingUserTouch`, then `showTurnResults`, including the existing live-Unit Will flush.
+5. Return at `waitForUserTouch` as a nonblocking handoff. The external UI callback calls `signal_user_touch()`; only then does the existing `finish_turn_presentation(document)` hide results, clear the screen's Battle reference, stop battle music and flush scene events.
+
+If the combat branch returns an unsupported result, the pipeline stops before unit accounting or turn-result presentation and returns the reason. A missing `turnFinishedCondition` signal returns `None` with no state changes. Duplicate pre-touch execution is rejected. No blocking OS wait, user input, rendered panel, or animation is fabricated.
+
+Three integration tests cover the full no-attack/move-only route through touch and presentation, the unsignaled-condition no-op, and duplicate-call rejection. GitHub Actions push run [#1361](https://github.com/metastigma-translations/Eustrath/actions/runs/47756925708) passed **646 tests** and `python -m compileall -q tools tests`.
