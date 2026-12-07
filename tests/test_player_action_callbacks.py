@@ -29,7 +29,7 @@ from tools.runtime_state import (
     RuntimeState,
     UnitState,
 )
-from tools.unit_movement_stats import resolve_unit_info
+from tools.unit_movement_stats import calculate_max_hp, resolve_unit_info
 from tools.validate_maps import FieldTypeGrid
 from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
 from tools.scenario_parser import parse_scenario
@@ -245,7 +245,8 @@ class FocusedPlayerActionCallbackTests(unittest.TestCase):
         levels[11] = 2
         pilot.pp_levels = tuple(levels)
         hp_before = target.current_hp
-        max_hp = resolve_unit_info(target).max_hp
+        resolve_unit_info(target)
+        max_hp = calculate_max_hp(state, target.name)
         expected_hp = min(max_hp, hp_before + (max_hp * 3) // 10)
         will_before = pilot.will_power
 
