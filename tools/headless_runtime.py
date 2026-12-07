@@ -3604,12 +3604,16 @@ class HeadlessScenarioRuntime:
         attacker_name = self.state.stage.active_unit
         if not isinstance(attacker_name, str) or not attacker_name:
             raise ValueError("GameStage.activeUnit is unknown during Arch Thunder attack")
-        # GameStage.archThunderAttack first reads its own focusCell and
-        # copies that CGPoint into the Unit class-global before selecting targets.
-        focus_cell = self.state.stage.focus_cell
+        # GameStage.archThunderAttack reads GameStage.fieldScreen.focusCell.
+        # FieldMapScreen owns the CGPoint; it is not a GameStage focusCell ivar.
+        focus_cell = self.state.field_screen_focus_cell
         if not isinstance(focus_cell, Position):
             raise ValueError(
-                "GameStage.focusCell is unresolved for archThunderAttack"
+                "GameStage.fieldScreen.focusCell is unresolved for archThunderAttack"
+            )
+        if self.state.map_controller_focus_cell != focus_cell:
+            raise ValueError(
+                "MapUiController.focusCell disagrees with GameStage.fieldScreen.focusCell"
             )
         self.set_arch_thunder_aim_point(focus_cell)
         aim_point = self.state.arch_thunder_aim_point
@@ -3677,6 +3681,7 @@ class HeadlessScenarioRuntime:
             "method": "-[GameStage archThunderAttack]",
             "attacker": attacker_name,
             "aim_point": {"x": aim_point.x, "y": aim_point.y},
+            "aim_source": "GameStage.fieldScreen.focusCell",
             "attack_range": selection.attack_range,
             "selected_target_count": len(produced),
         })
