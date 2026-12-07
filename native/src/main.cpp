@@ -744,59 +744,18 @@ GameSession loadGameSession(const StagePaths& paths) {
     return session;
 }
 
-int runStartupSmokeTest() {
+int runApplication(const Options& options, bool smokeTest = false) {
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         throw std::runtime_error(std::string("SDL_Init failed: ") + SDL_GetError());
     }
 
+    SDL_WindowFlags windowFlags =
+        SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    if (smokeTest) {
+        windowFlags |= SDL_WINDOW_HIDDEN;
+    }
     SDL_Window* window = SDL_CreateWindow(
-        "Eustrath startup smoke test", 320, 200,
-        SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
-    if (!window) {
-        const std::string message = std::string("SDL_CreateWindow failed: ") + SDL_GetError();
-        SDL_Quit();
-        throw std::runtime_error(message);
-    }
-
-    SDL_Renderer* renderer = SDL_CreateRenderer(window, "opengl");
-    if (!renderer) {
-        renderer = SDL_CreateRenderer(window, nullptr);
-    }
-    if (!renderer) {
-        const std::string message = std::string("SDL_CreateRenderer failed: ") + SDL_GetError();
-        SDL_DestroyWindow(window);
-        SDL_Quit();
-        throw std::runtime_error(message);
-    }
-
-    {
-        eustrath::MenuAssets menuAssets;
-        (void)menuAssets.load(renderer);
-        (void)eustrath::loadOpeningTextAsset();
-        (void)eustrath::loadAboutTextAsset();
-        (void)findStageFiles(Options{});
-
-        eustrath::MusicPlayer music;
-        music.initialize();
-        music.stop();
-        music.shutdown();
-    }
-
-    SDL_DestroyRenderer(renderer);
-    SDL_DestroyWindow(window);
-    SDL_Quit();
-    std::cout << "Startup smoke test passed\n";
-    return 0;
-}
-
-int runApplication(const Options& options) {
-    if (!SDL_Init(SDL_INIT_VIDEO)) {
-        throw std::runtime_error(std::string("SDL_Init failed: ") + SDL_GetError());
-    }
-
-    SDL_Window* window = SDL_CreateWindow(
-        "The War of Eustrath", 1280, 800,
-        SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+        "The War of Eustrath", 1280, 800, windowFlags);
     if (!window) {
         const std::string message = std::string("SDL_CreateWindow failed: ") + SDL_GetError();
         SDL_Quit();
@@ -1115,6 +1074,11 @@ int runApplication(const Options& options) {
             SDL_SetWindowTitle(window, "The War of Eustrath");
         }
         SDL_Delay(16);
+        // The smoke test follows the normal initialization and render path,
+        // then exits after the first complete title-menu frame.
+        if (smokeTest) {
+            running = false;
+        }
     }
 
     music.shutdown();
@@ -1131,7 +1095,7 @@ int runApplication(const Options& options) {
 int main(int argc, char** argv) {
     try {
         if (argc == 2 && std::string_view(argv[1]) == "--startup-smoke-test") {
-            return runStartupSmokeTest();
+            return runApplication(Options{}, true);
         }
         const auto options = parseArguments(argc, argv);
         return runApplication(options);
