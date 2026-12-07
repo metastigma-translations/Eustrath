@@ -687,38 +687,6 @@ def run_npc_single_target_battle_replay() -> tuple[str, RuntimeState]:
     )
     origin = attacker.cell_position
     assert origin is not None
-    mobility_map = MobilityMap(
-        width=21,
-        height=21,
-        cell_mobility=(0,) * (21 * 21),
-        backpointers=bytes(21 * 21),
-        start=origin,
-    )
-    selected_target = NativeBattleExpectationOfUnitReport(
-        unit_name=attacker.name,
-        queried_position=origin,
-        moved=False,
-        expectation=NativeBattleExpectation(25.0),
-        selected_weapon_index=0,
-        opponent_unit_name=opponent.name,
-        opponent_weapon_index=-1,
-        own_attack_score=30.0,
-        counter_attack_score=5.0,
-    )
-    map_report = NativeMapBattleExpectationReport(
-        unit_name=attacker.name,
-        origin=origin,
-        mobility=0,
-        movement_type=0,
-        mobility_map=mobility_map,
-        mobility_occupancy=bytes(21 * 21),
-        unit_placed=bytes(21 * 21),
-        queue_positions=(origin,),
-        evaluated_positions=(origin,),
-        selected_position=origin,
-        selected_unit_report=selected_target,
-        expectation=NativeBattleExpectation(25.0),
-    )
     document = parse_scenario(
         "<begin 1>\\n<end 1>\\n",
         "npc-single-target-replay",
@@ -729,7 +697,7 @@ def run_npc_single_target_battle_replay() -> tuple[str, RuntimeState]:
         metadata={
             "scenario": "NPC ordinary single-target battle lifecycle",
             "fixture": "synthetic fixed-state combat slice",
-            "target_selection": "precomputed native expectation report injected",
+            "target_selection": "native Map.battleExpectation: mobility and per-Unit scoring",
             "random_policy": "fixed primary hit=0 and critical=99; no generated RNG",
         },
     )
@@ -751,31 +719,33 @@ def run_npc_single_target_battle_replay() -> tuple[str, RuntimeState]:
     worker_holder: dict[str, object] = {}
 
     def execute_ai_turn() -> dict[str, object]:
-        with patch(
-            "tools.headless_runtime.evaluate_native_map_battle_expectation",
-            return_value=map_report,
-        ) as scorer:
-            report = runtime.execute_non_player_turn_area_then_defensive_pp_fallback(
-                [0] * (grid.width * grid.height),
-                grid.width,
-                grid.height,
-                field_grid=grid,
-                terrain_costs={1: (1, 1, 1)},
-                full_force_random_value=0,
-            )
-        if scorer.call_count != 1:
-            raise AssertionError("native Map expectation boundary was not called once")
+        report = runtime.execute_non_player_turn_area_then_defensive_pp_fallback(
+            [0] * (grid.width * grid.height),
+            grid.width,
+            grid.height,
+            field_grid=grid,
+            terrain_costs={1: (1, 1, 1)},
+            full_force_random_value=0,
+        )
         post = report.post_pp_action
-        if post is None:
-            raise AssertionError("selected-target post-PP action was not reached")
+        defensive = report.defensive_pp
+        if post is None or defensive is None:
+            raise AssertionError("native selected-target continuation was not reached")
+        map_report = defensive.map_expectation_report
+        if not isinstance(map_report, NativeMapBattleExpectationReport):
+            raise AssertionError("native Map.battleExpectation: report was not produced")
+        selected = map_report.selected_unit_report
+        if selected is None or selected.opponent_unit_name is None:
+            raise AssertionError("native Map expectation did not select an enemy Unit")
         return {
             "area_branch_continued": report.area_branch.ai_policy_continues,
-            "selected_opponent": post.opponent_unit_name,
-            "selected_position": (
-                None if post.selected_position is None
-                else [post.selected_position.x, post.selected_position.y]
-            ),
-            "selected_weapon": post.selected_own_weapon_index,
+            "evaluated_positions": len(map_report.evaluated_positions),
+            "map_expectation_score": map_report.expectation.score,
+            "selected_opponent": selected.opponent_unit_name,
+            "selected_position": [map_report.selected_position.x, map_report.selected_position.y],
+            "selected_weapon": selected.selected_weapon_index,
+            "selected_incoming_weapon": selected.opponent_weapon_index,
+            "game_stage_counter_weapon": runtime.state.stage.opponent_weapon,
             "action": post.action,
             "maybe_do_battle": post.maybe_do_battle_requested,
             "provoking_background_requested": post.provoking_background_requested,
@@ -794,13 +764,6 @@ def run_npc_single_target_battle_replay() -> tuple[str, RuntimeState]:
                 "field_types_sha256": hashlib.sha256(
                     bytes(grid.field_types)
                 ).hexdigest(),
-            },
-            "selected_expectation": {
-                "position": [origin.x, origin.y],
-                "opponent": opponent.name,
-                "own_weapon": 0,
-                "opponent_weapon": -1,
-                "score": 25.0,
             },
             "full_force_random_value": 0,
         },
