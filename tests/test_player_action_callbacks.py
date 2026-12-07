@@ -453,6 +453,7 @@ class PlayerBattleSetupCallbackTests(unittest.TestCase):
         self.prepare(state)
 
         def select_pp4(*_args):
+            tiana.pp_levels = (0, 0, 0, 0, 1) + (0,) * 10
             tiana.pp_flags = (0, 0, 0, 0, 1) + (0,) * 10
             tiana.temp_pp_flags = (0, 0, 0, 0, 1) + (0,) * 10
             return SimpleNamespace(native_return_value=True)
