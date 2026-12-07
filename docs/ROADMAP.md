@@ -240,7 +240,7 @@ Added the first half of Map.moveAsMovePattern: (ARMv7 IMP 0xabed). The headless 
 
 The MovePattern switch now has a pure target-selection leaf for patterns 0–4: pattern 0 scans Map.unitList enemies and retains the first nearest Manhattan target; pattern 1 chooses the enemy cell with greatest remaining cellMobility; pattern 2 uses targetUnit.cellPosition; pattern 3 uses targetPos; pattern 4 scans targetRegion in X-major/Y-minor order for the highest remaining cellMobility. Strict comparisons preserve native first-tie behavior. Pattern 5 selects no target. The post-PP report can include this target selection when its original .fd field grid is supplied or can be loaded from map_directory.
 
-Boundary: target selection is reconstructed, but the second Map.moveAsMovePattern: phase (placeAllUnits, approach-cell selection, backpointer/queue path, final Map.moveUnit:toCell:) remains open. The post-PP headless handoff records the selected target without pretending the Unit has moved.
+Historical first-phase checkpoint; superseded by the completed second-phase implementation recorded below. The active runtime now performs occupancy placement, FIFO approach selection, landing-cell resolution and logical movement-path application.
 
 
 ## 2026-12-07 completion — native psychic PP decision chain
@@ -469,3 +469,11 @@ At this earlier player-attack checkpoint, the remaining blockers were selected `
 - Supplemental local validation on the recovery bundle's decoded Stage01 / original Stage01.fd ran 12 sequential turn cycles; all seven NPCs entered their configured MovePattern target-selection and approach-routing path after the native Map scorer found no attackable Battle target; movement targets were still selected, but the approach router retained each current cell. The Stage01 source-line-93 `$time(100)` event dispatched `go 7` on cycle 8 at `stageTime=109.8901`. Player turn completion was an external signal, no NPC movement/attack or mission outcome occurred, section 7 dialogue was not rendered, and encrypted `Stage01.isn` was not read directly.
 - CI push [#47838813167](https://github.com/metastigma-translations/Eustrath/actions/runs/47838813167) and PR validation [#47838830614](https://github.com/metastigma-translations/Eustrath/actions/runs/47838830614) passed **746 tests**, one expected external-archive skip and `python -m compileall -q tools tests`.
 - No overall weighted score change: **37.2% / Stage 2 63.60%**; full early-mission completion remains the Stage 2 exit condition.
+
+
+### 2026-12-07 checkpoint — Stage01 opening MovePattern occupancy
+
+- Confirmed from ARMv7 `Map.placeAllUnits` IMP 0xa00d that every `Map.unitList` cell is marked occupied in `unitPlaced`. The `Map.moveAsMovePattern:` FIFO begins at the actor origin and only enqueues reachable cardinal neighbours that are occupied; order is right/down/left/up. Empty neighbours are not traversed.
+- Checked all seven starting NPCs on the recovery-bundle decoded Stage01 script plus original Stage01.fd. None has an occupied cardinal neighbour. Their movement targets are still selected (PyroKnight/Defender targetRegion point (7,25); Scout-1..4 and Swordsman nearest-enemy Huben at (11,22)), but each FIFO contains only its origin and therefore no native movement is requested.
+- Extended the opt-in original encrypted Stage01.isn / original Stage01.fd integration test to assert this route result when the original archive root is available. Public CI still skips that external-data test because the archive is not present on its runner.
+- No code-path change and no weighted progress increase: the result confirms the reconstructed native route already behaves correctly for Stage01's open starting formation.

@@ -952,7 +952,7 @@ Added the first half of Map.moveAsMovePattern: (ARMv7 IMP 0xabed). The headless 
 
 The MovePattern switch now has a pure target-selection leaf for patterns 0–4: pattern 0 scans Map.unitList enemies and retains the first nearest Manhattan target; pattern 1 chooses the enemy cell with greatest remaining cellMobility; pattern 2 uses targetUnit.cellPosition; pattern 3 uses targetPos; pattern 4 scans targetRegion in X-major/Y-minor order for the highest remaining cellMobility. Strict comparisons preserve native first-tie behavior. Pattern 5 selects no target. The post-PP report can include this target selection when its original .fd field grid is supplied or can be loaded from map_directory.
 
-Boundary: target selection is reconstructed, but the second Map.moveAsMovePattern: phase (placeAllUnits, approach-cell selection, backpointer/queue path, final Map.moveUnit:toCell:) remains open. The post-PP headless handoff records the selected target without pretending the Unit has moved.
+Historical first-phase checkpoint; superseded by the completed second-phase implementation recorded below. The active runtime now performs occupancy placement, FIFO approach selection, landing-cell resolution and logical movement-path application.
 
 
 ## 2026-12-07 progress — native MovePattern approach routing
@@ -1300,3 +1300,56 @@ player turn completions were external finish-turn inputs; player commands,
 combat, movement, win/loss and a complete mission were not exercised. This
 used `Stage01.txt` from the recovery bundle, not a direct read of encrypted
 `Stage01.isn`.
+
+
+## 2026-12-07 recheck — why Stage01's starting NPCs do not move
+
+This was checked against the retained ARMv7 executable and the decoded
+recovery-bundle Stage01 script plus its original `Stage01.fd` map. It is a
+routing/occupancy result, not a missing MovePattern implementation.
+
+Native evidence:
+
+- `Map.placeAllUnits` is IMP `0xa00d` (Thumb `0xa00c`). It enumerates
+  `Map.unitList`, reads each Unit's `cellPosition`, and writes byte `1`
+  into the map's `unitPlaced` grid for that cell.
+- In `Map.moveAsMovePattern:` (IMP `0xabed`, Thumb `0xabec`), the actor's
+  original cell is then cleared and seeded into the FIFO PointQueue.
+- The queue examines neighbours in right, down, left, up order. A neighbour
+  is enqueued only if its actor-rooted `cellMobility` is strictly greater
+  than `0x2710` **and** its `unitPlaced` byte is still nonzero (occupied).
+  Enqueueing clears that byte. The queue therefore explores connected
+  occupied cells, not every empty cell around the actor.
+- The target-rooted mobility map scores each popped free cell. If the chosen
+  approach is the actor's origin, the method returns without
+  `_DLWaitTime`, `FieldMapScreen.hideFocus`, or `Map.moveUnit:toCell:`.
+
+The exact Stage01 initial positions are:
+`PyroKnight (23,10)`, `Scout-1 (22,7)`, `Scout-2 (26,13)`,
+`Scout-3 (20,7)`, `Scout-4 (26,11)`, `Defender (18,17)`,
+`Swordsman (16,15)`, and `Huben Draknir (11,22)`.
+None of the seven NPCs has another `Map.unitList` Unit in one of its four
+cardinal neighbour cells.
+
+The local decoded-Stage01 routing check produced:
+
+- PyroKnight and Defender: MovePattern 4 selected targetRegion point (7,25).
+- Scout-1..4 and Swordsman: MovePattern 0 selected the nearest enemy,
+  Huben Draknir at (11,22).
+- For all seven: `queue_positions == (origin,)`,
+  `selected_approach_position == origin`, no `moveUnit:toCell:` request,
+  no resolved destination and no waypoints.
+
+Thus these NPCs **do select movement targets**; the initial open formation
+contains no occupied neighbour chain for the native approach search to
+traverse. Staying on the current cell is the expected native result. Do not
+change the FIFO to flood-fill empty cells: that would alter the original
+algorithm.
+
+Added the same check to the opt-in original-archive test
+`test_external_stage01_original_isn_and_map_drive_starting_unit_mobility`.
+When `EUSTRATH_ORIGINAL_ARCHIVE_ROOT` is configured, it runs after directly
+decrypting the original `Stage01.isn` and loading the original `Stage01.fd`.
+This optional test is skipped on public CI when the archive is unavailable;
+the local diagnostic above used the decoded recovery-bundle `Stage01.txt`,
+not the encrypted `.isn`.

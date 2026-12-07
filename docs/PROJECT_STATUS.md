@@ -417,7 +417,7 @@ The accepted NativeMapBattleExpectationReport is now attached to NativeDefensive
 
 Added execute_non_player_turn_post_pp_action(...) and connected it to the one-call composer whenever the native Map report is available. The selected-opponent branch follows the recovered order: Unit.aiUseFullForce request; GameStage.activeWeapon = report +8; when CGPoint differs, set didMove, request _DLWaitTime with raw argument 0x33333333, invoke Map.moveUnit:toCell: using the existing mobility backpointers for logical Unit position updates, then request focusActiveUnit; invoke Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon: with the corrected native ABI arguments (report +0x18 in `opponentWeapon` / r3; report +0x08 on the stack as `withWeapon`); request showAttackPanelForAIAttack; store opponentUnit and opponentWeapon=-1; finally request maybeDoBattle.
 
-If there is no selected opponent, the branch records Map.moveAsMovePattern: and then maybeDoBattle. Its complex movement-policy algorithm is still not ported. The selected-opponent path now models aiUseFullForce / PP5 and the Veto/Aim/Strengthen/Elude-Fortify psychic PP leaves when inputs are available; rendered attack panel and maybeDoBattle battle/UI dispatch remain explicit requests, not simulated transitions. The code does not signal turnFinishedCondition. Three tests cover selected-cell movement, exact psychic selector argument order, no-opponent fallback, and no movement wait when the selected position equals the current cell.
+Historical intermediate checkpoint, superseded by the completed MovePattern selector/router and nil-opponent `maybeDoBattle` integration documented below. The no-opponent branch now runs target selection and approach routing before `maybeDoBattle`; no movement wait is requested when the approach result is the actor's current cell.
 
 
 ## 2026-12-07 progress — Unit.aiUseFullForce / PP5 probability
@@ -440,7 +440,7 @@ Added the first half of Map.moveAsMovePattern: (ARMv7 IMP 0xabed). The headless 
 
 The MovePattern switch now has a pure target-selection leaf for patterns 0–4: pattern 0 scans Map.unitList enemies and retains the first nearest Manhattan target; pattern 1 chooses the enemy cell with greatest remaining cellMobility; pattern 2 uses targetUnit.cellPosition; pattern 3 uses targetPos; pattern 4 scans targetRegion in X-major/Y-minor order for the highest remaining cellMobility. Strict comparisons preserve native first-tie behavior. Pattern 5 selects no target. The post-PP report can include this target selection when its original .fd field grid is supplied or can be loaded from map_directory.
 
-Boundary: target selection is reconstructed, but the second Map.moveAsMovePattern: phase (placeAllUnits, approach-cell selection, backpointer/queue path, final Map.moveUnit:toCell:) remains open. The post-PP headless handoff records the selected target without pretending the Unit has moved.
+Historical first-phase checkpoint; superseded by the completed second-phase implementation recorded below. The active runtime now performs occupancy placement, FIFO approach selection, landing-cell resolution and logical movement-path application.
 
 
 - **2026-12-07 — no weighted progress change (36.3% overall, Stage 2: 61.3%).** Completed the second phase of native `Map.moveAsMovePattern:` (ARMv7 IMP `0xabed`): target-rooted backpointer-map preparation with fixed `0x26ac` mobility, preservation of the first actor-rooted reachability buffer, `Map.placeAllUnits`, the FIFO approach-cell search, the native right/down/left/up neighbour order, the `> 0x2710` actor-reachability gate, target-map mobility scoring, the `abs(abs(dx)-abs(dy))` tie metric, and the no-op when the chosen point equals the actor origin. The selected point is carried through the enemy-only `Map.moveUnit:toCell:` landing-cell resolution and backpointer path helper. The post-PP headless runtime now invokes the route phase, records wait/focus/movement requests, and applies the logical route waypoints to `Unit.cellPosition`; visual animation remains external. Focused tests cover an isolated target, an occupied chain, enemy-safe landing, and the post-PP runtime handoff. Weighted progress remains unchanged because the route is now one reconstructed AI leaf, not a complete native AI turn or playable mission.
@@ -853,3 +853,31 @@ passed **746 tests**, one expected external-archive skip and
 `python -m compileall -q tools tests`. Weighted progress remains
 **37.2% overall / Stage 2 63.60%**; this closes a scheduler-event integration
 leaf, not the Stage 2 full-early-mission exit condition.
+
+
+## 2026-12-07 — Stage01 NPC approach routing is correctly stationary in the opening formation
+
+Rechecked the original `Map.placeAllUnits` / `Map.moveAsMovePattern:`
+instructions and the seven NPC routes against the recovery-bundle
+Stage01 scenario plus original Stage01.fd map. `placeAllUnits` (IMP
+0xa00d) marks every Map.unitList position as occupied. The move-pattern FIFO
+then clears its actor origin and expands only through reachable orthogonal
+neighbours whose placement byte remains occupied; it does not search open
+neighbours as a general pathfinder.
+
+At Stage01 start, the seven NPCs have no cardinally adjacent Map.unitList
+member. Their MovePattern selectors still choose targets: PyroKnight and
+Defender select targetRegion point (7,25); Scout-1..4 and Swordsman select
+nearest enemy Huben Draknir (11,22). For each, the FIFO contains only its
+origin, so the selected approach equals the current cell and native
+`Map.moveUnit:toCell:` is not called. This is expected native behavior,
+not a route bug.
+
+Added these assertions to the opt-in original `Stage01.isn` / `Stage01.fd`
+integration test. Public CI cannot execute this optional case without the
+original archive, so it remains the existing expected external-archive skip.
+The local diagnostic used the decoded recovery-bundle Stage01.txt plus the
+original Stage01.fd and did not read encrypted Stage01.isn.
+
+No functional progress percentage change: the routing leaf was already
+implemented, and this result confirms the current no-move behavior is native.
