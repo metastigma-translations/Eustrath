@@ -334,7 +334,7 @@ At the player-attack checkpoint, the Stage 2 functional work-area scores were **
 
 The increases are tied to integrated behavior, not test volume: Unit/Pilot transitions +1 point for player repair / selected PP execution; map/mobility +1 point for player move reachability and logical route application; Combat/AI/full-turn +4 points for the ordinary player attack from focused command through BattleSetup, psychic temporary PP, delayed GameStage handoffs, Battle result/resource handling and battle-scene finish signaling. The deterministic end-to-end regression reaches `finish_battle_scene`; at that checkpoint it did not yet include the separate direct UnitMenu finish-turn button handoff or a full mission. The complete early-mission integration work area remains 0%.
 
-At this earlier player-attack checkpoint, the remaining blockers were selected `effectView.massAttackArea` confirmation, Arch Thunder focus-cell transfer and the later player result presentation. The selected generic MassAttack and player finishTurn presentation were connected in the later checkpoints below; Arch Thunder focus transfer, OpenMap/menu internals and actual app-process/thread/UI integration remain open. Latest CI at the time of this re-score: [#47804988712](https://github.com/metastigma-translations/Eustrath/actions/runs/47804988712), **715 tests passed, 1 expected external-archive skip**, plus Python compileall.
+At this earlier player-attack checkpoint, the remaining blockers were selected `effectView.massAttackArea` confirmation, Arch Thunder player focus/confirmation and the later player result presentation. The selected generic MassAttack, player finishTurn and Arch Thunder ID0 paths were connected in the later checkpoints below; OpenMap/menu internals and actual app-process/thread/UI integration remain open. Latest CI at the time of this re-score: [#47804988712](https://github.com/metastigma-translations/Eustrath/actions/runs/47804988712), **715 tests passed, 1 expected external-archive skip**, plus Python compileall.
 
 
 ### 2026-12-07 checkpoint — direct UnitMenu finish-turn callback
@@ -364,7 +364,7 @@ At this earlier player-attack checkpoint, the remaining blockers were selected `
 
 ### 2026-12-07 checkpoint — selected player MassAttack IDs 1–6
 
-- Added a view-owned AttackAreaState for MapEffectView.massAttackArea.attackArea, kept distinct from GameStage.attackArea and Arch Thunder's GameStage.focusCell.
+- Added a view-owned AttackAreaState for MapEffectView.massAttackArea.attackArea, kept distinct from GameStage.attackArea and Arch Thunder's screen-owned `FieldMapScreen.focusCell`.
 - prepare_focused_mass_attack_aim_mode(...) traces setMassAttackAimMode; update_focused_mass_attack_aim(...) traces the MassAttackAim focus-change/update callback and recreates the shape using current MapUiController.focusCell.
 - execute_focused_command_area_attack(...) now connects the selected button to GameStage.setAttackArea: → endUserTurn → areaAttack. The player result producer consumes the selected AttackArea, scans liveUnits in order, excludes the attacker, has no AI candidate scan/gain calculation or AI-only >3-live-unit gate, queues the per-target 0x30-byte results, then the native caller consumes weapon resources once, sets didAttack, clears attackArea and signals turn finish.
 - A dedicated end-to-end regression covers three BigBang targets and the post-signal finishAreaAttack result consumer. Commit preflights the detached state and copies the result back in place to preserve external Unit/Pilot/GameStage object identity.
@@ -378,7 +378,7 @@ At this earlier player-attack checkpoint, the remaining blockers were selected `
 - Extended the selected-player MassAttack regression beyond finishAreaAttack: the same runtime now continues through finish_turn_before_user_touch, verifies turn-results display and userTouchCondition preparation, explicitly signals the external user touch, then runs finish_turn_presentation through result-panel hide and final scene-event flush.
 - The full fixture begins with active Unit movement/attack/repair flags explicitly known, uses the selected player BigBang ID4 AttackArea and three ordered targets, and verifies resource handoff, target result cleanup and final presentation state.
 - CI [#47815645365](https://github.com/metastigma-translations/Eustrath/actions/runs/47815645365) passed **728 tests** with one expected external-archive skip and Python compileall.
-- This closes the generic player MassAttack IDs1–6 turn-presentation branch. Arch Thunder ID0 focus-cell transfer remains open; this does not establish a playable mission or real rendered UI/thread behavior.
+- At this generic MassAttack checkpoint, the IDs1–6 turn-presentation branch was closed. Arch Thunder ID0 was connected in the subsequent checkpoint below; neither branch establishes a complete playable mission or real rendered UI/thread behavior.
 
 ### 2026-12-07 checkpoint — player Arch Thunder ID0 focus and confirmation
 
