@@ -626,8 +626,16 @@ class FocusedPlayerActionCallbackTests(unittest.TestCase):
 
     def test_arch_thunder_aim_reads_and_updates_field_screen_focus(self):
         state, active, _targets = self.make_arch_thunder_state()
+        grid = FieldTypeGrid(
+            path="<player-arch-thunder-aim>",
+            width=21,
+            height=21,
+            field_types=(1,) * (21 * 21),
+        )
 
-        prepared = prepare_focused_arch_thunder_aim_mode(state, Position(12, 10))
+        prepared = prepare_focused_arch_thunder_aim_mode(
+            state, Position(12, 10), grid
+        )
 
         self.assertEqual(prepared.weapon_index, 5)
         self.assertEqual(prepared.aim_range, 5)
@@ -640,7 +648,7 @@ class FocusedPlayerActionCallbackTests(unittest.TestCase):
         self.assertIsNone(state.map_effect_mass_attack_area)
         self.assertIsNone(state.stage.attack_area)
 
-        moved = update_focused_arch_thunder_aim(state, Position(13, 10))
+        moved = update_focused_arch_thunder_aim(state, Position(13, 10), grid)
 
         self.assertEqual(moved.focus_cell, Position(13, 10))
         self.assertTrue(moved.aim_cell_valid)
@@ -664,23 +672,36 @@ class FocusedPlayerActionCallbackTests(unittest.TestCase):
             ],
         )
 
-        outside = update_focused_arch_thunder_aim(state, Position(16, 10))
+        beyond_overlay_range = update_focused_arch_thunder_aim(
+            state, Position(16, 10), grid
+        )
+        self.assertGreater(
+            abs(beyond_overlay_range.focus_cell.x - active.cell_position.x)
+            + abs(beyond_overlay_range.focus_cell.y - active.cell_position.y),
+            beyond_overlay_range.aim_range,
+        )
+        self.assertTrue(beyond_overlay_range.aim_cell_valid)
+        self.assertTrue(beyond_overlay_range.area_attack_button_enabled)
+
+        outside = update_focused_arch_thunder_aim(
+            state, Position(21, 10), grid
+        )
         self.assertFalse(outside.aim_cell_valid)
         self.assertFalse(outside.area_attack_button_enabled)
 
     def test_player_arch_thunder_confirmation_runs_native_area_and_finish_path(self):
         state, attacker, targets = self.make_arch_thunder_state()
-        aim = prepare_focused_arch_thunder_aim_mode(state, Position(12, 10))
-        self.assertTrue(aim.area_attack_button_enabled)
-        aim = update_focused_arch_thunder_aim(state, Position(13, 10))
-        self.assertTrue(aim.area_attack_button_enabled)
-
         grid = FieldTypeGrid(
             path="<player-arch-thunder>",
             width=21,
             height=21,
             field_types=(1,) * (21 * 21),
         )
+        aim = prepare_focused_arch_thunder_aim_mode(state, Position(12, 10), grid)
+        self.assertTrue(aim.area_attack_button_enabled)
+        aim = update_focused_arch_thunder_aim(state, Position(13, 10), grid)
+        self.assertTrue(aim.area_attack_button_enabled)
+
         selected_targets = targets[:3]
         rolls = {unit.name: (0, 99) for unit in selected_targets}
         energy_before = attacker.current_energy
