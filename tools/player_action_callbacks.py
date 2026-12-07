@@ -9,8 +9,18 @@ from dataclasses import dataclass
 from typing import Any
 
 from tools.ai_repair import apply_game_stage_repair
-from tools.pilot_info import activate_pilot_pp
+from tools.ai_expectation import native_weapon_for_attack
+from tools.ai_psychics import (
+    evaluate_native_ai_use_aim_against_unit,
+    evaluate_native_ai_use_elude_and_fortify_against_unit,
+    evaluate_native_ai_use_strengthen_against_unit,
+    evaluate_native_ai_use_veto_against_unit,
+)
+from tools.combat_resources import unit_is_area_weapon, unit_is_weapon_available
+from tools.pilot_info import activate_pilot_pp, pilot_cancel_temp_act_pp
 from tools.runtime_state import Position, RuntimeState
+from tools.unit_movement_stats import active_pp_level
+from tools.validate_maps import FieldTypeGrid
 
 
 SOUND_ID_PLAYER_COMMAND = 0x16
@@ -544,4 +554,674 @@ def begin_focused_area_attack_aim(
         sound_id=SOUND_ID_PLAYER_COMMAND,
         selected_button=False,
         requested_selectors=tuple(selectors),
+    )
+
+
+
+SOUND_ID_BATTLE_ENGAGE = 0x20
+SOUND_ID_BATTLE_WEAPON_SELECT = 0x22
+SOUND_ID_BATTLE_ABILITY_USED = 0x27
+BATTLE_SETUP_ATTACKER_TYPE_PLAYER = 0
+BATTLE_SETUP_ENGAGE_DELAY_WITH_PP = 1.0
+BATTLE_SETUP_MAYBE_DO_BATTLE_DELAY = 0.2
+
+
+@dataclass(frozen=True)
+class PlayerBattleSetupReport:
+    active_unit: str
+    opponent_unit: str
+    attacker_type: int
+    ally_unit: str
+    enemy_unit: str
+    ally_weapon_index: int
+    enemy_weapon_index: int
+    active_weapon_index: int
+    opponent_weapon_index: int
+    weapon_usable: tuple[bool, ...]
+    requested_selectors: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class PlayerBattleWeaponSelectionReport:
+    active_unit: str
+    opponent_unit: str
+    selected_weapon_index: int
+    distance: int
+    moved: bool
+    weapon_usable: bool
+    requested_selectors: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class PlayerBattleEngageReport:
+    active_unit: str
+    ally_unit: str
+    enemy_unit: str
+    ally_weapon_index: int
+    enemy_weapon_index: int
+    cleared_temporary_pp_indices: tuple[int, ...]
+    psychic_reports: tuple[Any, ...]
+    active_battle_pp_indices: tuple[int, ...]
+    battle_pp_active: bool
+    psychic_delay_seconds: float
+    engage_battle_scheduled: bool
+    requested_selectors: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class PlayerBattleEngageContinuationReport:
+    active_unit: str
+    opponent_unit: str
+    finish_setup_requested: bool
+    maybe_do_battle_delay_seconds: float
+    maybe_do_battle_scheduled: bool
+    requested_selectors: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class PlayerMaybeDoBattleReport:
+    active_unit: str
+    opponent_unit: str | None
+    did_attack_before: bool | None
+    did_attack_after: bool | None
+    flag_removed: str | None
+    process_provoking_scheduled: bool
+    turn_finished_condition_signaled: bool
+    requested_selectors: tuple[str, ...]
+
+
+def _latest_player_battle_setup(state: RuntimeState) -> dict[str, object]:
+    for event in reversed(state.scene_events):
+        if event.get("type") == "native_player_battle_setup_completed":
+            if (
+                event.get("active_unit") != state.stage.active_unit
+                or event.get("opponent_unit") != state.stage.opponent_unit
+                or event.get("attacker_type") != BATTLE_SETUP_ATTACKER_TYPE_PLAYER
+            ):
+                raise ValueError("BattleSetupController state no longer matches active/opponent Unit")
+            return event
+    raise ValueError("no completed player BattleSetupController.beginWithStage:attacker: handoff")
+
+
+def prepare_focused_player_battle_setup(
+    state: RuntimeState,
+    field_grid: FieldTypeGrid,
+    *,
+    attacker_type: int = BATTLE_SETUP_ATTACKER_TYPE_PLAYER,
+) -> PlayerBattleSetupReport:
+    """Mirror FieldMapScreen.showAttackPanel: and BattleSetupController.beginWithStage:.
+
+    This builds the controller's default weapon state and ally/enemy panels.
+    It does not create a Battle or resolve either attack. Only the player
+    attackerType 0 branch is currently supported.
+    """
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    if not isinstance(field_grid, FieldTypeGrid):
+        raise ValueError("field_grid must be the original FieldTypeGrid")
+    if (
+        isinstance(attacker_type, bool)
+        or not isinstance(attacker_type, int)
+        or attacker_type != BATTLE_SETUP_ATTACKER_TYPE_PLAYER
+    ):
+        raise ValueError("only the native player BattleSetupController attackerType 0 branch is implemented")
+
+    active_name, active = _active_unit(state)
+    opponent_name = state.stage.opponent_unit
+    opponent = _focused_unit(state, opponent_name)
+    if active_name == opponent_name:
+        raise ValueError("BattleSetupController requires distinct active and opponent Units")
+    if active.cell_position is None or opponent.cell_position is None:
+        raise ValueError("BattleSetupController requires both Unit cellPositions")
+    if type(state.stage.did_move) is not bool:
+        raise ValueError("GameStage.didMove must be resolved before selectWeapons")
+    if state.stage.battle is not None:
+        raise ValueError("BattleSetupController cannot replace an existing Battle")
+
+    active_pilot_name = active.pilot_name
+    if not isinstance(active_pilot_name, str) or active_pilot_name not in state.pilots:
+        raise ValueError("active Unit must have a resolved Pilot for BattleSetupController")
+    active_pilot = state.pilots[active_pilot_name]
+    if isinstance(active_pilot.faction, bool) or not isinstance(active_pilot.faction, int):
+        raise ValueError("active Pilot faction is unresolved for Unit.isAllyUnit")
+
+    active_choice = native_weapon_for_attack(
+        state,
+        active_name,
+        opponent_name,
+        field_grid,
+        moved=state.stage.did_move,
+        is_counter=False,
+    )
+    counter_choice = native_weapon_for_attack(
+        state,
+        opponent_name,
+        active_name,
+        field_grid,
+        moved=False,
+        is_counter=True,
+    )
+
+    if (
+        isinstance(active.num_weapons, bool)
+        or not isinstance(active.num_weapons, int)
+        or not 0 <= active.num_weapons <= 7
+    ):
+        raise ValueError("BattleSetupController requires a resolved weapon count in 0..7")
+    distance = abs(active.cell_position.x - opponent.cell_position.x) + abs(
+        active.cell_position.y - opponent.cell_position.y
+    )
+    usable: list[bool] = []
+    for weapon_index in range(active.num_weapons):
+        available = unit_is_weapon_available(
+            state,
+            active_name,
+            weapon_index,
+            distance=distance,
+            moved=state.stage.did_move,
+            is_counter=False,
+        )
+        is_area = unit_is_area_weapon(state, active_name, weapon_index).is_area_weapon
+        usable.append(available and not is_area)
+
+    # BattleSetupController.selectWeapons writes these values into GameStage.
+    state.stage.active_weapon = active_choice.weapon_index
+    state.stage.opponent_weapon = counter_choice.weapon_index
+
+    # Unit.isAllyUnit uses its mounted Pilot's faction, not Unit.faction.
+    if active_pilot.faction == 0:
+        ally_name, enemy_name = active_name, opponent_name
+        ally_weapon, enemy_weapon = active_choice.weapon_index, counter_choice.weapon_index
+    else:
+        ally_name, enemy_name = opponent_name, active_name
+        ally_weapon, enemy_weapon = counter_choice.weapon_index, active_choice.weapon_index
+
+    selectors = (
+        "-[FieldMapScreen showAimingFromCell:toCell:]",
+        "-[BattleSetupController beginWithStage:attacker:]",
+        "-[FieldMapScreen hideActiveUnitInfo]",
+        "-[FieldMapScreen hideUnitInfo]",
+        "-[FieldMapScreen hideFieldInfo]",
+        "-[BattleSetupController prepareViews]",
+        "-[BattleSetupController selectWeapons]",
+        "-[GameStage setActiveWeapon:]",
+        "-[GameStage setOpponentWeapon:]",
+        "-[UIButton setSelected:NO]",
+        "-[BattleSetupController showOtherButtons]",
+        "-[Unit isAllyUnit]",
+        "-[Pilot isAlly]",
+        "-[Unit isAllyUnit]",
+        "-[Unit isAllyUnit]",
+        "-[BattleStatusView setUnit:]",
+        "-[BattleStatusView setWeapon:]",
+        "-[BattleSetupController fillWeaponList]",
+        "-[BattleSetupController updateBattleStatus]",
+        "-[DarkTouch autoPlayMode]",
+    )
+    state.scene_events.append({
+        "type": "native_player_battle_setup_started",
+        "method": "-[FieldMapScreen showAttackPanel:",
+        "active_unit": active_name,
+        "opponent_unit": opponent_name,
+        "attacker_type": attacker_type,
+        "rendered": False,
+    })
+    state.scene_events.append({
+        "type": "native_player_battle_setup_completed",
+        "method": "-[BattleSetupController beginWithStage:attacker:]",
+        "active_unit": active_name,
+        "opponent_unit": opponent_name,
+        "attacker_type": attacker_type,
+        "ally_unit": ally_name,
+        "enemy_unit": enemy_name,
+        "ally_weapon_index": ally_weapon,
+        "enemy_weapon_index": enemy_weapon,
+        "active_weapon_index": active_choice.weapon_index,
+        "opponent_weapon_index": counter_choice.weapon_index,
+        "active_weapon_choice": {
+            "weapon_index": active_choice.weapon_index,
+            "distance": active_choice.distance,
+            "damage": active_choice.normal_damage,
+            "hit_chance": active_choice.hit_chance,
+        },
+        "counter_weapon_choice": {
+            "weapon_index": counter_choice.weapon_index,
+            "distance": counter_choice.distance,
+            "damage": counter_choice.normal_damage,
+            "hit_chance": counter_choice.hit_chance,
+        },
+        "weapon_usable": usable,
+        "native_battle_created": False,
+        "rendered": False,
+    })
+    return PlayerBattleSetupReport(
+        active_unit=active_name,
+        opponent_unit=opponent_name,
+        attacker_type=attacker_type,
+        ally_unit=ally_name,
+        enemy_unit=enemy_name,
+        ally_weapon_index=ally_weapon,
+        enemy_weapon_index=enemy_weapon,
+        active_weapon_index=active_choice.weapon_index,
+        opponent_weapon_index=counter_choice.weapon_index,
+        weapon_usable=tuple(usable),
+        requested_selectors=selectors,
+    )
+
+
+def select_focused_battle_weapon(
+    state: RuntimeState,
+    weapon_index: int,
+) -> PlayerBattleWeaponSelectionReport:
+    """Mirror BattleSetupController.selectWeapon: for the manual player side."""
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    setup = _latest_player_battle_setup(state)
+    if isinstance(weapon_index, bool) or not isinstance(weapon_index, int):
+        raise ValueError("selected weapon index must be an integer")
+    active_name, active = _active_unit(state)
+    opponent_name = str(setup["opponent_unit"])
+    opponent = _focused_unit(state, opponent_name)
+    if active.cell_position is None or opponent.cell_position is None:
+        raise ValueError("weapon selection requires resolved active/opponent positions")
+    usability = setup.get("weapon_usable")
+    if not isinstance(usability, list) or not 0 <= weapon_index < len(usability):
+        raise ValueError("selected weapon index is outside the BattleSetupController weapon list")
+    distance = abs(active.cell_position.x - opponent.cell_position.x) + abs(
+        active.cell_position.y - opponent.cell_position.y
+    )
+    moved = state.stage.did_move
+    if type(moved) is not bool:
+        raise ValueError("GameStage.didMove is unresolved")
+    available = unit_is_weapon_available(
+        state,
+        active_name,
+        weapon_index,
+        distance=distance,
+        moved=moved,
+        is_counter=False,
+    )
+    is_area = unit_is_area_weapon(state, active_name, weapon_index).is_area_weapon
+    usable = bool(usability[weapon_index]) and available and not is_area
+    selectors = (
+        "+[SoundManager soundManager]",
+        "-[SoundManager playSound:]",
+        "-[WeaponButtonsPanel weaponForButton:]",
+        "-[BattleSetupController weaponUsable]",
+        "-[GameStage setActiveWeapon:]",
+        "-[BattleStatusView setWeapon:]",
+        "-[BattleSetupController updateBattleStatus]",
+    )
+    _step(state, "selectWeapon:", selectors[0])
+    _step(state, "selectWeapon:", selectors[1], sound_id=SOUND_ID_BATTLE_WEAPON_SELECT, sound_playback_simulated=False)
+    _step(state, "selectWeapon:", selectors[2], selected_weapon_index=weapon_index)
+    _step(state, "selectWeapon:", selectors[3], selected=usable)
+    if not usable:
+        raise ValueError(f"BattleSetupController weapon {weapon_index} is not usable")
+    state.stage.active_weapon = weapon_index
+    _step(
+        state, "selectWeapon:", selectors[4],
+        native_effect_applied=True,
+        weapon_index=weapon_index,
+    )
+    _step(state, "selectWeapon:", selectors[5], weapon_index=weapon_index)
+    _step(state, "selectWeapon:", selectors[6])
+    state.scene_events.append({
+        "type": "native_player_battle_weapon_selected",
+        "active_unit": active_name,
+        "opponent_unit": opponent_name,
+        "weapon_index": weapon_index,
+        "distance": distance,
+        "moved": moved,
+        "weapon_usable": True,
+    })
+    return PlayerBattleWeaponSelectionReport(
+        active_unit=active_name,
+        opponent_unit=opponent_name,
+        selected_weapon_index=weapon_index,
+        distance=distance,
+        moved=moved,
+        weapon_usable=True,
+        requested_selectors=selectors,
+    )
+
+
+def execute_battle_setup_command_engage(
+    state: RuntimeState,
+    field_grid: FieldTypeGrid,
+) -> PlayerBattleEngageReport:
+    """Mirror commandEngage -> updateAiPsychic, leaving the delayed callback pending.
+
+    The native psychic helper uses temporary PP flags. It does not charge Will
+    through Pilot.activatePP:. Battle.finishBattle later owns battlePPUsed and
+    consumeTempActPPsCost.
+    """
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    if not isinstance(field_grid, FieldTypeGrid):
+        raise ValueError("field_grid must be the original FieldTypeGrid")
+    setup = _latest_player_battle_setup(state)
+    active_name, _active = _active_unit(state)
+    if state.stage.battle is not None:
+        raise ValueError("commandEngage cannot start when a Battle already exists")
+    ally_name = str(setup["ally_unit"])
+    enemy_name = str(setup["enemy_unit"])
+    ally_weapon = setup["ally_weapon_index"]
+    enemy_weapon = setup["enemy_weapon_index"]
+    if isinstance(ally_weapon, bool) or not isinstance(ally_weapon, int):
+        raise ValueError("BattleSetupController allyWeapon is unresolved")
+    if isinstance(enemy_weapon, bool) or not isinstance(enemy_weapon, int):
+        raise ValueError("BattleSetupController enemyWeapon is unresolved")
+    if ally_weapon < 0:
+        raise ValueError("commandEngage requires a usable ally weapon selection")
+    ally = state.units.get(ally_name)
+    enemy = state.units.get(enemy_name)
+    if ally is None or enemy is None:
+        raise ValueError("BattleSetupController ally/enemy Unit is not loaded")
+    pilot_name = ally.pilot_name
+    if not isinstance(pilot_name, str) or pilot_name not in state.pilots:
+        raise ValueError("BattleSetupController ally Unit has no resolved Pilot")
+    pilot = state.pilots[pilot_name]
+
+    selectors = list(_sound(state, "commandEngage", SOUND_ID_BATTLE_ENGAGE))
+    selectors.append("-[BattleSetupController updateAiPsychic]")
+    _step(state, "commandEngage", selectors[-1], attacker_type=setup["attacker_type"])
+
+    cancelled_indices = tuple(
+        index
+        for index in range(15)
+        if pilot_cancel_temp_act_pp(pilot, index)
+    )
+    state.scene_events.append({
+        "type": "pilot_temporary_battle_pp_cancelled",
+        "method": "-[Pilot cancelTempActPPs]",
+        "pilot": pilot_name,
+        "cleared_indices": list(cancelled_indices),
+    })
+
+    psychic_reports: list[Any] = []
+    psychic_reports.append(
+        evaluate_native_ai_use_veto_against_unit(state, ally_name, enemy_name)
+    )
+    state.scene_events.append({
+        "type": "native_battle_psychic_selector_completed",
+        "method": "-[Unit(Battle) aiUseVetoAgainstUnit:]",
+        "unit": ally_name,
+        "opponent": enemy_name,
+        "selected": bool(psychic_reports[-1].native_return_value),
+    })
+
+    # Native invokes Elude/Fortify even when counterWeapon is -1. The recovered
+    # helper now mirrors its early no-learned-PP return before reading that slot.
+    psychic_reports.append(
+        evaluate_native_ai_use_elude_and_fortify_against_unit(
+            state, ally_name, enemy_name, enemy_weapon, field_grid
+        )
+    )
+    state.scene_events.append({
+        "type": "native_battle_psychic_selector_completed",
+        "method": "-[Unit(Battle) aiUseEludeAndFortifyAgainstUnit:opponentWeapon:]",
+        "unit": ally_name,
+        "opponent": enemy_name,
+        "opponent_weapon": enemy_weapon,
+        "selected_pp_indices": list(psychic_reports[-1].selected_pp_indices),
+    })
+
+    if ally_weapon >= 0:
+        psychic_reports.append(
+            evaluate_native_ai_use_aim_against_unit(
+                state, ally_name, enemy_name, ally_weapon, field_grid, is_first=False
+            )
+        )
+        state.scene_events.append({
+            "type": "native_battle_psychic_selector_completed",
+            "method": "-[Unit(Battle) aiUseAimAgainstUnit:withWeapon:isFirst:]",
+            "unit": ally_name,
+            "opponent": enemy_name,
+            "weapon_index": ally_weapon,
+            "is_first": False,
+            "selected": bool(psychic_reports[-1].native_return_value),
+        })
+        psychic_reports.append(
+            evaluate_native_ai_use_strengthen_against_unit(
+                state, ally_name, enemy_name, ally_weapon, field_grid
+            )
+        )
+        state.scene_events.append({
+            "type": "native_battle_psychic_selector_completed",
+            "method": "-[Unit(Battle) aiUseStrengthenAgainstUnit:withWeapon:]",
+            "unit": ally_name,
+            "opponent": enemy_name,
+            "weapon_index": ally_weapon,
+            "selected": bool(psychic_reports[-1].native_return_value),
+        })
+
+    active_pp_indices = tuple(
+        index for index in range(5)
+        if active_pp_level(state, pilot_name, index) != 0
+    )
+    battle_pp_active = bool(active_pp_indices)
+    delay = 0.0
+    if battle_pp_active:
+        delay = BATTLE_SETUP_ENGAGE_DELAY_WITH_PP
+        _step(state, "commandEngage", "-[BattleSetupController disableUserInteraction]")
+        _step(state, "commandEngage", "-[BattleSetupController updateBattleStatus]")
+        _step(state, "commandEngage", "-[Pilot notifyBattleAbilityUsed]")
+        state.scene_events.append({
+            "type": "native_battle_ability_notification",
+            "method": "-[Pilot notifyBattleAbilityUsed]",
+            "pilot": pilot_name,
+            "ability_indices": list(active_pp_indices),
+            "sound_id": SOUND_ID_BATTLE_ABILITY_USED,
+            "wait_argument": 0,
+            "wait_simulated": False,
+        })
+        state.scene_events.append({
+            "type": "native_delayed_selector_requested",
+            "method": "-[BattleSetupController performSelector:withObject:afterDelay:]",
+            "selector": "enableUserInteraction",
+            "object": None,
+            "delay_seconds": 1.0,
+            "callback_executed": False,
+        })
+        _step(state, "commandEngage", "-[BattleSetupController performSelector:withObject:afterDelay:]", selector="enableUserInteraction", delay_seconds=1.0)
+    selectors.append("-[BattleSetupController performSelector:withObject:afterDelay:]")
+    state.scene_events.append({
+        "type": "native_delayed_selector_requested",
+        "method": "-[BattleSetupController performSelector:withObject:afterDelay:]",
+        "selector": "engageBattle",
+        "object": None,
+        "delay_seconds": delay,
+        "callback_executed": False,
+    })
+    state.scene_events.append({
+        "type": "native_player_battle_engage_scheduled",
+        "active_unit": active_name,
+        "ally_unit": ally_name,
+        "enemy_unit": enemy_name,
+        "ally_weapon_index": ally_weapon,
+        "enemy_weapon_index": enemy_weapon,
+        "psychic_delay_seconds": delay,
+        "battle_pp_active": battle_pp_active,
+        "active_battle_pp_indices": list(active_pp_indices),
+        "engage_battle_executed": False,
+    })
+    return PlayerBattleEngageReport(
+        active_unit=active_name,
+        ally_unit=ally_name,
+        enemy_unit=enemy_name,
+        ally_weapon_index=ally_weapon,
+        enemy_weapon_index=enemy_weapon,
+        cleared_temporary_pp_indices=cancelled_indices,
+        psychic_reports=tuple(psychic_reports),
+        active_battle_pp_indices=active_pp_indices,
+        battle_pp_active=battle_pp_active,
+        psychic_delay_seconds=delay,
+        engage_battle_scheduled=True,
+        requested_selectors=tuple(selectors),
+    )
+
+
+def execute_battle_setup_engage_battle(
+    state: RuntimeState,
+) -> PlayerBattleEngageContinuationReport:
+    """Mirror the delayed BattleSetupController.engageBattle callback.
+
+    This closes the setup panels and schedules GameStage.maybeDoBattle after
+    the native 0.2-second transition. It intentionally does not create Battle.
+    """
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    scheduled = next((
+        event for event in reversed(state.scene_events)
+        if event.get("type") == "native_player_battle_engage_scheduled"
+    ), None)
+    if scheduled is None:
+        raise ValueError("engageBattle has no preceding commandEngage schedule")
+    if scheduled.get("engage_battle_executed") is True:
+        raise ValueError("engageBattle callback was already executed")
+    if (
+        scheduled.get("active_unit") != state.stage.active_unit
+        or scheduled.get("enemy_unit") != state.stage.opponent_unit
+    ):
+        raise ValueError("engageBattle schedule no longer matches active/opponent Unit")
+    if state.stage.battle is not None:
+        raise ValueError("engageBattle cannot replace an existing Battle")
+
+    selectors = (
+        "-[BattleSetupController finishBattleSetup]",
+        "-[BattleSetupController unloadViews]",
+        "-[FieldMapScreen showActiveUnitInfo]",
+        "-[FieldMapScreen updateBasicInfoPanels]",
+        "-[GameStage performSelector:withObject:afterDelay:]",
+    )
+    _step(state, "engageBattle", selectors[0])
+    _step(state, "engageBattle", selectors[1])
+    _step(state, "engageBattle", selectors[2], rendered=False)
+    _step(state, "engageBattle", selectors[3], rendered=False)
+    state.scene_events.append({
+        "type": "native_delayed_selector_requested",
+        "method": selectors[4],
+        "selector": "maybeDoBattle",
+        "object": None,
+        "delay_seconds": BATTLE_SETUP_MAYBE_DO_BATTLE_DELAY,
+        "callback_executed": False,
+    })
+    state.scene_events.append({
+        "type": "native_player_engage_battle_callback_completed",
+        "active_unit": state.stage.active_unit,
+        "opponent_unit": state.stage.opponent_unit,
+        "maybe_do_battle_scheduled": True,
+        "delay_seconds": BATTLE_SETUP_MAYBE_DO_BATTLE_DELAY,
+        "battle_created": False,
+    })
+    scheduled["engage_battle_executed"] = True
+    return PlayerBattleEngageContinuationReport(
+        active_unit=str(state.stage.active_unit),
+        opponent_unit=str(state.stage.opponent_unit),
+        finish_setup_requested=True,
+        maybe_do_battle_delay_seconds=BATTLE_SETUP_MAYBE_DO_BATTLE_DELAY,
+        maybe_do_battle_scheduled=True,
+        requested_selectors=selectors,
+    )
+
+
+def execute_player_maybe_do_battle(state: RuntimeState) -> PlayerMaybeDoBattleReport:
+    """Mirror GameStage.maybeDoBattle after the BattleSetup engage delay."""
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    scheduled = next((
+        event for event in reversed(state.scene_events)
+        if event.get("type") == "native_player_engage_battle_callback_completed"
+    ), None)
+    if scheduled is None or scheduled.get("maybe_do_battle_scheduled") is not True:
+        raise ValueError("maybeDoBattle has no preceding engageBattle callback")
+    if state.stage.battle is not None:
+        raise ValueError("maybeDoBattle must run before finishedProvoking creates Battle")
+
+    active_name, _active = _active_unit(state)
+    opponent_name = state.stage.opponent_unit
+    selectors = ["-[FieldMapScreen endUserTurn]"]
+    _step(state, "maybeDoBattle", selectors[-1])
+    did_attack_before = state.stage.did_attack
+    if opponent_name is not None:
+        if opponent_name not in state.units:
+            raise ValueError(f"GameStage.opponentUnit {opponent_name!r} is not loaded")
+        selectors.extend((
+            "-[GameStage setDidAttack:]",
+            "-[GameStage removeFlag:]",
+            "-[NSObject performSelectorInBackground:withObject:]",
+        ))
+        state.stage.did_attack = False
+        _step(
+            state, "maybeDoBattle", selectors[-3],
+            native_effect_applied=True,
+            before=did_attack_before,
+            value=False,
+        )
+        flag_removed = "sys_battledisagreed"
+        state.flags.discard(flag_removed)
+        _step(
+            state, "maybeDoBattle", selectors[-2],
+            native_effect_applied=True,
+            flag=flag_removed,
+        )
+        state.scene_events.append({
+            "type": "native_background_selector_requested",
+            "method": selectors[-1],
+            "selector": "processProvoking",
+            "object": None,
+            "source": "GameStage.maybeDoBattle",
+            "thread_handoff_simulated": False,
+        })
+        state.scene_events.append({
+            "type": "native_player_maybe_do_battle_completed",
+            "active_unit": active_name,
+            "opponent_unit": opponent_name,
+            "did_attack_before": did_attack_before,
+            "did_attack_after": False,
+            "flag_removed": flag_removed,
+            "process_provoking_scheduled": True,
+            "turn_finished_condition_signaled": False,
+        })
+        return PlayerMaybeDoBattleReport(
+            active_unit=active_name,
+            opponent_unit=opponent_name,
+            did_attack_before=did_attack_before,
+            did_attack_after=False,
+            flag_removed=flag_removed,
+            process_provoking_scheduled=True,
+            turn_finished_condition_signaled=False,
+            requested_selectors=tuple(selectors),
+        )
+
+    if state.stage.turn_finished_condition_signaled:
+        raise ValueError("turnFinishedCondition is already signaled")
+    state.stage.turn_finished_condition_signaled = True
+    state.scene_events.append({
+        "type": "native_condition_signaled",
+        "method": "signalTurnFinished",
+        "condition": "turnFinishedCondition",
+        "source": "GameStage.maybeDoBattle",
+        "predicate": True,
+    })
+    state.scene_events.append({
+        "type": "native_player_maybe_do_battle_completed",
+        "active_unit": active_name,
+        "opponent_unit": None,
+        "did_attack_before": did_attack_before,
+        "did_attack_after": state.stage.did_attack,
+        "flag_removed": None,
+        "process_provoking_scheduled": False,
+        "turn_finished_condition_signaled": True,
+    })
+    return PlayerMaybeDoBattleReport(
+        active_unit=active_name,
+        opponent_unit=None,
+        did_attack_before=did_attack_before,
+        did_attack_after=state.stage.did_attack,
+        flag_removed=None,
+        process_provoking_scheduled=False,
+        turn_finished_condition_signaled=True,
+        requested_selectors=tuple(selectors + ["-[GameStage signalTurnFinished]"]),
     )
