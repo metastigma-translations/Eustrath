@@ -576,20 +576,37 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
             "Inishiard",
             "first Map.unitList enemy keeps equal-mobility ties",
         )
-        self.assertFalse(
+        self.assertIsNotNone(report.movement_pattern_route)
+        assert report.movement_pattern_route is not None
+        self.assertEqual(
+            report.movement_pattern_route.queue_positions,
+            (Position(10, 10), Position(11, 10), Position(10, 11), Position(10, 9)),
+        )
+        self.assertEqual(
+            report.movement_pattern_route.selected_approach_position,
+            Position(10, 9),
+        )
+        self.assertEqual(
+            report.movement_pattern_route.resolved_destination,
+            Position(10, 8),
+        )
+        self.assertTrue(report.logical_movement_applied)
+        self.assertEqual(report.movement_waypoints, (Position(10, 8),))
+        self.assertTrue(
             any(
                 event.get("type") == "unit_position_updated"
                 for event in runtime.state.scene_events
             ),
-            "target selection must not masquerade as completed path movement",
+            "the selected approach route must apply logical Unit positions",
         )
         self.assertFalse(report.ai_use_full_force_requested)
         self.assertFalse(report.ai_use_psychics_requested)
         self.assertFalse(report.attack_panel_requested)
         self.assertTrue(report.maybe_do_battle_requested)
         self.assertFalse(report.provoking_background_requested)
-        self.assertEqual(active.cell_position, origin)
-        self.assertIsNone(runtime.state.stage.did_move)
+        self.assertEqual(active.cell_position, Position(10, 8))
+        self.assertTrue(runtime.state.stage.did_move)
+        self.assertEqual(report.wait_argument_u32, 0x33333333)
         self.assertTrue(report.turn_finished_condition_signaled)
         self.assertTrue(runtime.state.stage.turn_finished_condition_signaled)
         self.assertEqual(
@@ -597,10 +614,11 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
              if event.get("type") == "native_condition_signaled"],
             ["signalTurnFinished"],
         )
-        self.assertIn(
-            "map_move_as_move_pattern_requested",
-            [event["type"] for event in runtime.state.scene_events],
-        )
+        event_types = [event["type"] for event in runtime.state.scene_events]
+        self.assertIn("map_move_as_move_pattern_requested", event_types)
+        self.assertIn("map_move_pattern_approach_selected", event_types)
+        self.assertIn("map_move_unit_to_cell_requested", event_types)
+        self.assertIn("map_move_unit_to_cell_completed", event_types)
 
     def test_post_pp_current_position_skips_wait_and_map_move(self):
         runtime, _attacker, _targets, grid, _rolls = self.make_runtime(
