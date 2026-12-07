@@ -3384,9 +3384,10 @@ class HeadlessScenarioRuntime:
           2. Read Unit.areaWeaponIndex and store it as GameStage.activeWeapon.
           3. Request showAreaAttackSceneByUnit:.
           4. Branch on areaWeaponId: ID0 runs the dedicated Arch Thunder
-             producer; IDs1..6 run the AI nil-target aim search and generic
-             non-event target/result fan-out. Both queue copied 0x30-byte
-             AttackResults in liveUnits order.
+             producer; generic IDs1..6 use the player's selected
+             MapEffectView AttackArea when the active Pilot is player-controlled,
+             and the reconstructed nil-target aim search for the non-player
+             active-turn caller. Both queue copied 0x30-byte AttackResults.
           5. Call activeUnit.usedWeapon:activeWeapon exactly once after the
              selected producer has returned.
           6. Set didAttack, clear attackArea, then signal turnFinishedCondition.
@@ -3489,7 +3490,7 @@ class HeadlessScenarioRuntime:
             producer = self.produce_arch_thunder_attack_results(
                 field_grid, rolls_by_target
             )
-        else:
+        elif player_controlled:
             selected_area = stage.attack_area
             if not isinstance(selected_area, AttackAreaState):
                 raise ValueError(
@@ -3499,6 +3500,13 @@ class HeadlessScenarioRuntime:
                 field_grid,
                 rolls_by_target,
                 attack_area=selected_area,
+            )
+        else:
+            # The non-player caller reaches GameStage.areaAttack with the
+            # AI-computed nil-target selection, not a player MapEffectView.
+            producer = self.produce_generic_area_attack_results(
+                field_grid,
+                rolls_by_target,
             )
         resources = use_weapon_resources(
             self.state, active_name, selection.weapon_index
