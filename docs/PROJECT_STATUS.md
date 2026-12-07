@@ -577,3 +577,20 @@ Added `tools/player_action_callbacks.py` and six focused regressions in `tests/t
 GitHub Actions run [#47801796923](https://github.com/metastigma-translations/Eustrath/actions/runs/47801796923) passed **708 tests** with **1 expected skip** (the optional original Stage01 archive test is unavailable on the public runner); Python compile passed. This CI result includes the six new tests. The original source executable and game data remain outside Git. No full local source-backed suite was rerun in this environment.
 
 This is a partial player-action implementation, not a complete player turn: attack-panel confirmation, player-selected area geometry / Arch Thunder focus transfer, and full turn-result presentation remain open. Weighted project completion is unchanged at **36.3% overall**, Stage 2 **61.3%**, Combat/AI/full-turn sub-estimate **27%**.
+
+
+## 2026-12-07 — ordinary focused player attack reaches Battle scene
+
+Extended `tools/player_action_callbacks.py` from the attack-panel open boundary through the native `BattleSetupController` and delayed GameStage continuation:
+
+- `prepare_focused_player_battle_setup` reproduces attackerType 0 setup, the active weapon chooser with the current `didMove` argument, the opponent's counter chooser with moved=NO / counter=YES, native usability flags, and ally/enemy side assignment from mounted Pilot faction.
+- `select_focused_battle_weapon` validates the selected ordinary weapon with the native availability and area-weapon predicates, updates `GameStage.activeWeapon`, and carries the selected index into the BattleSetup controller state.
+- `execute_battle_setup_command_engage` mirrors sound 0x20 and `updateAiPsychic`: cancel temporary PP, evaluate Veto / Elude-Fortify / Aim / Strengthen in native order, test `battlePPActive` across PP 0..4, and schedule `engageBattle` after 0 or 1 second. It intentionally retains temporary PP state rather than treating it as permanent `activatePP:` use.
+- `execute_battle_setup_engage_battle` closes the setup UI and schedules `maybeDoBattle` after 0.2 seconds. `execute_player_maybe_do_battle` calls the end-user-turn boundary, sets `didAttack = NO`, removes `sys_battledisagreed`, and records the background `processProvoking` request.
+- Existing `HeadlessScenarioRuntime.process_provoking`, `finished_provoking`, `enter_battle` and `continue_after_finished_provoking` now have a new player-action integration regression that explicitly steps the async callback boundaries, builds the ordinary Battle result/resource handoff, then runs `finish_battle_scene` and verifies turn-finished signaling.
+
+The native `Pilot.cancelTempActPPs` loop and battle psychic callback reuse the recovered PP helpers. The Elude/Fortify implementation was corrected to mirror its no-learned-PP early return before dereferencing a potentially absent counter weapon; when PP1 or PP3 is learned, an unresolved negative weapon slot still fails closed.
+
+The integration fixture injects deterministic default-weapon chooser outcomes so the test focuses on the callback composition; the chooser and availability functions remain separately exercised. Headless execution still does not create actual OS worker/main threads, render BattleSetup/Battle UI, play sounds or simulate animation/blocking waits. The selected `massAttackArea` / Arch Thunder confirmation path and the later full `finishTurn` / turn-result presentation remain open.
+
+No weighted project-progress increase is claimed yet: **36.3% overall**, Stage 2 **61.3%**, Combat/AI/full-turn estimate **27%**. Full early-mission replay remains outstanding.
