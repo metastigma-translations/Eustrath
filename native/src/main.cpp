@@ -526,7 +526,8 @@ void drawButton(
     const auto& r = button.bounds;
     const char* imageName = selected && button.imageHighlighted
         ? button.imageHighlighted : button.imageNormal;
-    if (SDL_Texture* texture = assets.texture(imageName)) {
+    SDL_Texture* texture = imageName ? assets.texture(imageName) : nullptr;
+    if (texture) {
         const SDL_FRect destination{r.x, r.y, r.w, r.h};
         SDL_RenderTexture(renderer, texture, nullptr, &destination);
     } else {
