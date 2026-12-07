@@ -870,6 +870,24 @@ def begin_focused_area_attack_aim(
 
 
 
+def _field_grid_contains_cell(
+    field_grid: FieldTypeGrid,
+    point: Position,
+) -> bool:
+    if not isinstance(field_grid, FieldTypeGrid):
+        raise ValueError("Arch Thunder focus requires a native FieldTypeGrid")
+    width = field_grid.width
+    height = field_grid.height
+    cells = field_grid.field_types
+    if (
+        isinstance(width, bool) or not isinstance(width, int) or width <= 0
+        or isinstance(height, bool) or not isinstance(height, int) or height <= 0
+        or len(cells) != width * height
+    ):
+        raise ValueError("Arch Thunder focus requires a valid native map grid")
+    return 0 <= point.x < width and 0 <= point.y < height
+
+
 def _make_focused_arch_thunder_aim_state(
     state: RuntimeState,
     focus_cell: Position | tuple[int, int],
@@ -881,16 +899,11 @@ def _make_focused_arch_thunder_aim_state(
     selection = unit_area_weapon_selection(state, active_name)
     if selection.weapon_index != 5 or selection.area_weapon_id != 0:
         raise ValueError("active Unit does not have the reconstructed Arch Thunder weapon")
-    if not isinstance(field_grid, FieldTypeGrid):
-        raise ValueError("Arch Thunder aim requires the current native FieldTypeGrid")
     point = _position(focus_cell, "FieldMapScreen.focusCell")
     ranges = arch_thunder_ranges(state, active_name)
     # MapEffectView.canAimCell: delegates to Map.isValidCell:. The AimRange
     # circle is drawn separately; it is not the focus-cell validity predicate.
-    aim_cell_valid = (
-        0 <= point.x < field_grid.width
-        and 0 <= point.y < field_grid.height
-    )
+    aim_cell_valid = _field_grid_contains_cell(field_grid, point)
     return ArchThunderAimState(
         attacker_unit_name=active_name,
         weapon_index=selection.weapon_index,
@@ -1302,8 +1315,8 @@ def execute_focused_command_area_attack(
             raise ValueError(
                 "Arch Thunder FieldMapScreen.focusCell is stale for the active Unit/focus/weapon"
             )
-        if not aim.aim_cell_valid:
-            raise ValueError("Arch Thunder selected focus cell is outside native aim range")
+        if not aim.aim_cell_valid or not _field_grid_contains_cell(field_grid, focus_cell):
+            raise ValueError("Arch Thunder selected focus cell is outside the native map")
         if state.stage.attack_area is not None:
             raise ValueError("Arch Thunder confirmation must pass nil GameStage.attackArea")
         weapon_index = aim.weapon_index
