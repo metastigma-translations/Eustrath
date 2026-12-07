@@ -201,7 +201,7 @@ class NativeAIMovePatternRoutingTests(NativeAIMovePatternSelectionTests):
         ):
             return select_native_ai_move_pattern_target(state, grid)
 
-    def test_route_builds_target_rooted_backpointers_and_resolves_enemy_approach(self):
+    def test_route_starts_at_actor_and_stays_put_without_an_occupied_chain(self):
         state, active, grid = self.make_state(
             2, units=(("Target", Position(3, 3), 1),)
         )
@@ -213,12 +213,41 @@ class NativeAIMovePatternRoutingTests(NativeAIMovePatternSelectionTests):
             route = route_native_ai_move_pattern(state, selection)
 
         self.assertEqual(route.target_position, Position(3, 3))
-        self.assertEqual(route.queue_positions, (Position(3, 3),))
-        self.assertEqual(route.selected_approach_position, Position(3, 3))
-        self.assertEqual(route.move_unit_requested_position, Position(3, 3))
-        # Map.moveUnit:toCell: excludes enemies from the final landing cell.
-        self.assertEqual(route.resolved_destination, Position(3, 2))
-        self.assertEqual(route.movement_waypoints, (Position(3, 2),))
+        self.assertEqual(route.queue_positions, (Position(0, 0),))
+        self.assertEqual(route.selected_approach_position, Position(0, 0))
+        self.assertIsNone(route.move_unit_requested_position)
+        self.assertIsNone(route.resolved_destination)
+        self.assertEqual(route.movement_waypoints, ())
+
+    def test_route_expands_occupied_chain_and_scores_with_target_rooted_map(self):
+        state, active, grid = self.make_state(2)
+        active.cell_position = Position(0, 0)
+        active.target = UnitTarget(kind="unit", unit_name="Target")
+        ally = UnitState(
+            name="Ally", cell_position=Position(1, 0), pilot_name="AllyPilot"
+        )
+        target = UnitState(
+            name="Target", cell_position=Position(2, 0), pilot_name="TargetPilot"
+        )
+        state.units[ally.name] = ally
+        state.units[target.name] = target
+        state.pilots["AllyPilot"] = PilotState(name="AllyPilot", faction=0)
+        state.pilots["TargetPilot"] = PilotState(name="TargetPilot", faction=1)
+        state.stage.map_units[:] = ["Active", "Ally", "Target"]
+        state.stage.live_units[:] = ["Active", "Ally", "Target"]
+        selection = self.make_selection(state, active, grid)
+
+        with patch("tools.ai_move_pattern.calculate_movement_type", return_value=0):
+            route = route_native_ai_move_pattern(state, selection)
+
+        self.assertEqual(
+            route.queue_positions,
+            (Position(0, 0), Position(1, 0), Position(2, 0)),
+        )
+        self.assertEqual(route.selected_approach_position, Position(2, 0))
+        self.assertEqual(route.move_unit_requested_position, Position(2, 0))
+        self.assertEqual(route.resolved_destination, Position(3, 0))
+        self.assertEqual(route.movement_waypoints, (Position(3, 0),))
 
     def test_route_skips_move_unit_when_best_approach_is_actor_origin(self):
         state, active, grid = self.make_state(
