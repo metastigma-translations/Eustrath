@@ -431,19 +431,22 @@ def execute_map_ui_use_ability(
         raise ValueError("Pilot.activatePP: ability index must be an integer in 0..14")
 
     selectors = [
-        "-[FieldMapScreen makeUnitVisible:]",
         "-[GameStage activeUnit]",
+        "-[FieldMapScreen makeUnitVisible:]",
         "-[GameStage activePilot]",
         "-[Pilot activatePP:]",
+        "-[GameStage activeUnit]",
         "-[FieldMapScreen unitStatusChanged:]",
         "_DLWaitTime",
         "-[FieldMapScreen resumeUserInteraction]",
     ]
+    _step(state, "useAbility:", selectors[0], active_unit=active_name)
     _step(
-        state, "useAbility:", selectors[0],
+        state, "useAbility:", selectors[1],
         unit=active_name,
         visual_visibility_simulated=False,
     )
+    _step(state, "useAbility:", selectors[2], active_pilot=pilot_name)
     activation = activate_pilot_pp(state, pilot_name, ability_index)
     _step(
         state, "useAbility:", selectors[3],
@@ -451,17 +454,18 @@ def execute_map_ui_use_ability(
         pilot=pilot_name,
         ability_index=ability_index,
     )
+    _step(state, "useAbility:", selectors[4], active_unit=active_name)
     _step(
-        state, "useAbility:", selectors[4],
+        state, "useAbility:", selectors[5],
         unit=active_name,
         status_update_rendered=False,
     )
     _step(
-        state, "useAbility:", selectors[5],
+        state, "useAbility:", selectors[6],
         wait_argument=WAIT_ARGUMENT_ABILITY_CALLBACK,
         blocking_wait_simulated=False,
     )
-    _step(state, "useAbility:", selectors[6])
+    _step(state, "useAbility:", selectors[7])
     state.scene_events.append({
         "type": "native_player_ability_use_completed",
         "active_unit": active_name,
