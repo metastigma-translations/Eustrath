@@ -454,6 +454,23 @@ class HeadlessRuntimeTests(unittest.TestCase):
             any(event["type"] == "scene_visual_remove_requested" for event in runtime.state.scene_events)
         )
 
+    def test_set_movepattern_specificunit_accepts_multiword_original_unit_name(self):
+        runtime = HeadlessScenarioRuntime()
+        runtime.state.unit("Huben Draknir")
+        source = """<begin 4>
+#set $unit(Defender) $attr(attackpreference=allout) $attr(movepattern=specificunit Huben Draknir)
+<end 4>
+"""
+        report = runtime.execute_section(parse_scenario(source, "specificunit-multiword.txt"), "4")
+
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        defender = runtime.state.units["Defender"]
+        self.assertEqual(defender.attack_preference, 2)
+        self.assertEqual(defender.move_pattern, 2)
+        self.assertEqual(defender.target.kind, "unit")
+        self.assertEqual(defender.target.unit_name, "Huben Draknir")
+
     def test_setup_commands_execute_verified_subset_without_faking_state(self):
         source = """<begin header>
 #stage: Synthetic Opening
