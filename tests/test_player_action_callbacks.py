@@ -640,7 +640,7 @@ class FocusedPlayerActionCallbackTests(unittest.TestCase):
 
         self.assertEqual(report.area_weapon_id, 4)
         self.assertEqual(report.area_turn.producer.area_class_name, "BigBangAttackArea")
-        self.assertEqual(report.area_turn.producer.gain, 0)
+        self.assertIsNone(report.area_turn.producer.gain)
         self.assertEqual(
             tuple(item.unit_name for item in report.area_turn.producer.targets),
             tuple(unit.name for unit in targets),
