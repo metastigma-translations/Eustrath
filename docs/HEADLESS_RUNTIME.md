@@ -1437,3 +1437,36 @@ an explicit nonzero scenario override. The original Stage01 Swordsman battle
 now resolves and applies a 3095-damage hit against 2100 HP, removes the
 destroyed Unit from \`liveUnits\`, consumes the attacker's weapon resources and
 completes the ordinary Battle / finishTurn / Section 2 event-dispatch path.
+
+
+## 2026-12-07 ARMv7 correction — runNonPlayerTurn clears the previous opponent
+
+A fresh disassembly of the retained original ARMv7 Mach-O corrected a stale-state bug in the one-call NPC composer.
+
+At GameStage.runNonPlayerTurn (IMP 0x1dc21, disassembly starts 0x1dc20), the native method directly stores nil into the GameStage.opponentUnit ivar at offset 0x78 at instruction 0x1dc46. This occurs before the repair gate, shortest-path preparation, generic area branch, Map.battleExpectation:, PP probes, and the selected-target / targetless MovePattern split. It is an entry reset for every NPC turn, not something performed only when the targetless branch is selected.
+
+HeadlessScenarioRuntime.execute_non_player_turn_area_then_defensive_pp_fallback(...) now performs that reset before invoking any branch and records a headless trace step named native_non_player_turn_opponent_cleared. The trace is replay instrumentation; the native operation itself is a direct ivar store, not a scenario event. The selected-target continuation then writes the newly selected opponent and sets opponentWeapon = -1 at its recovered later point. The targetless branch leaves opponentUnit nil, so maybeDoBattle signals turnFinishedCondition rather than reopening the previous opponent's Battle. This also covers repair and area-attack early returns because the reset precedes the whole decision chain.
+
+The bug was observed against the original Stage01 sequence: after Huben Draknir destroyed Swordsman, later NPCs were reusing GameStage.opponentUnit = Swordsman left from the previous player Battle. The native entry reset was missing from the headless composer, so the first post-kill NPC response could incorrectly run processProvoking / enterBattle against a destroyed Unit. With the reset restored, the first scheduled post-kill NPC is Defender; its native Map scorer has no selected Battle opponent, it follows the targetless MovePattern branch, finishes its turn, and does not request processProvoking.
+
+### GameStage.battle lifetime across turns
+
+The same original-binary recheck confirms two separate facts:
+
+- GameStage.processProvoking (IMP 0x16729) does not inspect or clear the GameStage.battle property. It collects the provokedwith pair and requests finishedProvoking.
+- GameStage.enterBattle (IMP 0x18071, disassembly starts 0x18070) allocates a fresh Battle and unconditionally stores it through GameStage.setBattle:. A previous GameStage.battle reference may therefore remain after an ordinary finishTurn; it is replaced when a later enterBattle is actually reached.
+
+Removed the incorrect headless guards that rejected processProvoking or enterBattle solely because GameStage.battle was non-nil. test_process_provoking_keeps_previous_battle_and_enter_battle_replaces_it verifies that the worker leaves the previous object intact and the next enter_battle() replaces it with a new Battle using current activeUnit, opponentUnit, activeWeapon, and opponentWeapon.
+
+The opt-in original-data test tests/test_original_stage01_combat_replay.py now continues one NPC response after the real Huben-versus-Swordsman kill. It asserts the first post-kill NPC is Defender, the old Swordsman opponent is cleared, MovePattern takes the targetless branch, no new processProvoking request is emitted for that turn, and normal finish-turn presentation completes. This is still only one post-kill NPC response; it does not run the remaining Stage01 turns or complete the mission.
+
+Focused local validation:
+- python -m compileall -q tools tests: passed.
+- python -m unittest tests.test_deterministic_replay tests.test_ai_turn_area_branch tests.test_headless_runtime -q: 167 tests passed, one expected external-archive skip.
+- With EUSTRATH_ORIGINAL_ARCHIVE_ROOT set, the opt-in original Stage01 combat replay including the first post-kill Defender response passed against original Stage01.isn and Stage01.fd.
+
+Public CI on code head 6ac2783350e0ddd5dbe867c191774e22feffae7f:
+- Push #47878606882: 756 tests, three expected external-data skips, compileall passed.
+- PR #47878621912: same result.
+
+A full local unittest discover with the original archive configured was attempted but did not complete within the command limit; no full-local-suite pass is claimed. The focused original-data Stage01 combat replay and the focused 167-test local subset above passed separately.
