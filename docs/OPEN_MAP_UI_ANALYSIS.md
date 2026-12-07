@@ -269,6 +269,41 @@ For both UnitList tabs, the source is the corresponding live collection on the c
 
 These findings are based on the retained Mach-O's Objective-C method/ivar metadata and ARMv7 Thumb instruction bodies. They document the original UI callback lifecycle; they do not add a native-client SystemPanel implementation.
 
+## SystemPanel content replacement vs tab selection
+
+The panel deliberately separates the selected-tab button from the displayed content view. The two setters have independent state and side effects:
+
+### `setContentView:` — replace the actual view
+
+`SystemPanel.setContentView:` (Thumb `0x2b52c`) performs this sequence:
+
+1. Read the current `contentView` ivar (+**0x94**).
+2. If the current view pointer equals the incoming view pointer, return without work.
+3. Otherwise send `removeFromSuperview` to the old content view.
+4. Store the incoming view in `contentView`.
+5. If the new view is non-nil, obtain `self.view` and send `addSubview:` with the new view.
+
+Thus it removes only the old panel-content child, keeps the SystemPanel root view, and adds the replacement under that root.
+
+### `setTab:` — update only button selection
+
+`SystemPanel.setTab:` (Thumb `0x2b574`) reads `selectedTab` (+**0x90**). If the new button is the same object, it returns. Otherwise it sends `setSelected:NO` to the previous button, stores the new button in `selectedTab`, and sends `setSelected:YES` to the new button. It does not instantiate a pane, replace `contentView`, or dispatch a tab action by itself.
+
+The tab action methods therefore perform the content operation first and use `setTab:` only to synchronize the selected-button state.
+
+### Map pane construction
+
+`SystemPanel.setMapPane` (Thumb `0x2b070`) is not just a tab-color switch. It:
+
+1. Allocates a new `MiniMapView`.
+2. Calls `initWithFrame:` with the native constant frame.
+3. Resolves `SystemPanel.fieldScreen.map` and passes that Map to `MiniMapView.setMap:`.
+4. Calls `SystemPanel.setContentView:` with the newly initialized MiniMapView.
+5. Sends `autorelease` to the new view.
+6. Calls `setTab:` with `mapTab`.
+
+This explains why `showMap` only has to play sound 0x16 and call `setMapPane`: the latter creates the miniature map from the current screen's Map, replaces the pane content, and selects the Map button.
+
 ## Important boundaries / still not claimed
 
 - This analysis reconstructs tap routing, eligibility gates, and target-selection transitions from the original ARMv7 code.
