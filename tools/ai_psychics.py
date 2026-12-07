@@ -855,8 +855,6 @@ def evaluate_native_ai_use_elude_and_fortify_against_unit(
         or not -(1 << 31) <= opponent_weapon_index <= (1 << 31) - 1
     ):
         raise ValueError("opponent_weapon_index must be a signed 32-bit integer")
-    if opponent_weapon_index < 0:
-        raise ValueError("native Elude/Fortify requires a nonnegative opponent weapon slot")
     if not isinstance(field_grid, FieldTypeGrid):
         raise ValueError("field_grid must be the original FieldTypeGrid")
 
@@ -893,6 +891,11 @@ def evaluate_native_ai_use_elude_and_fortify_against_unit(
             False, False, False, False, (), (),
             "base ppLevel[1] and ppLevel[3] are both nonpositive",
         )
+
+    # The native method returns above before dereferencing opponentWeapon.
+    # A missing counter weapon is therefore harmless when neither PP is learned.
+    if opponent_weapon_index < 0:
+        raise ValueError("native Elude/Fortify requires a nonnegative opponent weapon slot when PP1 or PP3 is learned")
 
     def calculate_incoming() -> AttackCalculation:
         return calculate_attack_with_weapon(
