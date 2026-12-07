@@ -4,13 +4,13 @@ The repository contains a native C++17 desktop executable named Eustrath. Python
 
 ## Build
 
-CMake 3.21+ and a C++17 compiler are required. When compatible packages are not already installed, CMake fetches pinned SDL3 3.4.0 and SDL3_image 3.2.4. Windows uses the system Media Foundation AAC decoder and statically links the MSVC runtime (`/MT`), so the packaged executable does not require the separate Visual C++ Redistributable DLLs. Linux requires FFmpeg development packages (`libavformat`, `libavcodec`, `libavutil`, `libswresample`) for AAC-in-M4A decoding.
+CMake 3.21+ and a C++17 compiler are required. When compatible packages are not already installed, CMake fetches pinned SDL3 3.4.0 and SDL3_image 3.2.4 with the Vulkan renderer enabled (`SDL_VULKAN=ON`, `SDL_RENDER_VULKAN=ON`). The application explicitly creates the SDL Vulkan renderer; it does not silently switch to OpenGL or Direct3D. A working Vulkan loader and driver are required at runtime. Windows uses the system Media Foundation AAC decoder and statically links the MSVC runtime (`/MT`), so the packaged executable does not require the separate Visual C++ Redistributable DLLs. Linux requires FFmpeg development packages (`libavformat`, `libavcodec`, `libavutil`, `libswresample`) for AAC-in-M4A decoding.
 
     cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
     cmake --build build --config Release
     ctest --test-dir build -C Release --output-on-failure
 
-The PR CI builds Windows x64 and Linux x64. CTest runs both the core tests and `Eustrath --startup-smoke-test`; the latter creates a hidden SDL window, exercises the renderer fallback, loads optional menu/text resources, and initializes/shuts down audio. Linux runs this test with SDL dummy video/audio drivers. This catches application startup regressions that a core-only test cannot detect.
+The PR CI builds Windows x64 and Linux x64. CTest runs both the core tests and `Eustrath --startup-smoke-test`; the latter creates a hidden SDL window using Vulkan, loads all required title textures, renders the first menu frame, and initializes/shuts down audio. Linux runs with Xvfb and Mesa lavapipe so the test uses the Vulkan renderer without a physical display. The installed Windows executable is also launched before its artifact is published.
 
 ## Run
 
@@ -44,7 +44,7 @@ The application now starts at a title screen rather than immediately opening the
 
 Continue and Test Battle are visibly disabled in the title menu because save/load and a separate test-battle flow have not been implemented. Options currently expose fullscreen mode only.
 
-The supplied archive contains TitleScreen.nib, OpeningScreen.nib, AboutPanel.nib, the Russian Opening.txt and About.html. The client now loads Opening.txt and About.html automatically when they are extracted beside Eustrath or into Resources, Assets, Data or GameData. The original title PNG payloads are not in the archive; the client now looks for the exact TitleScreen.nib names: Title_Background.png, Title_Start_Normal.png, Title_Start_Highlighted.png, Title_Continue_Normal.png, Title_Continue_Highlighted.png, Title_Option_Normal.png, Title_Option_Highlighted.png, Title_About_Normal.png and Title_About_Highlighted.png. When present, the background and four button image pairs are rendered, with the localized button captions drawn over the button images. Missing PNGs keep the SDL fallback menu and do not block startup.
+The supplied archive contains TitleScreen.nib, OpeningScreen.nib, AboutPanel.nib, the Russian Opening.txt and About.html. The client now loads Opening.txt and About.html automatically when they are extracted beside Eustrath or into Resources, Assets, Data or GameData. The original title PNG payloads are not in the supplied archive. The native client requires the exact TitleScreen.nib names: `Title_Background.png`, `Title_Start_Normal.png`, `Title_Start_Highlighted.png`, `Title_Continue_Normal.png`, `Title_Continue_Highlighted.png`, `Title_Option_Normal.png`, `Title_Option_Highlighted.png`, `Title_About_Normal.png` and `Title_About_Highlighted.png`. Put them in `Resources/` (recommended), `Assets/`, `Data/`, `GameData/`, or beside the executable. The install step copies these resource directories into the Windows/Linux package. Every one of the nine files must exist and decode successfully; otherwise startup stops and prints the exact missing/unreadable filenames. There is no geometric replacement menu. Controls with no image name in the original nib (Test Battle and the desktop Exit item) remain caption-only rather than receiving fabricated button panels.
 
 Background music follows the original Mach-O resource lookup: the scenario header `#bgm: N` supplies the identifier, and the original SoundManager requests `Music_N.m4a` (prefix `Music_`, extension `.m4a`). The native client uses that exact identifier from the loaded scenario and looks for the exact M4A resource beside the executable or in Resources, Assets, Data, GameData, Music, BGM or Audio. Stage01's recovered original header is `#bgm: 08`, so its requested file is `Music_08.m4a`. Windows decodes AAC with Media Foundation; Linux decodes it with FFmpeg. The soundtrack itself is absent from the supplied archive, so actual playback cannot be exercised until the original M4A is supplied. No invented menu music filename is used.
 
@@ -58,7 +58,7 @@ Background music follows the original Mach-O resource lookup: the scenario heade
 - Implements the recovered mobility expansion: four cardinal directions, direction-dependent expansion order, PointQueue priority/tie behavior, occupied-cell cost 36, and backpointer path reconstruction.
 - Identifies Huben Draknir as the first player-controlled Unit in Stage01's appearance order. The SDL window highlights reachable unoccupied cells; the title reports remaining mobility when hovering a reachable cell.
 - A left click on an available cell commits one logical movement route and outlines the traversed cells. The movement action is one-shot in the current slice.
-- The SDL window requests its OpenGL renderer and falls back to SDL's default renderer if OpenGL is unavailable. Faction markers are diagnostic inspection markers, not original sprites or replacement art.
+- The SDL window explicitly requests the Vulkan renderer and fails with the Vulkan initialization error if that backend cannot be created. It never switches to OpenGL or Direct3D. Faction markers are diagnostic inspection markers, not original sprites or replacement art.
 - Map inspection, zoom via mouse wheel or + / -, and panning via arrow keys remain available.
 
 ## Verification and limits
