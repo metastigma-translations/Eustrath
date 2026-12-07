@@ -37,7 +37,7 @@ try:
         prepare_ai_repair_map, select_ai_repair_action, apply_game_stage_repair,
     )
     from tools.ai_turn import NonPlayerTurnPPReport, prepare_non_player_turn_pp_activations as _prepare_non_player_turn_pp_activations
-    from tools.runtime_state import RuntimeState, UnitState, PilotState, Position, AttackResult, BattleState, AreaAttackResultRecord
+    from tools.runtime_state import RuntimeState, UnitState, PilotState, Position, Region, AttackAreaState, AttackResult, BattleState, AreaAttackResultRecord
     from tools.attack_result import (apply_battle_scene_results, BattleSceneResultsApplication, adjusted_hp, PilotExperienceApplication, prepare_pilot_experience_gain, commit_pilot_experience_gain)
     from tools.attack_result import attack_result_with_weapon, area_attack_result_with_weapon
     from tools.attack_result import EventAttackDamageReport, apply_event_attack_damage_argument
@@ -51,9 +51,9 @@ try:
         AttackExpectation, attack_expectation_with_weapon, calculate_attack_with_weapon,
     )
     from tools.attack_area_geometry import (
-        EventAreaTargetSelection, NativeAIAreaAimSelection,
+        EventAreaTargetSelection, NativeAIAreaAimSelection, NativePlayerAreaTargetSelection,
         resolve_mass_attack_area_shape, select_event_area_attack_targets,
-        select_ai_area_attack_aim_point, select_ai_area_attack_targets,
+        select_ai_area_attack_aim_point, select_ai_area_attack_targets, select_player_area_attack_targets,
     )
     from tools.event_attack_movement import EventAttackCellSelection, EventAttackMovementExecution, select_event_attack_cell
     from tools.scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
@@ -105,7 +105,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
         prepare_ai_repair_map, select_ai_repair_action, apply_game_stage_repair,
     )
     from ai_turn import NonPlayerTurnPPReport, prepare_non_player_turn_pp_activations as _prepare_non_player_turn_pp_activations
-    from runtime_state import RuntimeState, UnitState, PilotState, Position, AttackResult, BattleState, AreaAttackResultRecord
+    from runtime_state import RuntimeState, UnitState, PilotState, Position, Region, AttackAreaState, AttackResult, BattleState, AreaAttackResultRecord
     from attack_result import (apply_battle_scene_results, BattleSceneResultsApplication, adjusted_hp, PilotExperienceApplication, prepare_pilot_experience_gain, commit_pilot_experience_gain)
     from attack_result import attack_result_with_weapon, area_attack_result_with_weapon
     from attack_result import EventAttackDamageReport, apply_event_attack_damage_argument
@@ -3126,6 +3126,127 @@ class HeadlessScenarioRuntime:
             targets=tuple(queued),
         )
 
+    def produce_player_mass_attack_results(
+        self,
+        field_grid: FieldTypeGrid,
+        rolls_by_target: dict[str, tuple[int, int | None]],
+        *,
+        attack_area: AttackAreaState,
+    ) -> GenericAreaAttackProductionReport:
+        """Produce player MassAttack results from the selected MapEffectView area.
+
+        This deliberately bypasses aimAreaAttackByAI:target:nil. The selected
+        AttackArea already owns its origin, aim point, shape and reach.
+        """
+        attacker_name = self.state.stage.active_unit
+        if not isinstance(attacker_name, str) or not attacker_name:
+            raise ValueError("GameStage.activeUnit is unknown during player area attack")
+        active_weapon = self.state.stage.active_weapon
+        if isinstance(active_weapon, bool) or not isinstance(active_weapon, int):
+            raise ValueError("GameStage.activeWeapon is unresolved during player area attack")
+        weapon_selection = unit_area_weapon_selection(self.state, attacker_name)
+        if weapon_selection.weapon_index != active_weapon:
+            raise ValueError("GameStage.activeWeapon does not match Unit.areaWeaponIndex")
+        if not isinstance(attack_area, AttackAreaState):
+            raise ValueError("player generic area producer requires selected AttackAreaState")
+        if (
+            attack_area.attacker_unit_name != attacker_name
+            or attack_area.weapon_index != active_weapon
+            or attack_area.area_weapon_id != weapon_selection.area_weapon_id
+        ):
+            raise ValueError("selected AttackArea does not match active Unit/weapon")
+        if not isinstance(rolls_by_target, dict):
+            raise ValueError("player area rolls must map target Unit names to (hit, critical) pairs")
+
+        target_selection: NativePlayerAreaTargetSelection = select_player_area_attack_targets(
+            self.state, attack_area
+        )
+        target_names = target_selection.target_unit_names
+        if set(rolls_by_target) != set(target_names):
+            missing = sorted(set(target_names) - set(rolls_by_target))
+            extra = sorted(set(rolls_by_target) - set(target_names))
+            raise ValueError(
+                f"player area rolls must exactly match selected AttackArea targets "
+                f"(missing={missing}, extra={extra})"
+            )
+
+        produced: list[tuple[str, AttackResult, AreaAttackResultRecord]] = []
+        for target_name in target_names:
+            rolls = rolls_by_target[target_name]
+            if not isinstance(rolls, tuple) or len(rolls) != 2:
+                raise ValueError(
+                    f"player area target {target_name!r} requires (hit, critical) rolls"
+                )
+            hit_roll, critical_roll = rolls
+            if (
+                isinstance(hit_roll, bool) or not isinstance(hit_roll, int)
+                or not 0 <= hit_roll < 100
+            ):
+                raise ValueError(
+                    f"player area target {target_name!r} hit roll must be in 0..99"
+                )
+            if critical_roll is not None and (
+                isinstance(critical_roll, bool) or not isinstance(critical_roll, int)
+                or not 0 <= critical_roll < 100
+            ):
+                raise ValueError(
+                    f"player area target {target_name!r} critical roll must be in 0..99"
+                )
+            result = area_attack_result_with_weapon(
+                self.state,
+                attacker_name,
+                target_name,
+                active_weapon,
+                field_grid,
+                hit_die_roll=hit_roll,
+                critical_die_roll=critical_roll,
+            )
+            record = make_area_attack_result_record(target_name, result)
+            produced.append((target_name, result, record))
+
+        queued: list[ArchThunderProducedTarget] = []
+        for target_name, result, _record in produced:
+            record = self.queue_area_attack_result(target_name, result)
+            target = self.state.units[target_name]
+            assert target.cell_position is not None
+            distance = abs(target.cell_position.x - target_selection.attack_position.x) + abs(
+                target.cell_position.y - target_selection.attack_position.y
+            )
+            queued.append(ArchThunderProducedTarget(
+                unit_name=target_name,
+                distance=distance,
+                result=result,
+                record=record,
+            ))
+
+        self.state.scene_events.append({
+            "type": "player_mass_attack_results_produced",
+            "method": "-[GameStage genericAreaAttackByUnit:weapon:isEvent:damage:]",
+            "attacker": attacker_name,
+            "weapon_index": active_weapon,
+            "area_weapon_id": target_selection.area_weapon_id,
+            "area_class_name": target_selection.area_class_name,
+            "aim_point": {
+                "x": target_selection.aim_point.x,
+                "y": target_selection.aim_point.y,
+            },
+            "reach": target_selection.reach,
+            "aim_source": "MapEffectView.massAttackArea.attackArea",
+            "queued_target_count": len(queued),
+            "target_order": [target.unit_name for target in queued],
+            "is_event": False,
+        })
+        return GenericAreaAttackProductionReport(
+            attacker_unit_name=attacker_name,
+            area_weapon_id=target_selection.area_weapon_id,
+            area_class_name=target_selection.area_class_name,
+            aim_point=target_selection.aim_point,
+            area_reach=target_selection.reach,
+            gain=0,
+            candidate_points_tested=0,
+            targets=tuple(queued),
+        )
+
     def execute_area_attack_by_ai(
         self,
         field_grid: FieldTypeGrid,
@@ -3369,8 +3490,15 @@ class HeadlessScenarioRuntime:
                 field_grid, rolls_by_target
             )
         else:
-            producer = self.produce_generic_area_attack_results(
-                field_grid, rolls_by_target
+            selected_area = stage.attack_area
+            if not isinstance(selected_area, AttackAreaState):
+                raise ValueError(
+                    "player GameStage.areaAttack requires the selected MapEffectView.massAttackArea"
+                )
+            producer = self.produce_player_mass_attack_results(
+                field_grid,
+                rolls_by_target,
+                attack_area=selected_area,
             )
         resources = use_weapon_resources(
             self.state, active_name, selection.weapon_index
