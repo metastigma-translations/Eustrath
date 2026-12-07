@@ -120,3 +120,40 @@ CI push run [#47825327174](https://github.com/metastigma-translations/Eustrath/a
 passed **734 tests** with one expected external-archive skip and
 `python -m compileall -q tools tests`. No weighted functional-progress
 increase is claimed for replay instrumentation.
+
+
+## Third regression slice — NPC single-target Battle lifecycle
+
+`tests/test_deterministic_replay.py` now records
+`run_npc_single_target_battle_replay()` as eight callback steps, from the
+non-player turn start through the final turn-presentation handoff:
+
+1. Prepare the active NPC turn.
+2. Run the existing repair / area fallback / defensive-PP / selected-target
+   continuation through `maybeDoBattle`.
+3. Execute the `processProvoking` worker-side event flush.
+4. Dispatch the `finishedProvoking` continuation into `enterBattle` and
+   `Battle.showBattleScene`.
+5. Finish the Battle scene and apply the primary attack result/resource step.
+6. Run `finishTurn` through the user-touch wait.
+7. Explicitly signal the external user-touch condition in the test harness.
+8. Run the final result-panel / music / scene-event presentation callback.
+
+The fixture uses Legnus / Tiana against Inishiard and a fixed primary hit /
+critical input. The selected `NativeMapBattleExpectationReport` is injected
+as an explicit deterministic input: this replay verifies the policy and
+callback chain after the selected target/weapon handoff; it does **not** claim
+to recompute the native map candidate ranking in this test. The NPC has no
+counter-weapon selection in this fixture, so only the primary attack runs.
+The Objective-C worker/main thread, rendered UI, blocking waits and real user
+input remain external; the test explicitly steps their callback boundaries.
+
+Two independent runs must produce byte-identical JSONL and identical final
+complete RuntimeState hashes. The fixture is synthetic and separate from the
+original encrypted `Stage01.isn`; it is not a full mission replay and does
+not close the remaining NPC action/defence policy.
+
+CI push run [#47826818310](https://github.com/metastigma-translations/Eustrath/actions/runs/47826818310)
+passed **735 tests** with one expected external-archive skip and
+`python -m compileall -q tools tests`. No weighted functional-progress
+increase is claimed for deterministic replay instrumentation.

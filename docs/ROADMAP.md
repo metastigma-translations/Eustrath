@@ -409,3 +409,13 @@ At this earlier player-attack checkpoint, the remaining blockers were selected `
 - This is a deterministic replay of one existing NPC combat branch, not the complete `runNonPlayerTurn` policy, original encrypted Stage01 execution or a full mission replay. Later NPC action/defence policy remains open.
 - CI push run [#47825327174](https://github.com/metastigma-translations/Eustrath/actions/runs/47825327174) passed **734 tests**, one expected external-archive skip and `python -m compileall -q tools tests`.
 - No weighted progress change: **37.2% overall / Stage 2 63.60%**; complete early-mission integration remains 0%.
+
+
+### 2026-12-07 checkpoint — NPC single-target Battle lifecycle replay
+
+- Added an eight-step deterministic replay for the existing selected-target NPC ordinary-weapon continuation: active-turn preparation → `runNonPlayerTurn` branches through `maybeDoBattle` → `processProvoking` → `finishedProvoking` / `enterBattle` → primary Battle result/resource handoff → `finishTurn` → explicit user-touch callback → final turn presentation.
+- Fixture: Legnus / Tiana attacks Inishiard with ordinary weapon slot 0. A fixed `NativeMapBattleExpectationReport` is supplied as the selected target/weapon input, so this verifies downstream callback composition, not native candidate-map ranking. Counter-weapon and reverse-attack paths are not covered by this fixture.
+- Two independently initialized runs must produce byte-identical JSONL and identical complete RuntimeState hashes. The final state is checked for applied target HP result, turn-finished signaling, turn-results state and completed presentation.
+- The fixture uses synthetic in-memory state, not the original encrypted `Stage01.isn`. Real Objective-C thread scheduling, rendered UI, blocking waits and physical user input remain external callback boundaries.
+- CI [#47826818310](https://github.com/metastigma-translations/Eustrath/actions/runs/47826818310) passed **735 tests**, one expected external-archive skip and `python -m compileall -q tools tests`.
+- No weighted score change: **37.2% overall / Stage 2 63.60%**; full early-mission replay remains open.

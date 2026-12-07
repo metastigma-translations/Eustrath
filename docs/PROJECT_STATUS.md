@@ -659,3 +659,33 @@ GitHub Actions push run
 [#47825327174](https://github.com/metastigma-translations/Eustrath/actions/runs/47825327174)
 passed **734 tests** with one expected external-archive skip and
 `python -m compileall -q tools tests`.
+
+
+## 2026-12-07 — deterministic NPC single-target Battle lifecycle replay
+
+Added `run_npc_single_target_battle_replay()` and
+`test_npc_single_target_battle_lifecycle_replays_byte_identically` to
+`tests/test_deterministic_replay.py`. The eight recorded steps cover active
+NPC turn preparation; the existing non-player repair/area/defensive-PP
+continuation to a selected ordinary-weapon target and `maybeDoBattle`;
+`processProvoking`; `finishedProvoking` / `enterBattle`; Battle primary
+result and resource handling; `finishTurn`; an explicit user-touch signal;
+and final turn presentation.
+
+The fixture uses Legnus / Tiana and Inishiard. It injects a fixed
+`NativeMapBattleExpectationReport` containing the selected target and
+weapon, so this test validates the downstream selected-target policy and
+callback composition, not the native map-scoring algorithm itself. The battle
+fixture has no selected counter weapon and therefore covers the primary
+attack branch only. OS thread scheduling, rendered UI, real blocking waits
+and physical user input are represented by explicit callback handoffs.
+
+Two independently constructed runs must produce byte-identical JSONL and
+identical final RuntimeState hashes. The fixture remains synthetic and is not
+an original encrypted `Stage01.isn` mission replay.
+
+CI [#47826818310](https://github.com/metastigma-translations/Eustrath/actions/runs/47826818310)
+passed **735 tests**, one expected external-archive skip, and
+`python -m compileall -q tools tests`. Weighted progress remains
+**37.2% overall / Stage 2 63.60%**; the complete early-mission integration
+work area remains 0%.
