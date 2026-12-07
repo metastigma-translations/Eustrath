@@ -5,10 +5,12 @@ input widgets, sound playback and blocking waits stay host responsibilities.
 """
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
 
 from tools.ai_repair import apply_game_stage_repair
+from tools.attack_result import adjusted_hp
 from tools.ai_expectation import native_weapon_for_attack
 from tools.ai_psychics import (
     evaluate_native_ai_use_aim_against_unit,
@@ -19,7 +21,7 @@ from tools.ai_psychics import (
 from tools.combat_resources import unit_is_area_weapon, unit_is_weapon_available
 from tools.pilot_info import activate_pilot_pp, pilot_cancel_temp_act_pp
 from tools.runtime_state import Position, RuntimeState
-from tools.unit_movement_stats import active_pp_level
+from tools.unit_movement_stats import active_pp_level, calculate_max_hp
 from tools.validate_maps import FieldTypeGrid
 
 
@@ -29,6 +31,7 @@ UI_STATE_UNIT_MOVED = "FocusedMapUiStateUnitMoved"
 UI_STATE_ARCH_THUNDER_AIM = "FocusedMapUiStateArchThunderAim"
 UI_STATE_MASS_ATTACK_AIM = "FocusedMapUiStateMassAttackAim"
 WAIT_ARGUMENT_ABILITY_CALLBACK = 0x33333333
+WAIT_ARGUMENT_HEAL_CALLBACK = 0x3FD33333
 
 
 @dataclass(frozen=True)
@@ -47,6 +50,23 @@ class PlayerMoveCommandReport:
 class PlayerFinishTurnCommandReport:
     sound_id: int
     turn_finished_condition_signaled: bool
+    requested_selectors: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class PlayerHealCommandReport:
+    active_unit: str
+    heal_target: str
+    active_pilot: str
+    ability_index: int
+    ability_level: int
+    hp_before: int
+    hp_after: int
+    hp_restored: int
+    will_power_before: int
+    will_power_after: int
+    wait_argument: int
+    activation: Any
     requested_selectors: tuple[str, ...]
 
 
@@ -381,6 +401,230 @@ def execute_focused_command_finish_turn(
     return PlayerFinishTurnCommandReport(
         sound_id=SOUND_ID_PLAYER_COMMAND,
         turn_finished_condition_signaled=True,
+        requested_selectors=tuple(selectors),
+    )
+
+
+def execute_focused_command_heal(
+    state: RuntimeState,
+    focused_unit_name: str,
+) -> PlayerHealCommandReport:
+    """Execute the focused-map Heal command through native PP11 restoration.
+
+    The native command is distinct from commandRepair: it restores the
+    focused Unit by active Pilot PP11's level, pays PP11's Will cost through
+    Pilot.activatePP:11, and returns to UnitMenu without ending the turn.
+    """
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    active_name, active = _active_unit(state)
+    target = _focused_unit(state, focused_unit_name)
+    if active.cell_position is None:
+        raise ValueError("active Unit cellPosition is unresolved")
+    if target.cell_position is None:
+        raise ValueError("Heal target cellPosition is unresolved")
+    pilot_name = active.pilot_name
+    if not isinstance(pilot_name, str) or not pilot_name:
+        raise ValueError("active Unit's Pilot is unresolved")
+    pilot = state.pilots.get(pilot_name)
+    if pilot is None:
+        raise ValueError(f"active Unit references unloaded Pilot {pilot_name!r}")
+    levels = pilot.pp_levels
+    if levels is None or len(levels) != 15:
+        raise ValueError(f"Pilot {pilot_name!r} has no decoded 15-entry PP level array")
+    ability_level = levels[11]
+    if (
+        isinstance(ability_level, bool)
+        or not isinstance(ability_level, int)
+        or not 0 <= ability_level <= 127
+    ):
+        raise ValueError(f"Pilot {pilot_name!r} PP11 level is not a non-negative signed byte")
+
+    hp_before = target.current_hp
+    if isinstance(hp_before, bool) or not isinstance(hp_before, int):
+        raise ValueError(f"Heal target {target.name!r} current HP is unresolved")
+    maximum_hp = calculate_max_hp(state, target.name)
+    restore_amount = (maximum_hp * (ability_level + 1)) // 10
+    hp_after = adjusted_hp(state, target.name, restore_amount)
+
+    # Pilot.activatePP:11 mutates Will. Validate it on an isolated copy before
+    # committing the target's HP, so malformed PP/Will state cannot partially
+    # apply a heal.
+    preview = deepcopy(state)
+    activation_preview = activate_pilot_pp(preview, pilot_name, 11)
+    will_power_before = activation_preview.will_power_before
+    will_power_after = activation_preview.will_power_after
+
+    selectors = list(_sound(state, "commandHeal", SOUND_ID_PLAYER_COMMAND))
+    selectors.append("-[FieldMapScreen disableUserInteraction]")
+    _step(state, "commandHeal", selectors[-1])
+    selectors.append("_DLWaitTime")
+    _step(
+        state, "commandHeal", selectors[-1],
+        wait_argument=WAIT_ARGUMENT_HEAL_CALLBACK,
+        blocking_wait_simulated=False,
+    )
+    selectors.append("-[GameStage healUnit:]")
+    _step(
+        state, "commandHeal", selectors[-1],
+        active_unit=active_name,
+        heal_target=target.name,
+    )
+
+    # GameStage.healUnit: first asks the screen to display the repair-aim
+    # handoff, then Unit.restoreByAbility: -> Unit.repair: applies the HP delta.
+    selectors.extend((
+        "-[FieldMapScreen showRepairAimingFromCell:toCell:]",
+        "-[Unit restoreByAbility:]",
+        "-[Unit maxHP]",
+        "-[Unit repair:]",
+        "-[Unit adjustHP:]",
+    ))
+    _step(
+        state, "commandHeal", selectors[-5],
+        active_unit=active_name,
+        heal_target=target.name,
+        animation_requested=False,
+    )
+    _step(
+        state, "commandHeal", selectors[-4],
+        native_effect_applied=False,
+        unit=target.name,
+        ability_level=ability_level,
+    )
+    _step(
+        state, "commandHeal", selectors[-3],
+        max_hp=maximum_hp,
+    )
+    target.current_hp = hp_after
+    _step(
+        state, "commandHeal", selectors[-2],
+        native_effect_applied=True,
+        unit=target.name,
+        hp_delta=restore_amount,
+    )
+    _step(
+        state, "commandHeal", selectors[-1],
+        native_effect_applied=True,
+        unit=target.name,
+        hp_before=hp_before,
+        hp_after=hp_after,
+    )
+    if target.name in state.stage.map_units and hp_after > hp_before:
+        selectors.extend((
+            "-[Map includesUnit:]",
+            "-[Map setEffect:]",
+            "-[Map animateHPChangeForUnit:from:to:]",
+        ))
+        _step(
+            state, "commandHeal", selectors[-3],
+            native_effect_applied=True,
+            unit=target.name,
+            included=True,
+        )
+        _step(
+            state, "commandHeal", selectors[-2],
+            native_effect_applied=False,
+            unit=target.name,
+            effect=40,
+        )
+        state.scene_events.append({
+            "type": "native_unit_heal_map_effect_requested",
+            "method": "setEffect:",
+            "unit": target.name,
+            "effect": 40,
+            "rendered": False,
+        })
+        _step(
+            state, "commandHeal", selectors[-1],
+            native_effect_applied=False,
+            unit=target.name,
+            hp_before=hp_before,
+            hp_after=hp_after,
+            animation_rendered=False,
+        )
+        state.scene_events.append({
+            "type": "map_unit_hp_animation_requested",
+            "method": "animateHPChangeForUnit:from:to:",
+            "unit": target.name,
+            "hp_before": hp_before,
+            "hp_after": hp_after,
+            "rendered": False,
+        })
+
+    selectors.extend((
+        "-[GameStage activeUnit]",
+        "-[Unit pilot]",
+        "-[Pilot ppLevel:]",
+        "-[Pilot activatePP:]",
+        "-[FieldMapScreen unitStatusChanged:]",
+    ))
+    _step(state, "commandHeal", selectors[-5], active_unit=active_name)
+    _step(state, "commandHeal", selectors[-4], active_pilot=pilot_name)
+    _step(
+        state, "commandHeal", selectors[-3],
+        active_pilot=pilot_name,
+        ability_index=11,
+        ability_level=ability_level,
+    )
+    activation = activate_pilot_pp(state, pilot_name, 11)
+    _step(
+        state, "commandHeal", selectors[-2],
+        native_effect_applied=True,
+        active_pilot=pilot_name,
+        ability_index=11,
+        will_power_before=activation.will_power_before,
+        will_power_after=activation.will_power_after,
+        pp_flag_written=False,
+    )
+    _step(
+        state, "commandHeal", selectors[-1],
+        native_effect_applied=False,
+        unit=target.name,
+        status_update_rendered=False,
+    )
+
+    selectors.extend((
+        "-[FocusedMapUiController hideHealButton]",
+        "-[MapUiController setFocusOnActiveUnit]",
+        "-[FieldMapScreen enableUserInteraction]",
+        "+[FocusedMapUiState stateUnitMenu]",
+        "-[FocusedMapUiController changeToUiState:]",
+    ))
+    for selector in selectors[-5:]:
+        _step(
+            state, "commandHeal", selector,
+            next_state="FocusedMapUiStateUnitMenu"
+            if selector == "-[FocusedMapUiController changeToUiState:]" else None,
+        )
+    state.scene_events.append({
+        "type": "native_player_heal_command_completed",
+        "active_unit": active_name,
+        "heal_target": target.name,
+        "active_pilot": pilot_name,
+        "ability_index": 11,
+        "ability_level": ability_level,
+        "hp_before": hp_before,
+        "hp_after": hp_after,
+        "hp_restored": hp_after - hp_before,
+        "will_power_before": activation.will_power_before,
+        "will_power_after": activation.will_power_after,
+        "turn_finished_condition_signaled": state.stage.turn_finished_condition_signaled,
+        "next_state": "FocusedMapUiStateUnitMenu",
+    })
+    return PlayerHealCommandReport(
+        active_unit=active_name,
+        heal_target=target.name,
+        active_pilot=pilot_name,
+        ability_index=11,
+        ability_level=ability_level,
+        hp_before=hp_before,
+        hp_after=hp_after,
+        hp_restored=hp_after - hp_before,
+        will_power_before=activation.will_power_before,
+        will_power_after=activation.will_power_after,
+        wait_argument=WAIT_ARGUMENT_HEAL_CALLBACK,
+        activation=activation,
         requested_selectors=tuple(selectors),
     )
 
