@@ -2867,5 +2867,115 @@ class EventAttackFinishTests(unittest.TestCase):
         self.assertFalse(runtime.state.stage.destroyed_units)
 
 
+
+class FinishTurnPipelineTests(unittest.TestCase):
+    def make_runtime(self):
+        runtime = HeadlessScenarioRuntime()
+        unit = UnitState(
+            name="Mover",
+            cell_position=Position(4, 5),
+            action_gauge=10000.0,
+        )
+        runtime.state.units[unit.name] = unit
+        stage = runtime.state.stage
+        stage.active_unit = unit.name
+        stage.live_units[:] = [unit.name]
+        stage.map_units[:] = [unit.name]
+        stage.did_move = True
+        stage.did_attack = False
+        stage.did_repair = False
+        stage.active_weapon = None
+        stage.turn_finished_condition_signaled = True
+        return runtime, unit
+
+    def test_finish_turn_composes_combat_accounting_and_user_touch_in_native_order(self):
+        runtime, unit = self.make_runtime()
+        document = parse_scenario(
+            "<begin 1>\n<end 1>\n", "finish-turn-pipeline"
+        )
+
+        report = runtime.finish_turn_before_user_touch(document)
+
+        self.assertIsNotNone(report)
+        assert report is not None
+        self.assertTrue(report.completed)
+        self.assertTrue(report.awaiting_user_touch)
+        self.assertIsNone(report.unsupported_reason)
+        self.assertFalse(report.combat.branch.did_attack)
+        self.assertIsNone(report.combat.branch.dispatch_selector)
+        self.assertEqual(report.unit_effects.active_unit, "Mover")
+        self.assertEqual(report.unit_effects.action_gauge_cost, 8000.0)
+        self.assertEqual(report.unit_effects.action_gauge_after, 2000.0)
+        self.assertEqual(unit.action_gauge, 2000.0)
+        self.assertIsNotNone(report.turn_results)
+        self.assertEqual(report.turn_results.flushed, ())
+        self.assertTrue(runtime.state.stage.user_touch_wait_prepared)
+        self.assertTrue(runtime.state.stage.turn_results_shown)
+        self.assertFalse(runtime.state.stage.user_touch_condition_signaled)
+        self.assertFalse(runtime.wait_for_user_touch())
+
+        events = runtime.state.scene_events
+        event_types = [event["type"] for event in events]
+        expected = [
+            "finish_turn_combat_branch_selected",
+            "finish_turn_unit_accounting_applied",
+            "native_condition_reset",
+            "turn_results_screen_show_requested",
+            "finish_turn_waiting_for_user_touch",
+        ]
+        positions = [event_types.index(kind) for kind in expected]
+        self.assertEqual(positions, sorted(positions))
+        waiting = events[positions[-1]]
+        self.assertEqual(waiting["method"], "waitForUserTouch")
+        self.assertFalse(waiting["blocking_wait_simulated"])
+
+        runtime.signal_user_touch()
+        presentation = runtime.finish_turn_presentation(document)
+
+        self.assertIsNotNone(presentation)
+        assert presentation is not None
+        self.assertTrue(presentation.battle_screen_cleared)
+        self.assertTrue(presentation.battle_music_stop_requested)
+        self.assertTrue(presentation.event_flush.completed)
+        self.assertTrue(runtime.state.stage.turn_presentation_completed)
+        final_events = [event["type"] for event in runtime.state.scene_events]
+        self.assertLess(
+            final_events.index("turn_result_screen_hide_requested"),
+            final_events.index("battle_music_stop_requested"),
+        )
+        self.assertLess(
+            final_events.index("battle_music_stop_requested"),
+            final_events.index("turn_presentation_completed"),
+        )
+
+    def test_finish_turn_pipeline_waits_for_turn_finished_signal(self):
+        runtime, unit = self.make_runtime()
+        runtime.state.stage.turn_finished_condition_signaled = False
+        document = parse_scenario(
+            "<begin 1>\n<end 1>\n", "finish-turn-not-signaled"
+        )
+
+        report = runtime.finish_turn_before_user_touch(document)
+
+        self.assertIsNone(report)
+        self.assertEqual(unit.action_gauge, 10000.0)
+        self.assertFalse(runtime.state.stage.user_touch_wait_prepared)
+        self.assertFalse(runtime.state.stage.turn_results_shown)
+        self.assertEqual(runtime.state.scene_events, [])
+
+    def test_finish_turn_pipeline_rejects_a_second_pre_touch_pass(self):
+        runtime, _unit = self.make_runtime()
+        runtime.state.stage.user_touch_wait_prepared = True
+        document = parse_scenario(
+            "<begin 1>\n<end 1>\n", "finish-turn-repeat"
+        )
+
+        with self.assertRaisesRegex(ValueError, "already been prepared"):
+            runtime.finish_turn_before_user_touch(document)
+
+        self.assertEqual(runtime.state.scene_events, [])
+
+
+
 if __name__ == "__main__":
     unittest.main()
