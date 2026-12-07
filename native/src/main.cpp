@@ -88,14 +88,16 @@ bool rendererMatchesBackend(std::string_view backend, std::string_view actual) {
 
 std::string availableRendererDrivers() {
     std::ostringstream result;
+    bool first = true;
     const int count = SDL_GetNumRenderDrivers();
     for (int i = 0; i < count; ++i) {
         const char* name = SDL_GetRenderDriver(i);
         if (!name) continue;
-        if (result.tellp() > 0) result << ", ";
+        if (!first) result << ", ";
         result << name;
+        first = false;
     }
-    return result.tellp() > 0 ? result.str() : std::string("none reported");
+    return first ? std::string("none reported") : result.str();
 }
 
 struct View {
