@@ -496,3 +496,16 @@ This is a stage-start / terrain-mobility integration check, not a complete Stage
 
 
 - **2026-12-07 — no weighted progress change (36.3% overall, Stage 2: 61.3%).** Added an always-on integration regression for the Stage01 event dispatch mechanics: a destroyed unpiloted enemy matches the native `any-enemy isdestroyed` registration and runs section 2's `if/elseif` branch; a supplied time delta of 100 then matches `timeelapsed` and runs section 7. A living ally Luke remains in `liveUnits` without satisfying `checkGameOver`, which is based on `destroyedUnits`. Paired GitHub Actions push [#47784754460](https://github.com/metastigma-translations/Eustrath/actions/runs/47784754460) and pull_request [#47784764576](https://github.com/metastigma-translations/Eustrath/actions/runs/47784764576) both passed **684 tests** (one external Stage01 source-data test skipped) and `python -m compileall -q tools tests`. The always-on fixture validates event mechanics; the opt-in original-archive test remains unexecuted by public CI. Weighted progress remains 36.3% overall / Stage 2 61.3%.
+
+## 2026-12-07 — Stage01 test now consumes the original encrypted source
+
+Corrected the opt-in Stage01 source-data regression so it no longer treats the recovery bundle's decoded `Stage01.txt` as an original game file. The test now requires `EUSTRATH_ORIGINAL_ARCHIVE_ROOT` to point to the extracted root of the user-supplied `Eustrath HD.7z`; it reads `Stage01.isn` and `Stage01.fd` directly from that root, decrypts `.isn` through `tools.eustrath_des.decrypt_scenario_bytes()`, then parses the decrypted UTF-8 scenario. It does not read the recovery bundle's `.txt` output.
+
+Source-data verification against the retained archive:
+- `Stage01.isn`: 10,617 bytes; SHA-256 `df90a125f56fac07a5d4d028edd51895c0cf6649c3647356c5f56c641808c130`.
+- The project's DES decoder produces bytes identical to the recovery bundle's decoded `Stage01.txt`: 10,617 bytes; SHA-256 `283cdac5d3ad42e625f3797b9e587eb0ee1d88244a123e174dd6cccce43ee4df`.
+- Original `Stage01.fd`: 2,729 bytes; SHA-256 `42bbd0bfe17421c2fcd41da76e5adcf676b36a61db8aeb8fbe75753f91eaced4`. Its bytes are identical to the recovery bundle's map; the grid is 30×30 (900 cells) with 10 terrain codes.
+
+The original script and map are therefore byte-verified against the recovery copies. This source-identity check is not a claim that the full local HeadlessScenarioRuntime opt-in test has been executed in this session. The test/code change is commit `6d2778c099166cb2ff5da0995fcdca0668670501`; paired GitHub Actions push run [#47786745308](https://github.com/metastigma-translations/Eustrath/actions/runs/47786745308) and pull_request run [#47786752923](https://github.com/metastigma-translations/Eustrath/actions/runs/47786752923) both passed **684 tests** with one skipped opt-in source-data test, plus `python -m compileall -q tools tests`. The skip is expected: public CI cannot access the private Library archive. The updated test's invocation is documented in `docs/HEADLESS_RUNTIME.md`.
+
+No weighted progress increase is claimed. Overall remains **36.3%**; Stage 2 remains **61.3%**. The test covers Stage01 startup, initial mobility maps, and opening events, not a complete win/lose mission replay.
