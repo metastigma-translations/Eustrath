@@ -14,7 +14,7 @@ from tools.mobility_map import MobilityMap
 from tools.headless_runtime import NonPlayerTurnAreaAndDefensivePPReport
 from tools.headless_runtime import HeadlessScenarioRuntime
 from tools.runtime_state import Position, Region
-from tools.unit_movement_stats import resolve_unit_info
+from tools.unit_movement_stats import calculate_max_hp, resolve_unit_info
 from tools.pilot_info import resolve_pilot_info
 from tools.validate_maps import FieldTypeGrid
 
@@ -861,6 +861,134 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
         self.assertTrue(report.ai_use_full_force_report.activated)
         self.assertEqual(pilot.pp_flags[5], 1)
         self.assertTrue(report.ai_use_full_force_requested)
+
+
+    def test_one_call_composes_run_non_player_turn_through_maybe_do_battle(self):
+        runtime, attacker, targets, grid, _rolls = self.make_runtime(
+            attack_preference=1
+        )
+        attacker.current_hp = calculate_max_hp(runtime.state, attacker.name)
+        enemy = targets[0]
+
+        mobility_map = MobilityMap(
+            width=21,
+            height=21,
+            cell_mobility=(0,) * (21 * 21),
+            backpointers=bytes(21 * 21),
+            start=attacker.cell_position,
+        )
+        selected_unit = NativeBattleExpectationOfUnitReport(
+            unit_name=attacker.name,
+            queried_position=attacker.cell_position,
+            moved=False,
+            expectation=NativeBattleExpectation(25.0),
+            selected_weapon_index=0,
+            opponent_unit_name=enemy.name,
+            opponent_weapon_index=0,
+            own_attack_score=30.0,
+            counter_attack_score=5.0,
+        )
+        map_report = NativeMapBattleExpectationReport(
+            unit_name=attacker.name,
+            origin=attacker.cell_position,
+            mobility=0,
+            movement_type=0,
+            mobility_map=mobility_map,
+            mobility_occupancy=bytes(21 * 21),
+            unit_placed=bytes(21 * 21),
+            queue_positions=(attacker.cell_position,),
+            evaluated_positions=(attacker.cell_position,),
+            selected_position=attacker.cell_position,
+            selected_unit_report=selected_unit,
+            expectation=NativeBattleExpectation(25.0),
+        )
+
+        with patch(
+            "tools.headless_runtime.evaluate_native_map_battle_expectation",
+            return_value=map_report,
+        ) as map_scorer:
+            report = runtime.execute_non_player_turn_area_then_defensive_pp_fallback(
+                [0] * (21 * 21),
+                21,
+                21,
+                field_grid=grid,
+                terrain_costs={1: (1, 1, 1)},
+            )
+
+        map_scorer.assert_called_once_with(runtime.state, attacker.name, grid)
+        self.assertIsNotNone(report.area_branch)
+        self.assertFalse(report.area_branch.callback_returned_early)
+        self.assertTrue(report.area_branch.ai_policy_continues)
+        self.assertFalse(report.area_branch.repair_branch.can_repair)
+        self.assertEqual(report.area_branch.attack_preference, 1)
+        self.assertIsNotNone(report.defensive_pp)
+        self.assertEqual(report.defensive_pp.activated_indices, ())
+        self.assertIs(report.defensive_pp.map_expectation_report, map_report)
+
+        post = report.post_pp_action
+        self.assertIsNotNone(post)
+        self.assertEqual(post.action, "attack_selected_opponent")
+        self.assertEqual(post.opponent_unit_name, enemy.name)
+        self.assertEqual(post.selected_position, attacker.cell_position)
+        self.assertFalse(post.logical_movement_applied)
+        self.assertTrue(post.ai_use_full_force_requested)
+        self.assertFalse(post.ai_use_full_force_report.activated)
+        self.assertTrue(post.ai_use_psychics_requested)
+        self.assertFalse(post.ai_use_veto_report.native_return_value)
+        self.assertEqual(
+            post.ai_use_aim_report.skip_reason,
+            "base ppLevel[0] is not positive",
+        )
+        self.assertEqual(
+            post.ai_use_strengthen_report.skip_reason,
+            "base ppLevel[2] is not positive",
+        )
+        self.assertEqual(
+            post.ai_use_elude_fortify_report.skip_reason,
+            "base ppLevel[1] and ppLevel[3] are both nonpositive",
+        )
+        self.assertIsNotNone(post.ai_use_elude_fortify_expectation)
+        self.assertFalse(post.ai_use_elude_fortify_expectation.is_counter)
+        self.assertTrue(post.maybe_do_battle_requested)
+        self.assertTrue(post.provoking_background_requested)
+        self.assertFalse(post.turn_finished_condition_signaled)
+        self.assertEqual(runtime.state.stage.active_weapon, 0)
+        self.assertEqual(runtime.state.stage.opponent_unit, enemy.name)
+        self.assertEqual(runtime.state.stage.opponent_weapon, -1)
+        self.assertFalse(runtime.state.stage.did_attack)
+        self.assertFalse(runtime.state.stage.turn_finished_condition_signaled)
+
+        events = runtime.state.scene_events
+        event_types = [event["type"] for event in events]
+        expected_order = [
+            "non_player_turn_pp_prefix_completed",
+            "non_player_turn_repair_gate_evaluated",
+            "non_player_turn_shortest_path_requested",
+            "non_player_turn_attack_preference_read",
+            "non_player_turn_defensive_pp_fallback_entered",
+            "non_player_turn_map_battle_expectation_evaluated",
+            "non_player_turn_defensive_pp_sequence_reported",
+            "unit_ai_use_full_force_requested",
+            "unit_ai_use_veto_completed",
+            "unit_ai_use_aim_completed",
+            "unit_ai_use_strengthen_completed",
+            "unit_ai_elude_fortify_gate_evaluated",
+            "unit_ai_use_elude_fortify_completed",
+            "unit_ai_use_psychics_requested",
+            "map_ui_end_user_turn_requested",
+            "game_stage_maybe_do_battle_requested",
+            "native_flag_removed",
+            "native_background_selector_requested",
+        ]
+        positions = [event_types.index(kind) for kind in expected_order]
+        self.assertEqual(positions, sorted(positions))
+        background = next(
+            event for event in events
+            if event["type"] == "native_background_selector_requested"
+        )
+        self.assertEqual(background["selector"], "processProvoking")
+        self.assertFalse(background["provoking_thread_simulated"])
+
 
 
 if __name__ == "__main__":

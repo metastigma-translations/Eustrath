@@ -5754,13 +5754,20 @@ class HeadlessScenarioRuntime:
         evaluate_candidate=None,
         full_force_random_value: int | None = None,
     ) -> NonPlayerTurnAreaAndDefensivePPReport:
-        """Compose runNonPlayerTurn through the native defensive-PP fallback.
+        """Compose the recovered runNonPlayerTurn callback through maybeDoBattle.
 
-        A successful repair or area attack returns early and skips this PP
-        fallback. When both branches decline, the native Map expectation and
-        PP9/PP10/PP12 sequence run before the still-unimplemented
-        move/ordinary-attack/battle continuation.
+        The single call executes the PP activation prefix, repair early-return
+        branch, shortest-path preparation, generic area-weapon branch, native
+        Map expectation with PP9/PP10/PP12 probes, selected-target movement or
+        MovePattern fallback, PP5 and psychic PP decisions, then the native
+        maybeDoBattle state changes. A successful repair or area attack takes
+        its native early signal-and-return path and skips later branches.
+
+        The final processProvoking work is recorded as a background-selector
+        request. Its actual worker thread, main-thread finishedProvoking
+        callback, UI/animation/audio and blocking waits are not executed.
         """
+
         area_report = self.execute_non_player_turn_area_attack_branch(
             terrain_types,
             width,
