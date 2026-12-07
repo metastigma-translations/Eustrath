@@ -171,10 +171,10 @@ class HeadlessRuntimeTests(unittest.TestCase):
 
 
     def test_external_stage01_original_isn_and_map_drive_starting_unit_mobility(self):
-        bundle_value = os.environ.get("EUSTRATH_RECOVERY_BUNDLE")
+        bundle_value = os.environ.get("EUSTRATH_ORIGINAL_ARCHIVE_ROOT")
         if not bundle_value:
             self.skipTest(
-                "set EUSTRATH_RECOVERY_BUNDLE to the extracted original Eustrath HD "
+                "set EUSTRATH_ORIGINAL_ARCHIVE_ROOT to the extracted original Eustrath HD "
                 "archive root containing Stage01.isn and Stage01.fd"
             )
 
