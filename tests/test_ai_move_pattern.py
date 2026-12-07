@@ -193,7 +193,10 @@ class NativeAIMovePatternSelectionTests(unittest.TestCase):
         self.assertEqual(result.mobility_map.remaining_at((2, 2)), 10001)
 
 
-class NativeAIMovePatternRoutingTests(NativeAIMovePatternSelectionTests):
+class NativeAIMovePatternRoutingTests(unittest.TestCase):
+    def make_state(self, *args, **kwargs):
+        return NativeAIMovePatternSelectionTests.make_state(self, *args, **kwargs)
+
     def make_selection(self, state, active, grid):
         with (
             patch("tools.ai_move_pattern.calculate_mobility", return_value=2),
@@ -249,7 +252,7 @@ class NativeAIMovePatternRoutingTests(NativeAIMovePatternSelectionTests):
         self.assertEqual(route.resolved_destination, Position(3, 0))
         self.assertEqual(route.movement_waypoints, (Position(3, 0),))
 
-    def test_route_skips_move_unit_when_best_approach_is_actor_origin(self):
+    def test_route_uses_occupied_target_and_resolves_enemy_safe_approach(self):
         state, active, grid = self.make_state(
             2, units=(("Target", Position(2, 1), 1),)
         )
@@ -259,13 +262,14 @@ class NativeAIMovePatternRoutingTests(NativeAIMovePatternSelectionTests):
         with patch("tools.ai_move_pattern.calculate_movement_type", return_value=0):
             route = route_native_ai_move_pattern(state, selection)
 
-        self.assertEqual(route.queue_positions[:2], (
-            Position(2, 1), Position(2, 2)
-        ))
-        self.assertEqual(route.selected_approach_position, Position(2, 2))
-        self.assertIsNone(route.move_unit_requested_position)
-        self.assertIsNone(route.resolved_destination)
-        self.assertEqual(route.movement_waypoints, ())
+        self.assertEqual(
+            route.queue_positions,
+            (Position(2, 2), Position(2, 1)),
+        )
+        self.assertEqual(route.selected_approach_position, Position(2, 1))
+        self.assertEqual(route.move_unit_requested_position, Position(2, 1))
+        self.assertEqual(route.resolved_destination, Position(2, 0))
+        self.assertEqual(route.movement_waypoints, (Position(2, 0),))
 
 
 if __name__ == "__main__":
