@@ -13,7 +13,7 @@ std::string lower(std::string v){std::transform(v.begin(),v.end(),v.begin(),[](u
 bool marker(const std::string& source,const char* name,std::string& label){
  auto line=source;auto comment=line.find(';');if(comment!=std::string::npos)line=trim(line.substr(0,comment));
  std::string p=std::string("<")+name;if(line.size()<=p.size()||line.compare(0,p.size(),p)!=0)return false;
- if(line[p.size()]!=' '&&line[p.size()]!='\\t')return false;if(line.back()!='>')return false;
+ if(line[p.size()]!=' '&&line[p.size()]!='\t')return false;if(line.back()!='>')return false;
  label=trim(line.substr(p.size(),line.size()-p.size()-1));return !label.empty();
 }
 }
