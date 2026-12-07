@@ -468,6 +468,8 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
             defensive_pp=pp_report,
         )
 
+        runtime.state.flags.add("sys_battledisagreed")
+        runtime.state.stage.did_attack = True
         report = runtime.execute_non_player_turn_post_pp_action(composed)
 
         self.assertEqual(report.action, "attack_selected_opponent")
@@ -476,7 +478,8 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
         self.assertEqual(report.movement_waypoints, (Position(1, 0),))
         self.assertTrue(report.ai_use_full_force_requested)
         self.assertTrue(report.ai_use_psychics_requested)
-        self.assertTrue(report.attack_panel_requested)
+        self.assertFalse(report.attack_panel_requested)
+        self.assertTrue(report.provoking_background_requested)
         self.assertFalse(report.move_as_move_pattern_requested)
         self.assertEqual(report.wait_argument_u32, 0x33333333)
         self.assertEqual(runtime.state.stage.active_weapon, 2)
@@ -492,18 +495,34 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
         expected = [
             "unit_ai_use_full_force_requested",
             "native_wait_requested",
+            "map_focus_hidden_requested",
             "map_move_unit_to_cell_requested",
             "unit_position_updated",
             "game_stage_focus_active_unit_requested",
             "unit_ai_use_psychics_requested",
-            "game_stage_attack_panel_for_ai_attack_requested",
+            "map_ui_end_user_turn_requested",
             "game_stage_maybe_do_battle_requested",
+            "native_flag_removed",
+            "native_background_selector_requested",
         ]
         positions = [kinds.index(kind) for kind in expected]
         self.assertEqual(positions, sorted(positions))
         psychic = next(e for e in events if e["type"] == "unit_ai_use_psychics_requested")
+        # Direct ARM call passes struct +0x08 as r3 and +0x18 as the
+        # third (stack) argument. The selector names can be misleading.
         self.assertEqual(psychic["opponentWeapon_argument"], 2)
         self.assertEqual(psychic["withWeapon_argument"], 1)
+        self.assertEqual(
+            psychic["opponentWeapon_argument"],
+            report.selected_own_weapon_index,
+        )
+        self.assertEqual(
+            psychic["withWeapon_argument"],
+            report.selected_opponent_weapon_index,
+        )
+        self.assertFalse(runtime.state.stage.did_attack)
+        self.assertNotIn("sys_battledisagreed", runtime.state.flags)
+        self.assertFalse(runtime.state.stage.turn_finished_condition_signaled)
 
     def test_post_pp_without_opponent_requests_move_pattern_and_maybe_battle(self):
         runtime, _attacker, _targets, grid, _rolls = self.make_runtime(
@@ -547,9 +566,16 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
         self.assertFalse(report.ai_use_psychics_requested)
         self.assertFalse(report.attack_panel_requested)
         self.assertTrue(report.maybe_do_battle_requested)
+        self.assertFalse(report.provoking_background_requested)
         self.assertEqual(active.cell_position, origin)
         self.assertIsNone(runtime.state.stage.did_move)
-        self.assertFalse(runtime.state.stage.turn_finished_condition_signaled)
+        self.assertTrue(report.turn_finished_condition_signaled)
+        self.assertTrue(runtime.state.stage.turn_finished_condition_signaled)
+        self.assertEqual(
+            [event["method"] for event in runtime.state.scene_events
+             if event.get("type") == "native_condition_signaled"],
+            ["signalTurnFinished"],
+        )
         self.assertIn(
             "map_move_as_move_pattern_requested",
             [event["type"] for event in runtime.state.scene_events],

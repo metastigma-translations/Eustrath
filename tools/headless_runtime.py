@@ -605,6 +605,7 @@ class NonPlayerTurnPostPPActionReport:
     attack_panel_requested: bool
     move_as_move_pattern_requested: bool
     maybe_do_battle_requested: bool
+    provoking_background_requested: bool
     wait_argument_u32: int | None
     turn_finished_condition_signaled: bool
 
@@ -4807,13 +4808,21 @@ class HeadlessScenarioRuntime:
     ) -> NonPlayerTurnPostPPActionReport:
         """Mirror the immediate runNonPlayerTurn branch after PP9/PP10/PP12.
 
-        With an opponent, the native code requests aiUseFullForce, optionally
-        waits and moves to the winning cell through Map.moveUnit:toCell:, focuses
-        the active Unit, invokes aiUsePsychicsAgainst:opponentWeapon:withWeapon:,
-        shows the AI attack panel, stores opponentUnit/opponentWeapon=-1, then
-        calls maybeDoBattle. Without an opponent it calls moveAsMovePattern:
-        and then maybeDoBattle. The latter movement policy and psychic PP
-        internals remain requests rather than simulated state transitions.
+        With an opponent, the native sequence calls Unit.aiUseFullForce,
+        optionally waits, hides focus, moves to the winning cell, focuses the
+        active Unit, then calls aiUsePsychicsAgainst:opponentWeapon:withWeapon:.
+        The actual call passes expectation +0x08 (active Unit weapon) as the
+        second explicit argument and +0x18 (opponent counter weapon) as the
+        third stack argument. It stores opponentUnit/opponentWeapon=-1 and
+        calls maybeDoBattle. Although runNonPlayerTurn loads the
+        showAttackPanelForAIAttack selector, it never sends it.
+
+        maybeDoBattle calls endUserTurn. With a non-nil opponent it clears
+        didAttack, removes sys_battledisagreed and schedules processProvoking
+        on a background thread. With no opponent it signals
+        turnFinishedCondition immediately. The provoking thread and its later
+        finishedProvoking -> enterBattle / signalTurnFinished continuation
+        remain asynchronous requests, not simulated UI work.
         """
         if not isinstance(composed_report, NonPlayerTurnAreaAndDefensivePPReport):
             raise ValueError("composed_report must be a NonPlayerTurnAreaAndDefensivePPReport")
@@ -4827,7 +4836,8 @@ class HeadlessScenarioRuntime:
             )
 
         map_report = defensive.map_expectation_report
-        active_name = self.state.stage.active_unit
+        stage = self.state.stage
+        active_name = stage.active_unit
         if active_name != map_report.unit_name or active_name != defensive.unit_name:
             raise ValueError("native Map expectation report does not match GameStage.activeUnit")
         active = self.state.units.get(active_name)
@@ -4843,8 +4853,10 @@ class HeadlessScenarioRuntime:
         psychics_requested = False
         panel_requested = False
         pattern_move_requested = False
+        provoking_background_requested = False
         wait_argument: int | None = None
         action = "move_as_move_pattern"
+        opponent_name: str | None = None
 
         if selected is not None and selected.opponent_unit_name is not None:
             if selected_position is None:
@@ -4874,16 +4886,22 @@ class HeadlessScenarioRuntime:
                 "rolled": full_force_report.rolled,
                 "pp_activated": full_force_report.activated,
             })
-            self.state.stage.active_weapon = selected.selected_weapon_index
+            stage.active_weapon = selected.selected_weapon_index
 
             if selected_position != active.cell_position:
-                self.state.stage.did_move = True
+                stage.did_move = True
                 wait_argument = 0x33333333
                 self.state.scene_events.append({
                     "type": "native_wait_requested",
                     "method": "_DLWaitTime",
                     "raw_argument_u32": wait_argument,
                     "duration_seconds_decoded": None,
+                })
+                self.state.scene_events.append({
+                    "type": "map_focus_hidden_requested",
+                    "method": "Map.hideFocus",
+                    "unit": active_name,
+                    "visual_focus_simulated": False,
                 })
                 self.state.scene_events.append({
                     "type": "map_move_unit_to_cell_requested",
@@ -4904,9 +4922,7 @@ class HeadlessScenarioRuntime:
                     selected_position,
                 )
                 movement_waypoints = tuple(waypoints)
-                logical_movement_applied = (
-                    active.cell_position == selected_position
-                )
+                logical_movement_applied = active.cell_position == selected_position
                 self.state.scene_events.append({
                     "type": "game_stage_focus_active_unit_requested",
                     "method": "GameStage.focusActiveUnit",
@@ -4914,9 +4930,10 @@ class HeadlessScenarioRuntime:
                     "visual_focus_simulated": False,
                 })
 
-            # This call order follows the native ABI: selector argument 2 gets
-            # the +8 struct field (active Unit's selected weapon); argument 3
-            # gets the +24 field (opponent's counter weapon).
+            # Keep the actual caller's field mapping: r3 receives +0x08 (the
+            # active Unit's weapon), while the stack argument receives +0x18
+            # (the opponent's counter weapon). The selector's parameter names
+            # do not change this recovered ARM register/stack order.
             psychics_requested = True
             self.state.scene_events.append({
                 "type": "unit_ai_use_psychics_requested",
@@ -4930,19 +4947,13 @@ class HeadlessScenarioRuntime:
                 "psychic_pp_effects_simulated": False,
             })
 
-            panel_requested = True
-            self.state.scene_events.append({
-                "type": "game_stage_attack_panel_for_ai_attack_requested",
-                "method": "GameStage.showAttackPanelForAIAttack",
-                "active_unit": active_name,
-                "opponent_unit": opponent_name,
-                "visual_panel_simulated": False,
-            })
-            self.state.stage.opponent_unit = opponent_name
-            self.state.stage.opponent_weapon = -1
+            # runNonPlayerTurn loads the showAttackPanelForAIAttack selector
+            # address but does not issue objc_msgSend with it. The panel state
+            # belongs to the later provoking/battle presentation path.
+            stage.opponent_unit = opponent_name
+            stage.opponent_weapon = -1
             action = "attack_selected_opponent"
         else:
-            opponent_name = None
             pattern_move_requested = True
             self.state.scene_events.append({
                 "type": "map_move_as_move_pattern_requested",
@@ -4954,13 +4965,52 @@ class HeadlessScenarioRuntime:
                 "reason": "native targetless movement policy is not yet ported",
             })
 
+        # GameStage.maybeDoBattle first asks the map UI controller to end the
+        # user's turn; it then branches on its stored opponentUnit ivar.
+        self.state.scene_events.append({
+            "type": "map_ui_end_user_turn_requested",
+            "method": "endUserTurn",
+            "source": "GameStage.maybeDoBattle",
+            "ui_transition_simulated": False,
+        })
         self.state.scene_events.append({
             "type": "game_stage_maybe_do_battle_requested",
             "method": "GameStage.maybeDoBattle",
             "active_unit": active_name,
-            "selected_opponent": opponent_name,
+            "selected_opponent": stage.opponent_unit,
             "battle_dispatch_simulated": False,
         })
+
+        if stage.opponent_unit is not None:
+            # Native maybeDoBattle resets didAttack before removing the
+            # disagreement marker and scheduling processProvoking.
+            stage.did_attack = False
+            self.state.flags.discard("sys_battledisagreed")
+            self.state.scene_events.append({
+                "type": "native_flag_removed",
+                "method": "removeFlag:",
+                "flag": "sys_battledisagreed",
+                "source": "GameStage.maybeDoBattle",
+            })
+            provoking_background_requested = True
+            self.state.scene_events.append({
+                "type": "native_background_selector_requested",
+                "method": "performSelectorInBackground:withObject:",
+                "selector": "processProvoking",
+                "source": "GameStage.maybeDoBattle",
+                "provoking_thread_simulated": False,
+            })
+        else:
+            # The nil-opponent arm calls signalTurnFinished synchronously.
+            stage.turn_finished_condition_signaled = True
+            self.state.scene_events.append({
+                "type": "native_condition_signaled",
+                "method": "signalTurnFinished",
+                "condition": "turnFinishedCondition",
+                "predicate": True,
+                "source": "GameStage.maybeDoBattle",
+            })
+
         return NonPlayerTurnPostPPActionReport(
             active_unit_name=active_name,
             action=action,
@@ -4980,8 +5030,9 @@ class HeadlessScenarioRuntime:
             attack_panel_requested=panel_requested,
             move_as_move_pattern_requested=pattern_move_requested,
             maybe_do_battle_requested=True,
+            provoking_background_requested=provoking_background_requested,
             wait_argument_u32=wait_argument,
-            turn_finished_condition_signaled=self.state.stage.turn_finished_condition_signaled,
+            turn_finished_condition_signaled=stage.turn_finished_condition_signaled,
         )
 
     def execute_non_player_turn_area_then_defensive_pp_fallback(
