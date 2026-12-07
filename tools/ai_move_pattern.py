@@ -362,10 +362,11 @@ def route_native_ai_move_pattern(
     placed = bytearray(build_unit_placement_grid(
         approach_map.width, approach_map.height, mapped_positions
     ))
-    placed[approach_map.index(target)] = 0
+    placed[approach_map.index(selection.origin)] = 0
 
     # PointQueue.addPoint: is tail insertion; removePoint pops the head.
-    queue: deque[Position] = deque((target,))
+    # The native seed is the actor's saved original CGPoint, not the target.
+    queue: deque[Position] = deque((selection.origin,))
     queue_positions: list[Position] = []
     best_position: Position | None = None
     best_remaining = 0
@@ -376,7 +377,10 @@ def route_native_ai_move_pattern(
         current = queue.popleft()
         queue_positions.append(current)
         current_index = approach_map.index(current)
-        current_remaining = approach_map.cell_mobility[current_index]
+        # The second, target-rooted map is temporarily kept in scratch storage
+        # for candidate scoring; the first actor-rooted cellMobility buffer is
+        # restored on Map and is used only for the neighbour reachability gate.
+        current_remaining = target_path_map.cell_mobility[current_index]
 
         if placed[current_index] == 0:
             dx = abs(current.x - selection.origin.x)
@@ -398,7 +402,7 @@ def route_native_ai_move_pattern(
             if not (0 <= x < approach_map.width and 0 <= y < approach_map.height):
                 continue
             index = y * approach_map.width + x
-            if approach_map.cell_mobility[index] <= 0x2710 or placed[index] == 0:
+            if first_map.cell_mobility[index] <= 0x2710 or placed[index] == 0:
                 continue
             queue.append(Position(x, y))
             placed[index] = 0
@@ -443,14 +447,14 @@ def route_native_ai_move_pattern(
     )
     # constructBackPath traces destination -> target. The forward movement
     # sequence used by Map.moveUnit is the reverse of that backpointer walk.
-    reverse_path = reconstruct_backpointer_path(
+    path_from_focus = reconstruct_backpointer_path(
         approach_map.backpointers,
         approach_map.width,
         approach_map.height,
         target,
         destination,
     )
-    waypoints = tuple(reversed(reverse_path))
+    waypoints = tuple(path_from_focus)
     return NativeAIMovePatternRoute(
         unit_name=active_name,
         target_position=target,
