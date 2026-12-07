@@ -893,7 +893,7 @@ The method deliberately does not emulate stochastic aiUseFullForce internals, ps
 
 The accepted NativeMapBattleExpectationReport is now attached to NativeDefensivePPActionsReport. It is the report whose score actually survives the PP comparison: baseline initially, then only a candidate whose score strictly improves the accepted expectation. This preserves the position, opponent and weapon indexes needed by the next runNonPlayerTurn block.
 
-Added execute_non_player_turn_post_pp_action(...) and connected it to the one-call composer whenever the native Map report is available. The selected-opponent branch follows the recovered order: Unit.aiUseFullForce request; GameStage.activeWeapon = report +8; when CGPoint differs, set didMove, request _DLWaitTime with raw argument 0x33333333, invoke Map.moveUnit:toCell: using the existing mobility backpointers for logical Unit position updates, then request focusActiveUnit; invoke Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon: with the exact native ABI arguments (report +8 in the selector's opponentWeapon slot, report +24 in withWeapon); request showAttackPanelForAIAttack; store opponentUnit and opponentWeapon=-1; finally request maybeDoBattle.
+Added execute_non_player_turn_post_pp_action(...) and connected it to the one-call composer whenever the native Map report is available. The selected-opponent branch follows the recovered order: Unit.aiUseFullForce request; GameStage.activeWeapon = report +8; when CGPoint differs, set didMove, request _DLWaitTime with raw argument 0x33333333, invoke Map.moveUnit:toCell: using the existing mobility backpointers for logical Unit position updates, then request focusActiveUnit; invoke Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon: with the corrected native ABI arguments (report +0x18 in `opponentWeapon` / r3, report +0x08 on the stack as `withWeapon`); the selector `showAttackPanelForAIAttack` is loaded but not messaged; store opponentUnit and opponentWeapon=-1; finally request maybeDoBattle.
 
 If there is no selected opponent, the branch records Map.moveAsMovePattern: and then maybeDoBattle. Its complex movement-policy algorithm is still not ported, and the stochastic aiUseFullForce / psychic-PP internals, rendered attack panel, and maybeDoBattle battle/UI dispatch are explicit requests, not simulated transitions. The code does not signal turnFinishedCondition. Three tests cover selected-cell movement, exact psychic selector argument order, no-opponent fallback, and no movement wait when the selected position equals the current cell.
 
@@ -1030,23 +1030,25 @@ Added `HeadlessScenarioRuntime.continue_after_finished_provoking(...)` to connec
 Two new tests exercise both continuations: the no-battle disagreement signal with no random/map inputs, and the complete no-counter enterBattle → primary result/resource → animation request path. GitHub Actions push run [#1417](https://github.com/metastigma-translations/Eustrath/actions/runs/47761839297) and pull_request run [#1416](https://github.com/metastigma-translations/Eustrath/actions/runs/47761833487) both passed **658 tests** and `python -m compileall -q tools tests`.
 
 
-## 2026-12-07 progress — Unit.aiUseVetoAgainstUnit: / temporary PP4
+## 2026-12-07 progress — native psychic PP selection (Veto → Aim → Strengthen)
 
-Added `tools/ai_psychics.py` and connected `evaluate_native_ai_use_veto_against_unit(...)` as the first executed leaf inside `Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon:`. The outer call order is Veto → Aim (`isFirst=YES`) → Strengthen → conditional Elude/Fortify when the first selector's weapon argument is nonnegative. Only Veto is simulated so far; the remaining three leaves stay explicit boundaries.
+The selected-opponent branch of \`execute_non_player_turn_post_pp_action(...)\` now executes the first three native leaves of \`Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon:\` in their recovered order: Veto PP4, Aim PP0 with \`isFirst=YES\`, then Strengthen PP2. The Aim and Strengthen calculations run only when the original map \`.fd\` \`FieldTypeGrid\` is available (passed by the caller or loaded through the existing \`map_directory\` path); otherwise the runtime preserves the explicit unresolved boundary instead of inventing terrain data. All three reports are retained on the post-PP result and emitted as ordered scene-event records. PP temporary activation/cancellation remains delegated to the tested leaves in \`tools/ai_psychics.py\`.
 
-ARMv7 `Unit(Battle).aiUseVetoAgainstUnit:` (Thumb `0x28ad0`) logic:
+### Corrected native ABI at the runNonPlayerTurn call site
 
-1. Read the active Pilot's *base* `ppLevel[4]`; nonpositive values return NO before reading Will or WeaponInfo.
-2. For Doom Pilot, call `Pilot.tempActPP:4` and take the native YES branch.
-3. Otherwise read active Pilot current Will and `Unit.willReq`. The latter is `max(100, max(WeaponInfo[i].wordAt(+0x18)))` across `numWeapons`.
-4. Read the opponent Pilot's `activePPLevel:0`, `:1`, and `:2` (Objective-C nil messaging contributes zero), then sum `min(own ppLevel[4], each opponent active PP)`.
-5. Let `margin = own Will - own Unit.willReq`. The native gate is:
-   - attackType 3: `margin > 0` and `margin > 10 - trunc(sum/3)`;
-   - attackType 2: `margin >= 0` and `margin > 8 - trunc(sum/2)`;
-   - attackType 1: `margin >= -4` and `margin > 6 - trunc(2*sum/3)`;
-   - other attack types decline.
-6. On a passing ordinary branch, call `Pilot.tempActPP:4`. The returned method BOOL is the native decision branch result; the temp activation message's own success is separately reported. It does not deduct Will or permanently activate the PP.
+A direct reread of the ARMv7 instructions at Thumb \`0x1df34\` / \`0x1df36\` resolves the two integer arguments passed to \`Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon:\`:
 
-The post-PP runtime now stores `ai_use_veto_report` and records `unit_ai_use_veto_completed` before the existing high-level `Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon:` request. The ABI mapping remains unchanged: the selected active-Unit weapon goes in the selector's `opponentWeapon` slot; the selected defender counter weapon is the stack `withWeapon` argument.
+- \`Map.battleExpectationOfUnit:\` result \`+0x18\` (the defender's selected counter-weapon slot) is loaded into \`r3\`, the selector's \`opponentWeapon\` argument.
+- Result \`+0x08\` (the active Unit's selected weapon slot) is copied to the stack as the selector's \`withWeapon\` argument.
 
-Tests cover exact WeaponInfo +0x18 willReq reduction, strict PP4/Will threshold comparisons for all three attack types, Doom Pilot behavior, PP4-zero short-circuit, unpiloted defender nil semantics, unresolved Doom status, and call order inside the post-PP runtime. GitHub Actions push run [#1429](https://github.com/metastigma-translations/Eustrath/actions/runs/47763205846) and pull_request run [#1428](https://github.com/metastigma-translations/Eustrath/actions/runs/47763199372) both passed **664 tests** and `python -m compileall -q tools tests`.
+This is why Aim and Strengthen must receive \`selected_weapon_index\` (+0x08), while the conditional Elude/Fortify call gate uses \`opponent_weapon_index\` (+0x18). The integration test now asserts both values and the Veto → Aim → Strengthen event order. This supersedes the earlier ABI mapping note in this file and the previous post-PP test expectation.
+
+### Recovered PP decision leaves
+
+- **Veto / PP4** — \`Unit.aiUseVetoAgainstUnit:\` (Thumb \`0x28ad0\`). Requires base \`ppLevel[4] > 0\`; Doom Pilot takes the temporary PP4 branch. Ordinary pilots compare current Will against \`Unit.willReq = max(100, max WeaponInfo[i].wordAt(+0x18))\`, adjusted by overlap with the opponent's active PP0/1/2 levels. AttackType 1/2/3 use their independently tested strict Will-margin gates. \`tempActPP:4\` does not immediately deduct Will.
+- **Aim / PP0** — \`Unit.aiUseAimAgainstUnit:withWeapon:isFirst:\` (Thumb \`0x28640\`). The leaf probes temporary PP0, calculates baseline and candidate attacks with the active Unit's \`withWeapon\`, then cancels the probe before evaluating the selection policy. Doom Pilot selects only when candidate hit chance is strictly greater. Ordinary pilots use the attackType hit gates, baseline lethal/nonlethal Will-delta formulas, the first-use trigger-5 adjustment, a 20,000 penalty for an already damaged target, and a final strict score threshold of 20,000. Accepted PP0 is temporarily activated again for the later common PP-cost path.
+- **Strengthen / PP2** — \`Unit.aiUseStrengthenAgainstUnit:withWeapon:\` (IMP \`0x28479\`, Thumb \`0x28478\`). The leaf compares the baseline attack with a temporary PP2 candidate, cancels the probe, then applies the native lethal/nonlethal attackType hit and Will thresholds. Doom Pilot has a direct temporary-activation branch. Accepted PP2 is left temporary for the common PP-cost path.
+
+The conditional **Elude/Fortify** leaf (\`Unit.aiUseEludeAndFortifyAgainstUnit:opponentWeapon:\`) is still not implemented in the headless runtime. The higher-level caller's condition and the original UI/animation/worker-thread presentation remain separate boundaries; no rendered panel or real asynchronous thread is claimed.
+
+GitHub Actions push run [#47769203690](https://github.com/metastigma-translations/Eustrath/actions/runs/47769203690) and pull_request check [#47769208997](https://github.com/metastigma-translations/Eustrath/actions/runs/47769208997/job/146461377848) both succeeded on commit \`a269d0f4134144e9a30657a613ffa0c3b5fddc24\`; both ran the \`python-tests\` job and the \`Compile tools\` step.

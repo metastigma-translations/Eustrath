@@ -237,3 +237,12 @@ Added the first half of Map.moveAsMovePattern: (ARMv7 IMP 0xabed). The headless 
 The MovePattern switch now has a pure target-selection leaf for patterns 0–4: pattern 0 scans Map.unitList enemies and retains the first nearest Manhattan target; pattern 1 chooses the enemy cell with greatest remaining cellMobility; pattern 2 uses targetUnit.cellPosition; pattern 3 uses targetPos; pattern 4 scans targetRegion in X-major/Y-minor order for the highest remaining cellMobility. Strict comparisons preserve native first-tie behavior. Pattern 5 selects no target. The post-PP report can include this target selection when its original .fd field grid is supplied or can be loaded from map_directory.
 
 Boundary: target selection is reconstructed, but the second Map.moveAsMovePattern: phase (placeAllUnits, approach-cell selection, backpointer/queue path, final Map.moveUnit:toCell:) remains open. The post-PP headless handoff records the selected target without pretending the Unit has moved.
+
+
+## 2026-12-07 correction — post-PP psychic argument mapping and integrated leaves
+
+The native \`runNonPlayerTurn\` call site at Thumb \`0x1df34\` passes expectation \`+0x18\` (opponent counter-weapon slot) in \`r3\` as \`opponentWeapon\`, and expectation \`+0x08\` (active Unit weapon slot) on the stack as \`withWeapon\`. This supersedes the earlier argument mapping described in the first post-PP checkpoint above. The runtime now runs the verified Veto PP4 → Aim PP0 (\`isFirst=YES\`) → Strengthen PP2 leaves in that order. Aim/Strengthen require the original field grid; when it is unavailable, the runtime reports the boundary without fabricating a calculation. The post-PP integration test verifies the corrected slot mapping and event order.
+
+\`showAttackPanelForAIAttack\` is loaded as a selector in the native caller but not messaged. The next open psychic leaf is conditional \`Unit.aiUseEludeAndFortifyAgainstUnit:opponentWeapon:\`; it is not included in the current headless simulation. The UI panel, rendering, animation and asynchronous thread handoffs remain requests / external boundaries.
+
+Validation on branch commit \`a269d0f4134144e9a30657a613ffa0c3b5fddc24\`: push run [#47769203690](https://github.com/metastigma-translations/Eustrath/actions/runs/47769203690) and PR check [#47769208997](https://github.com/metastigma-translations/Eustrath/actions/runs/47769208997/job/146461377848) both succeeded, including the Python test and compile steps. Weighted progress remains 36.3% overall / Stage 2 61.3%.
