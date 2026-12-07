@@ -127,6 +127,11 @@ def resolve_pilot_info(pilot: PilotState) -> PilotInfo:
     info = find_pilot_info(pilot.template_name or pilot.name)
     if info is None:
         raise ValueError(f"pilot {pilot.name!r} has no exact native Pilot name")
+    # Pilot.initializeWithPilotId: explicitly writes byte 0 to the
+    # playerControlled ivar (+48) before GameStage.pilotJoin: may set it YES.
+    # Preserve a later explicit True/False assignment from the game script.
+    if pilot.player_controlled is None:
+        pilot.player_controlled = False
     if pilot.pilot_id is not None:
         if pilot.pilot_id != info.pilot_id:
             raise ValueError(f"pilot {pilot.name!r} template and pilotId disagree")
