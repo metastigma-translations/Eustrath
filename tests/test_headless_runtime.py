@@ -3270,6 +3270,7 @@ class BattleShowSceneCompositionTests(unittest.TestCase):
         runtime, attacker, defender, pilot = self.make_runtime(counter_weapon=-1)
         # Keep the stage active: the fixture's default Inishiard pilot is Luke,
         # and a live allied Luke is the native checkGameOver match.
+        pilot.faction = 0
         runtime.state.pilots[defender.pilot_name].faction = 1
         stage = runtime.state.stage
         stage.battle = None
