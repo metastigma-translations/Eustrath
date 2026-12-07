@@ -8,6 +8,31 @@ This note records the non-focused `OpenMapUiController` input path from the reta
 - SHA-256: `495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148`.
 - Addresses below are Thumb IMP / instruction addresses. Even addresses are used for disassembly; Objective-C metadata IMPs may show the corresponding odd Thumb pointer.
 
+## Controller construction and initial state
+
+The original `FieldMapScreen.initWithNibName:bundle:` (Thumb IMP `0x302b8`, Objective-C IMP pointer `0x302b9`) settles the controller choice directly in its constructor:
+
+1. After the superclass initializer returns a non-nil screen, it loads the direct Objective-C class reference for `OpenMapUiController` (class `0x78e50`, classref slot `0x7b3b4`).
+2. It sends `alloc`, then `initWithMapScreen:` with the newly initialized `FieldMapScreen` as the argument.
+3. It stores the returned controller at the `FieldMapScreen.uiController` ivar, offset **+212** (`0x848a0`).
+
+There is no branch in this constructor between `OpenMapUiController` and `FocusedMapUiController`. The same initializer creates the matching `OpenBattleSetupController` (class `0x79058`), sends `init` and `setFieldScreen:`, and stores it in the `battleSetup` ivar at **+200**. This pairs the OpenMap controller with the OpenBattleSetup UI for this FieldMapScreen instance.
+
+Other adjacent controller allocations in the same constructor are `UnitInfoPanel` (stored at +192), `ActiveUnitList` (+188) and `AbilityPanel` (+196). They are separate FieldMapScreen collaborators, not alternative map controllers.
+
+### OpenMap initial state lifecycle
+
+- `OpenMapUiController.initWithMapScreen:` (Thumb `0x48b8c`) calls its superclass initializer, clears the `unitMenu` ivar, asks the `OpenMapUiState` class for `stateNoControl`, then passes that state to `changeToUiState:`.
+- `FieldMapScreen.viewDidLoad` (Thumb `0x30c00`) later sends `mapScreenDidLoad` to the stored `uiController`.
+- `OpenMapUiController.mapScreenDidLoad` (Thumb `0x48984`) first calls the base `MapUiController.mapScreenDidLoad`, then creates/adds the OpenMap UnitMenu and configures the Cancel and Tactics buttons and their `commandCancel` / `commandTactics` actions. It does not choose the initial default interaction state in this method.
+- `OpenMapUiController.beginUserTurn` (Thumb `0x48710`) obtains `[OpenMapUiState stateDefault]` and sends it through `changeToUiState:`. Thus the normal player-turn entry is what moves this controller from `NoControl` into `Default`.
+
+### What the Focused controller evidence does — and does not — establish
+
+`FocusedMapUiController` is a real registered Objective-C class (class `0x78e28`) whose superclass is `MapUiController`; it has its own method implementations, including a separate `mapScreenDidLoad` (Thumb `0x46b68`). Its classes and methods are present in the Mach-O.
+
+However, no direct `FocusedMapUiController` class pointer appears in the executable's `__DATA,__objc_classrefs` table, and the `FieldMapScreen.initWithNibName:bundle:` constructor explicitly allocates `OpenMapUiController`. This is not sufficient to declare the Focused class dead: an indirect class-name/NIB path or another owner may still instantiate it. **Its construction site has not yet been identified.** The current evidence only rules out treating it as the controller selected by this FieldMapScreen constructor.
+
 ## Input is interpreted by the active UI state
 
 `OpenMapUiController.tappedCell:` forwards the tapped point to its current `uiState` using `tappedCell:withController:`. It does not own one universal tap action. The active state decides what the same cell tap means.
