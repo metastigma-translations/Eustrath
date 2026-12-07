@@ -546,7 +546,7 @@ class NativeMapBattleExpectationLeafTests(unittest.TestCase):
         self.assertIsNone(empty.opponent_unit_name)
         self.assertEqual(active.cell_position, Position(1, 1))
 
-    def test_per_unit_expectation_keeps_enemy_when_neither_side_has_a_weapon(self):
+    def test_per_unit_expectation_skips_enemy_when_neither_side_has_a_weapon(self):
         state, active, _target, grid = self.make_pair(attack_type=3)
         with patch(
             "tools.ai_expectation.native_weapon_for_attack",
@@ -557,7 +557,38 @@ class NativeMapBattleExpectationLeafTests(unittest.TestCase):
             )
         score.assert_not_called()
         self.assertEqual(report.expectation.score, 0.0)
-        self.assertEqual(report.opponent_unit_name, "Target")
+        self.assertIsNone(report.opponent_unit_name)
+        self.assertEqual(report.selected_weapon_index, -1)
+        self.assertEqual(report.opponent_weapon_index, -1)
+        self.assertEqual(active.cell_position, Position(1, 1))
+
+    def test_per_unit_expectation_does_not_select_counter_only_enemy(self):
+        state, active, _target, grid = self.make_pair(attack_type=1)
+
+        def choose(_state, attacker, _defender, _grid, *, moved, is_counter):
+            self.assertFalse(moved)
+            if attacker == "Target":
+                self.assertTrue(is_counter)
+                return SimpleNamespace(weapon_index=0)
+            self.assertEqual(attacker, "Active")
+            self.assertFalse(is_counter)
+            return SimpleNamespace(weapon_index=-1)
+
+        def score(_state, attacker, defender, _index, _grid, *, is_counter):
+            self.assertEqual((attacker, defender, is_counter), ("Target", "Active", True))
+            return SimpleNamespace(score=50.0)
+
+        with (
+            patch("tools.ai_expectation.native_weapon_for_attack", side_effect=choose),
+            patch("tools.ai_expectation.attack_expectation_with_weapon", side_effect=score) as scoring,
+        ):
+            report = evaluate_native_battle_expectation_of_unit(
+                state, "Active", Position(2, 2), False, grid
+            )
+
+        self.assertEqual(scoring.call_count, 1)
+        self.assertEqual(report.expectation.score, 0.0)
+        self.assertIsNone(report.opponent_unit_name)
         self.assertEqual(report.selected_weapon_index, -1)
         self.assertEqual(report.opponent_weapon_index, -1)
         self.assertEqual(active.cell_position, Position(1, 1))
