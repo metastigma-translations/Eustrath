@@ -1046,3 +1046,34 @@ Validation on code/test HEAD 6ac2783350e0ddd5dbe867c191774e22feffae7f:
 - Public PR CI #47878621912: same result.
 
 A full local unittest discover with the original archive configured was attempted but did not finish within the command limit; no full-local-suite pass is claimed. Weighted progress remains 37.2% overall / Stage 2 63.60%. The complete original-data Stage01 run from startup through a verified win or loss remains the Stage 2 exit condition.
+
+## 2026-12-07 — player BattleSetup no longer rejects the retained previous Battle
+
+Rechecked BattleSetupController.beginWithStage:attacker: (IMP 0x513cd),
+commandEngage (IMP 0x50f6d), engageBattle (IMP 0x5107d) and
+GameStage.maybeDoBattle (IMP 0x18191) in the original ARMv7 executable.
+These methods do not inspect GameStage.battle. maybeDoBattle reads the current
+opponentUnit and the sys_battledisagreed flag to decide between
+processProvoking and signalTurnFinished; enterBattle is the native point that
+allocates and stores a fresh Battle.
+
+Removed four incorrect Python guards that rejected player BattleSetup /
+engage / maybeDoBattle when an earlier BattleState remained in GameStage.
+Added test_player_attack_callbacks_replace_previous_finished_battle: it
+starts with a previous BattleState, keeps it through BattleSetup, commandEngage,
+engageBattle, maybeDoBattle and processProvoking, then verifies that
+enterBattle replaces it with a new Battle for the current player-selected
+opponent and battleSceneFinished completes.
+
+Local player-action callback module: **24 tests passed**.
+
+Public CI on code/test HEAD
+bde3f461624764d2955176ea98522ea329162490:
+- Push [#47879649604](https://github.com/metastigma-translations/Eustrath/actions/runs/47879649604):
+  **757 tests**, three expected external-data skips, compileall passed.
+- PR [#47879670161](https://github.com/metastigma-translations/Eustrath/actions/runs/47879670161):
+  same result.
+
+Weighted progress remains **37.2% overall / Stage 2 63.60%**. This repairs
+state continuity between consecutive player Battles but adds no new combat
+subsystem and does not satisfy the full original Stage01 mission exit condition.
