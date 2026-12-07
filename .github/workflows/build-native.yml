@@ -65,7 +65,10 @@ jobs:
 
       - name: Smoke-test alternate Direct3D renderer
         if: runner.os == 'Windows'
-        run: .\\package\\Eustrath.exe --startup-smoke-test --renderer direct3d
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path (Join-Path package 'Eustrath.exe')).Path
+          & $exe --startup-smoke-test --renderer direct3d
 
       - name: Audit Windows executable runtime imports
         if: runner.os == 'Windows'
