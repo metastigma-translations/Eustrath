@@ -558,10 +558,31 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
         )
         composed = NonPlayerTurnAreaAndDefensivePPReport(area_report, pp_report)
 
-        report = runtime.execute_non_player_turn_post_pp_action(composed)
+        report = runtime.execute_non_player_turn_post_pp_action(
+            composed,
+            field_grid=grid,
+        )
 
         self.assertEqual(report.action, "move_as_move_pattern")
         self.assertTrue(report.move_as_move_pattern_requested)
+        self.assertIsNotNone(report.movement_pattern_selection)
+        assert report.movement_pattern_selection is not None
+        self.assertEqual(
+            report.movement_pattern_selection.selection_kind,
+            "highest_enemy_mobility",
+        )
+        self.assertEqual(
+            report.movement_pattern_selection.selected_unit_name,
+            "Inishiard",
+            "first Map.unitList enemy keeps equal-mobility ties",
+        )
+        self.assertFalse(
+            any(
+                event.get("type") == "unit_position_updated"
+                for event in runtime.state.scene_events
+            ),
+            "target selection must not masquerade as completed path movement",
+        )
         self.assertFalse(report.ai_use_full_force_requested)
         self.assertFalse(report.ai_use_psychics_requested)
         self.assertFalse(report.attack_panel_requested)

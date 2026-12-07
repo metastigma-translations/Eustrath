@@ -910,3 +910,12 @@ HeadlessScenarioRuntime.execute_non_player_turn_post_pp_action(...) now runs thi
 The caller register/stack setup at runNonPlayerTurn 0x1df34 was checked directly against the two weapon fields written by Map.battleExpectationOfUnit:. It passes the selected active-Unit weapon from expectation +0x08 in r3 (the selector's second explicit argument), and the opponent counter weapon from +0x18 as the third stack argument. The existing headless argument mapping is therefore retained; swapping these values based only on the selector labels would be incorrect.
 
 Corrected the post-PP handoff elsewhere: Map.hideFocus is requested before Map.moveUnit:toCell:; showAttackPanelForAIAttack is only loaded as a selector in runNonPlayerTurn and is not messaged there, so the false direct panel event is removed. maybeDoBattle's immediate effects are now represented: endUserTurn first; with an opponent, didAttack=NO, removeFlag:@"sys_battledisagreed", then performSelectorInBackground:withObject:processProvoking; with no opponent, signalTurnFinished synchronously. The background provoking / main-thread finishedProvoking / eventual enterBattle or signalTurnFinished path remains asynchronous and is not simulated.
+
+
+## 2026-12-07 progress — native Map.moveAsMovePattern: target selection
+
+Added the first half of Map.moveAsMovePattern: (ARMv7 IMP 0xabed). The headless helper mirrors preparePathFindingForUnit: buffer reset, Unit.aiMobility (zero for pattern 5, otherwise Unit.mobility), the +0x2710 movement budget, and Unit.movementType. This first map is built without occupancy penalty; Map.placeAllUnits is a later routing phase.
+
+The MovePattern switch now has a pure target-selection leaf for patterns 0–4: pattern 0 scans Map.unitList enemies and retains the first nearest Manhattan target; pattern 1 chooses the enemy cell with greatest remaining cellMobility; pattern 2 uses targetUnit.cellPosition; pattern 3 uses targetPos; pattern 4 scans targetRegion in X-major/Y-minor order for the highest remaining cellMobility. Strict comparisons preserve native first-tie behavior. Pattern 5 selects no target. The post-PP report can include this target selection when its original .fd field grid is supplied or can be loaded from map_directory.
+
+Boundary: target selection is reconstructed, but the second Map.moveAsMovePattern: phase (placeAllUnits, approach-cell selection, backpointer/queue path, final Map.moveUnit:toCell:) remains open. The post-PP headless handoff records the selected target without pretending the Unit has moved.

@@ -21,6 +21,10 @@ try:
         evaluate_native_defensive_pp_sequence,
         evaluate_native_map_battle_expectation,
     )
+    from tools.ai_move_pattern import (
+        NativeAIMovePatternSelection,
+        select_native_ai_move_pattern_target,
+    )
     from tools.ai_repair import (
         AIRepairExecution, AIRepairSelection, GameStageRepairApplication,
         prepare_ai_repair_map, select_ai_repair_action, apply_game_stage_repair,
@@ -76,6 +80,10 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
         try_activate_pp_for_better_expectation,
         evaluate_native_defensive_pp_sequence,
         evaluate_native_map_battle_expectation,
+    )
+    from ai_move_pattern import (
+        NativeAIMovePatternSelection,
+        select_native_ai_move_pattern_target,
     )
     from ai_repair import (
         AIRepairExecution, AIRepairSelection, GameStageRepairApplication,
@@ -604,6 +612,7 @@ class NonPlayerTurnPostPPActionReport:
     ai_use_psychics_requested: bool
     attack_panel_requested: bool
     move_as_move_pattern_requested: bool
+    movement_pattern_selection: NativeAIMovePatternSelection | None
     maybe_do_battle_requested: bool
     provoking_background_requested: bool
     wait_argument_u32: int | None
@@ -4805,6 +4814,7 @@ class HeadlessScenarioRuntime:
         composed_report: NonPlayerTurnAreaAndDefensivePPReport,
         *,
         full_force_random_value: int | None = None,
+        field_grid: FieldTypeGrid | None = None,
     ) -> NonPlayerTurnPostPPActionReport:
         """Mirror the immediate runNonPlayerTurn branch after PP9/PP10/PP12.
 
@@ -4965,6 +4975,49 @@ class HeadlessScenarioRuntime:
                 "reason": "native targetless movement policy is not yet ported",
             })
 
+        movement_pattern_selection: NativeAIMovePatternSelection | None = None
+        if pattern_move_requested:
+            resolved_field_grid = field_grid
+            if (
+                resolved_field_grid is None
+                and self.map_directory is not None
+                and self.state.stage.map_data_filename is not None
+            ):
+                resolved_field_grid = self._load_current_map_grid()
+
+            if resolved_field_grid is None:
+                self.state.scene_events.append({
+                    "type": "map_move_pattern_target_selection_skipped",
+                    "method": "Map.moveAsMovePattern:",
+                    "unit": active_name,
+                    "move_pattern": active.move_pattern,
+                    "reason": "original .fd FieldTypeGrid was not supplied",
+                    "approach_routing_simulated": False,
+                })
+            else:
+                movement_pattern_selection = select_native_ai_move_pattern_target(
+                    self.state,
+                    resolved_field_grid,
+                )
+                self.state.scene_events.append({
+                    "type": "map_move_pattern_target_selected",
+                    "method": "Map.moveAsMovePattern:",
+                    "unit": active_name,
+                    "move_pattern": movement_pattern_selection.move_pattern,
+                    "selection_kind": movement_pattern_selection.selection_kind,
+                    "selected_unit": movement_pattern_selection.selected_unit_name,
+                    "selected_position": (
+                        None if movement_pattern_selection.selected_position is None else {
+                            "x": movement_pattern_selection.selected_position.x,
+                            "y": movement_pattern_selection.selected_position.y,
+                        }
+                    ),
+                    "selection_score": movement_pattern_selection.selection_score,
+                    "ai_mobility_plus_10000": True,
+                    "approach_routing_simulated": False,
+                    "move_unit_to_cell_called": False,
+                })
+
         # GameStage.maybeDoBattle first asks the map UI controller to end the
         # user's turn; it then branches on its stored opponentUnit ivar.
         self.state.scene_events.append({
@@ -5029,6 +5082,7 @@ class HeadlessScenarioRuntime:
             ai_use_psychics_requested=psychics_requested,
             attack_panel_requested=panel_requested,
             move_as_move_pattern_requested=pattern_move_requested,
+            movement_pattern_selection=movement_pattern_selection,
             maybe_do_battle_requested=True,
             provoking_background_requested=provoking_background_requested,
             wait_argument_u32=wait_argument,
@@ -5088,6 +5142,7 @@ class HeadlessScenarioRuntime:
             post_pp_action = self.execute_non_player_turn_post_pp_action(
                 composed,
                 full_force_random_value=full_force_random_value,
+                field_grid=field_grid,
             )
 
         return NonPlayerTurnAreaAndDefensivePPReport(
