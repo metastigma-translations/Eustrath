@@ -548,3 +548,14 @@ code head \`328b8457233b6bdf6f8a044d1f43abf89a9bc83f\`:
 
 Both passed **755 tests**, with three expected skips for opt-in original
 archive tests, and \`python -m compileall -q tools tests\`.
+
+
+## Twelfth regression slice — original Stage01 post-kill NPC response
+
+Extended the opt-in original-data pass in tests/test_original_stage01_combat_replay.py past the first real Battle against Swordsman. After the original Section 2 kill event has dispatched, the test allows the original scheduler to select the next NPC, Defender, then runs the complete available runNonPlayerTurn headless composer on the original Stage01 map.
+
+This continuation exposed the missing entry write in the composer: ARMv7 GameStage.runNonPlayerTurn (IMP 0x1dc21) stores nil to GameStage.opponentUnit at ivar offset 0x78, instruction 0x1dc46, before the repair/area/Map expectation branches. Before the fix, the previous player turn's opponentUnit = Swordsman could be reused by an NPC after Swordsman had been removed from liveUnits. The composer now clears that field at entry, including early-return branches, and records the reset for replay inspection.
+
+On the original Stage01 inputs, the first post-kill NPC is Defender. Its native Map scorer selects no Battle opponent, the post-PP path runs the targetless MovePattern branch, maybeDoBattle signals turnFinishedCondition, and final turn presentation completes. The replay asserts that no processProvoking request is emitted for this targetless turn. The previous GameStage.battle object remains present through this turn; this is correct: processProvoking does not inspect or clear it, while the subsequent native enterBattle allocates and stores a fresh Battle when a selected opponent is actually reached.
+
+This original-data replay is still a limited continuation: it covers the first player Battle / Swordsman kill and one following Defender turn. It does not simulate the remaining Stage01 NPC turns, further player combat or a complete mission outcome. It is a single deterministic input pass, not a claim that all original game RNG has been reproduced.
