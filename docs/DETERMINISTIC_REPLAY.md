@@ -448,3 +448,49 @@ and PR validation [#47863676666](https://github.com/metastigma-translations/Eust
 \`python -m compileall -q tools tests\`. Replay coverage does not increase the
 weighted functional-progress percentage. A complete original-data early
 mission from startup through verified win/loss remains outstanding.
+
+
+## Tenth regression slice — original Stage01 first player move
+
+Added opt-in
+\`tests/test_original_stage01_player_replay.py\`:
+\`run_original_stage01_first_player_move_replay()\` and
+\`test_original_stage01_first_player_move_replays_byte_identically()\`.
+
+The test requires \`EUSTRATH_ORIGINAL_ARCHIVE_ROOT\` to point to a directory
+containing the original encrypted \`Stage01.isn\` and original \`Stage01.fd\`.
+It hashes both files, decrypts the original \`.isn\`, executes the real opening
+section 1, and parses the original 30×30 map. A fresh-game precondition sets
+\`GameStage.isResuming = NO\`.
+
+The replay then follows the actual first scheduling decision: the original
+scheduler selects Huben Draknir / Luke as the first active Unit, the
+\`playATurn\` prefix dispatches \`startPlayerTurn\`, and the verified
+\`startPlayerTurn\` handoff reaches the input boundary. The explicit player
+input selects cell (11,16). The runtime computes reachability on original
+Stage01.fd and applies the native mobility backpointer route from (11,22)
+through (11,21), (11,20), (11,19), (11,18), (11,17) to (11,16). The player
+then invokes \`commandFinishTurn\`, and the replay completes the native
+\`finishTurn\` accounting, explicit user-touch signal and final presentation.
+
+Two independently initialized runs must produce byte-identical JSONL and
+identical complete RuntimeState hashes. This is an original-data first player
+move and a completed player turn, not an original-data combat replay: no
+enemy is attacked, no damage or kill is simulated, and the remaining Stage01
+NPC turns / mission outcome are not run. The selected destination is a
+recorded player input, not a pathfinder-generated tactical decision. UI
+rendering, sound playback and blocking waits remain outside the headless
+runtime.
+
+Local opt-in verification used the actual archive files:
+- \`Stage01.isn\` SHA-256:
+  \`df90a125f56fac07a5d4d028edd51895c0cf6649c3647356c5f56c641808c130\`
+- \`Stage01.fd\` SHA-256:
+  \`42bbd0bfe17421c2fcd41da76e5adcf676b36a61db8aeb8fbe75753f91eaced4\`
+- The full local suite with \`EUSTRATH_ORIGINAL_ARCHIVE_ROOT\` set passed
+  **754 tests**, no skips, and \`python -m compileall -q tools tests\`.
+
+Public CI push [#47865996246](https://github.com/metastigma-translations/Eustrath/actions/runs/47865996246)
+and PR validation [#47866014100](https://github.com/metastigma-translations/Eustrath/actions/runs/47866014100)
+passed **754 tests**, with two expected skips for the external-original-data
+tests, and \`python -m compileall -q tools tests\`.
