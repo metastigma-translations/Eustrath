@@ -10,6 +10,7 @@ from tools.player_action_callbacks import (
     UI_STATE_ARCH_THUNDER_AIM,
     UI_STATE_MASS_ATTACK_AIM,
     execute_focused_command_attack,
+    execute_focused_command_finish_turn,
     execute_focused_command_move,
     execute_focused_command_repair,
     execute_focused_command_use_ability,
@@ -178,6 +179,61 @@ class FocusedPlayerActionCallbackTests(unittest.TestCase):
                 "-[GameStage signalTurnFinished]",
             ],
         )
+
+    def test_finish_turn_ends_user_turn_then_signals_condition(self):
+        state = RuntimeState()
+        state.units["Active"] = UnitState(name="Active")
+        state.stage.active_unit = "Active"
+        state.stage.map_units[:] = ["Active"]
+        state.stage.did_move = False
+        state.stage.did_attack = False
+
+        report = execute_focused_command_finish_turn(state)
+
+        self.assertTrue(report.turn_finished_condition_signaled)
+        self.assertTrue(state.stage.turn_finished_condition_signaled)
+        self.assertFalse(state.stage.did_attack)
+        self.assertEqual(
+            report.requested_selectors,
+            (
+                "+[SoundManager soundManager]",
+                "-[SoundManager playSound:]",
+                "-[FieldMapScreen endUserTurn]",
+                "-[GameStage signalTurnFinished]",
+            ),
+        )
+        self.assertEqual(
+            [
+                event["method"]
+                for event in state.scene_events
+                if event.get("type") == "native_focused_player_command_step"
+                and event.get("command") == "commandFinishTurn"
+            ],
+            [
+                "+[SoundManager soundManager]",
+                "-[SoundManager playSound:]",
+                "-[FieldMapScreen endUserTurn]",
+                "-[GameStage signalTurnFinished]",
+            ],
+        )
+        completed = next(
+            event for event in state.scene_events
+            if event.get("type") == "native_player_finish_turn_command_completed"
+        )
+        self.assertFalse(completed["post_battle_result_presentation"])
+
+    def test_finish_turn_rejects_duplicate_condition_signal(self):
+        state = RuntimeState()
+        state.units["Active"] = UnitState(name="Active")
+        state.stage.active_unit = "Active"
+        state.stage.map_units[:] = ["Active"]
+        state.stage.turn_finished_condition_signaled = True
+        before = len(state.scene_events)
+
+        with self.assertRaisesRegex(ValueError, "already signaled"):
+            execute_focused_command_finish_turn(state)
+
+        self.assertEqual(len(state.scene_events), before)
 
     def test_attack_selects_opponent_and_opens_panel_without_creating_battle(self):
         state = RuntimeState()
