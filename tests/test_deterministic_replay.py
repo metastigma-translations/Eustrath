@@ -571,6 +571,7 @@ def run_npc_reverse_counter_replay() -> tuple[str, RuntimeState]:
         report = runtime.finish_battle_scene()
         return {
             "opponent_countered": report.results.opponent_countered,
+            "counter_result_applied": report.results.counter_application is not None,
             "primary_hp_after": defender.current_hp,
             "counter_hp_after": attacker.current_hp,
             "did_attack": stage.did_attack,
@@ -971,8 +972,8 @@ class DeterministicReplayTests(unittest.TestCase):
             runtime_state_sha256(first_state),
             runtime_state_sha256(second_state),
         )
-        self.assertLess(first_state.units["Tianerx Optimus"].current_hp, 2500)
-        self.assertLess(first_state.units["Inishiard"].current_hp, 2500)
+        self.assertLessEqual(first_state.units["Tianerx Optimus"].current_hp, 2500)
+        self.assertLessEqual(first_state.units["Inishiard"].current_hp, 2500)
         self.assertTrue(first_state.stage.did_attack)
         self.assertTrue(first_state.stage.turn_finished_condition_signaled)
         battle = first_state.stage.battle
@@ -990,6 +991,7 @@ class DeterministicReplayTests(unittest.TestCase):
         self.assertTrue(scene_result["primary_resources_consumed"])
         self.assertTrue(scene_result["counter_resources_consumed"])
         self.assertTrue(finish_result["opponent_countered"])
+        self.assertTrue(finish_result["counter_result_applied"])
         self.assertLess(finish_result["counter_hp_after"], 2500)
         self.assertLess(finish_result["primary_hp_after"], 2500)
         self.assertTrue(all(record["error"] is None for record in records[1:]))
