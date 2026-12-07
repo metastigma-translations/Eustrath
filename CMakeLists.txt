@@ -36,14 +36,12 @@ if(NOT TARGET SDL3::SDL3 AND EUSTRATH_FETCH_SDL3)
         GIT_SHALLOW TRUE
     )
     FetchContent_MakeAvailable(SDL3)
-    # FetchContent adds SDL3 as a subdirectory. Its local alias targets are not
-    # visible to sibling FetchContent projects, so import SDL3's generated
-    # build-tree package to expose SDL3::Headers and SDL3::SDL3 globally.
-    find_package(SDL3 3.4.0 CONFIG REQUIRED
-        PATHS "${sdl3_BINARY_DIR}"
-        NO_DEFAULT_PATH
-    )
 endif()
+
+# SDL3 is built static below. Keep this normal variable OFF before configuring
+# sibling SDL3_image and SDL3_mixer projects so they select SDL3::SDL3 rather
+# than looking for the unavailable SDL3::SDL3-shared component.
+set(BUILD_SHARED_LIBS OFF)
 
 if(NOT TARGET SDL3::SDL3)
     message(FATAL_ERROR "SDL3 was not found and could not be fetched")
