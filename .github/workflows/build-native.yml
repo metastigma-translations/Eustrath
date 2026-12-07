@@ -58,17 +58,17 @@ jobs:
         shell: pwsh
         run: |
           $exe = (Resolve-Path (Join-Path package 'Eustrath.exe')).Path
-          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\\Installer\\vswhere.exe'
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
           $vsPath = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           if (-not $vsPath) {
             throw 'Visual Studio C++ tools were not found; cannot inspect PE imports'
           }
-          $msvcRoot = Join-Path $vsPath 'VC\\Tools\\MSVC'
+          $msvcRoot = Join-Path $vsPath 'VC\Tools\MSVC'
           $msvcVersion = Get-ChildItem $msvcRoot -Directory | Sort-Object Name -Descending | Select-Object -First 1
-          $dumpbin = Join-Path $msvcVersion.FullName 'bin\\Hostx64\\x64\\dumpbin.exe'
+          $dumpbin = Join-Path $msvcVersion.FullName 'bin\Hostx64\x64\dumpbin.exe'
           $imports = & $dumpbin /nologo /dependents $exe 2>&1
           $imports | Write-Output
-          if (($imports -join "`n") -match '(?i)\\b(?:MSVCP140|VCRUNTIME140)(?:_1)?\\.dll\\b') {
+          if (($imports -join "`n") -match '(?i)\b(?:MSVCP140|VCRUNTIME140)(?:_1)?\.dll\b') {
             throw 'The packaged EXE still imports the Visual C++ runtime DLLs'
           }
           & $exe --startup-smoke-test
