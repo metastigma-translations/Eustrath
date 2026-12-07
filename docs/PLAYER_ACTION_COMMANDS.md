@@ -45,7 +45,7 @@ The current branch now has headless adapters in `tools/player_action_callbacks.p
 2. **Repair callback:** wrap the existing repair leaf with the recovered player callback order, then signal `turnFinishedCondition`. Test HP/XP/Will/PP effects and signal ordering.
 3. **Ability callback:** represent panel opening separately from its selection callback; connect the selected index to `activate_pilot_pp`; preserve PP 7 / PP 11 special cases and UI resume requests.
 4. **Attack panel:** recover `BattleSetupController` weapon selection and confirmation, preserve the counter-psychic temporary PP chain and delayed `maybeDoBattle` handoff, then enter the already reconstructed `processProvoking` / `finishedProvoking` / `Battle.showBattleScene` path. The ordinary attack path is now connected and integration-tested through the battle-scene finish callback.
-5. **Area attack:** first resolve the player-selected `massAttackArea` and Arch Thunder focus-cell handoff; only then connect the confirmation callback to the already implemented area-result core.
+5. **Area attack:** generic player MassAttack IDs1–6 are connected through final turn presentation. Remaining: prove the Arch Thunder ID0 `MapUiController.focusCell` → `GameStage.focusCell` transfer and connect that separate selected-button path.
 
 ## Current boundary
 
@@ -102,7 +102,7 @@ The player Heal route is now implemented in `execute_focused_command_heal(...)`.
 
 Two focused tests cover the computed-MaxHP restore and Will change without ending the turn, plus a failed Will preflight that leaves HP and the event queue untouched. GitHub Actions push run [#47810228503](https://github.com/metastigma-translations/Eustrath/actions/runs/47810228503) succeeded: **719 tests, 1 expected external-archive skip**, plus Python compile.
 
-The direct selected Mass Attack path is now counted separately: **37.0% overall (37% rounded)** and **63.10% Stage 2**. Arch Thunder focus transfer, remaining NPC policies and full mission replay remain outstanding.
+The direct selected Mass Attack path is now counted separately: **37.1% overall (37% rounded)** and **63.35% Stage 2**. Arch Thunder focus transfer, remaining NPC policies and full mission replay remain outstanding.
 
 
 ### 2026-12-07 — direct player finish-turn end-to-end composition
@@ -123,3 +123,12 @@ The active player MassAttack UI is now connected for generic area weapon IDs 1�
 - The ID0 Arch Thunder button branch is deliberately excluded from this adapter. Its `MapUiController.focusCell` → `GameStage.focusCell` ownership transfer is still not proven; the new adapter rejects it before mutating state.
 
 An end-to-end regression covers three BigBang targets, 0x30-byte result queuing, one weapon resource handoff, signal ordering and the subsequent `finishAreaAttack` consumer. CI [#47814824917](https://github.com/metastigma-translations/Eustrath/actions/runs/47814824917) passed **728 tests with one expected external-archive skip** and Python compileall. This is deterministic headless composition, not rendered UI, real waits or app-process execution. The current weighted status is **37.0% overall / Stage 2 63.10%**; Arch Thunder focus transfer and full mission replay remain open.
+
+
+### 2026-12-07 — full generic player MassAttack turn-presentation integration
+
+The three-target BigBang ID4 regression now continues beyond `finishAreaAttack` using the same runtime state. It invokes `finish_turn_before_user_touch(...)`, verifies that the area queue and one-shot resource handoff are cleared before the user-touch wait, confirms the turn-results screen is prepared, explicitly calls `signal_user_touch()`, and then invokes `finish_turn_presentation(...)`. The test verifies the final result hide and `turn_presentation_completed` / scene-event flush ordering.
+
+The full selected generic player path is therefore covered from `MassAttackAim` focus creation/update through selected `commandAreaAttack:`, result production, weapon resource consumption, `finishAreaAttack`, active-Unit finish-turn accounting, turn-results wait, user-touch signal and final presentation. It does not cover Arch Thunder ID0's separate focus-cell transfer, real rendered UI/audio, OS thread scheduling or a complete early mission.
+
+GitHub Actions [#47815645365](https://github.com/metastigma-translations/Eustrath/actions/runs/47815645365) passed **728 tests** with one expected external-archive skip and Python compileall. Current weighted project status: **37.1% overall / Stage 2 63.35%**.
