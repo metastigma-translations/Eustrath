@@ -423,6 +423,7 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
         enemy = runtime.state.units.get("Enemy")
         if enemy is None:
             enemy = runtime._unit("Enemy")
+        enemy.current_hp = 1000
         enemy.cell_position = Position(1, 1)
 
         mobility_map = MobilityMap(

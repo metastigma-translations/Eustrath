@@ -7,6 +7,7 @@ from tools.ai_psychics import (
     evaluate_native_ai_use_veto_against_unit,
     evaluate_native_ai_use_aim_against_unit,
     evaluate_native_ai_use_strengthen_against_unit,
+    evaluate_native_ai_use_elude_and_fortify_against_unit,
     unit_will_requirement,
 )
 from tools.combat_calculation import AttackCalculation
