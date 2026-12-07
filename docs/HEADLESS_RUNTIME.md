@@ -1096,17 +1096,17 @@ GitHub Actions push run [#47777843891](https://github.com/metastigma-translation
 
 ## 2026-12-07 — original Stage01 map / mobility integration hook
 
-The recovery bundle remains external to Git. When `EUSTRATH_RECOVERY_BUNDLE` points to its extracted root, the opt-in regression `test_external_stage01_recovery_bundle_uses_original_map_for_starting_unit_mobility` loads the actual `scenarios/Stage01.txt` and `maps/Stage01.fd` rather than the embedded Stage01 opening fragment.
+The original user-supplied `Eustrath HD.7z` archive remains external to Git. When `EUSTRATH_ORIGINAL_ARCHIVE_ROOT` points to its extracted root, the opt-in regression `test_external_stage01_original_isn_and_map_drive_starting_unit_mobility` reads `Stage01.isn` and `Stage01.fd` directly from that root. It decrypts the original `.isn` at test runtime with the repository's `decrypt_scenario_bytes()` and parses the resulting UTF-8 text. It does not read the derived `.txt` from the recovery bundle.
 
 The test executes the original section 1 through `HeadlessScenarioRuntime`, checks the 8 live/Map units, 9 resolved Pilots and 6 event registrations, validates the original 30×30 / 900-cell field grid, then calls `calculate_unit_mobility_map` for each of the eight starting units using the parsed original terrain IDs and the native Map.unitList occupancy state. It asserts every source position is on-map and every returned map is rooted at the corresponding initial cell.
 
-Run it from the repository root with `EUSTRATH_RECOVERY_BUNDLE` set to the extracted `eustrath_recovery_bundle` directory:
+Run it from the repository root with `EUSTRATH_ORIGINAL_ARCHIVE_ROOT` set to the extracted `eustrath_recovery_bundle` directory:
 ```powershell
-$env:EUSTRATH_RECOVERY_BUNDLE = "C:\path\to\eustrath_recovery_bundle"
-python -m unittest tests.test_headless_runtime.HeadlessRuntimeTests.test_external_stage01_recovery_bundle_uses_original_map_for_starting_unit_mobility -v
+$env:EUSTRATH_ORIGINAL_ARCHIVE_ROOT = "C:\path\to\eustrath_recovery_bundle"
+python -m unittest tests.test_headless_runtime.HeadlessRuntimeTests.test_external_stage01_original_isn_and_map_drive_starting_unit_mobility -v
 ```
 
-The archive is private Library source material and is deliberately not copied into the repository. Public GitHub Actions therefore skips this single external-data test unless that environment variable and archive are supplied; the regular CI result must not be described as having exercised the original Stage01 map. This check covers scenario startup and movement-map construction only. It does not claim a completed mission or an integrated native AI turn.
+The original archive is private Library source material and is deliberately not copied into the repository. Public GitHub Actions skips this single external-data test because the runner cannot access the Library archive; a passing public CI result must not be described as having executed the source-data test. The regression covers Stage01 startup, all eight initial mobility maps, the destroyed-enemy event to section 2, and the 100-tick event to section 7. It is not a complete win/lose mission replay or a full native AI turn.
 
 
 ## 2026-12-07 ARMv7 correction — checkGameOver scans destroyedUnits
@@ -1118,6 +1118,17 @@ A fresh inspection of the retained original Mach-O (SHA-256 `495cc253907e93aeb40
 - `Pilot.initializeWithPilotId:` (`0xb3cc`) initializes a new Pilot with faction 1. `GameStage.pilotJoin:` later changes joined Pilots to faction 0. `resolve_pilot_info()` now preserves an explicit faction and supplies native faction 1 only when it is still unknown.
 - The pre-kill `processKillWithSubject:object:` flush checks the existing destroyed collection before `killedUnit:` adds the current victim. Consequently, an already-destroyed allied Luke can trigger GameOver in that flush; an allied Luke killed by the current callback is picked up on a subsequent destroyed-collection pass. This timing is separately regression-tested.
 
-The opt-in external Stage01 test now goes beyond its start roster and original 30×30 map: it registers the real Stage01 startup events, simulates a destroyed Scout-1 collection transition, and verifies the actual `any-enemy isdestroyed → go 2` path / native conditional branch. It also supplies the native time delta 100 to the existing timer collector and dispatches the actual `timeelapsed → go 7` event. The living allied Luke remains alive without ending the scenario. The archived scenario and map remain external Library inputs; public CI skips this one source-data integration test unless `EUSTRATH_RECOVERY_BUNDLE` is configured. An additional always-on regression, `test_stage01_destroyed_enemy_and_timer_events_dispatch_real_section_targets`, exercises the same two event paths with a compact non-archive fixture, so public CI covers the collector/conditional/dispatch mechanics even though it cannot access the private source files.
+The opt-in external Stage01 test now reads the encrypted original `Stage01.isn` and original `Stage01.fd` from the extracted archive root. It decrypts `.isn` with the repository helper before parsing, then validates the eight starting mobility maps and exercises the real startup event registrations: destroyed Scout-1 → `go 2` through the native conditional branch, and time delta 100 → `go 7`. The living allied Luke remains alive without ending the scenario. Both original files remain external Library inputs; public CI skips the source-data integration test because the runner cannot access the private archive. An always-on compact regression continues to exercise the collector/conditional/dispatch mechanics on public CI.
 
 The native correction is in commit `914f4db80700b9acd2db5cdeaf5dad0fcf42fc64`; the always-on Stage01 event regression is in `ce0862e032647c7473543c3886f120e3301221d9`. Push run [#47784754460](https://github.com/metastigma-translations/Eustrath/actions/runs/47784754460) and pull_request run [#47784764576](https://github.com/metastigma-translations/Eustrath/actions/runs/47784764576) both pass **684 tests** (one opt-in source-data test skipped) and `python -m compileall -q tools tests`. The CI run proves the compact regression; it does not prove execution of the opt-in test against the private Stage01 bundle.
+
+### 2026-12-07 — direct original Stage01 input correction
+
+The opt-in test follows the game's original scenario-loading boundary: its input root is the extracted root of `Eustrath HD.7z`, containing `Stage01.isn` and `Stage01.fd`; it decrypts the original `.isn` at test runtime with `tools.eustrath_des.decrypt_scenario_bytes()` before parsing. The recovery bundle's `Stage01.txt` is a derived copy, not an original archive member.
+
+Local source-data verification:
+- Original `Stage01.isn`: 10,617 bytes; SHA-256 `df90a125f56fac07a5d4d028edd51895c0cf6649c3647356c5f56c641808c130`.
+- Project DES output: byte-identical to the recovery bundle's derived `Stage01.txt` (10,617 bytes); SHA-256 `283cdac5d3ad42e625f3797b9e587eb0ee1d88244a123e174dd6cccce43ee4df`.
+- Original `Stage01.fd`: 2,729 bytes; SHA-256 `42bbd0bfe17421c2fcd41da76e5adcf676b36a61db8aeb8fbe75753f91eaced4`; 30×30 = 900 cells and 10 terrain codes.
+
+This confirms the original scenario identity, project-decoder output and map extraction. It is not reported as a completed local headless integration run. Public CI checks the updated test syntax and standard suite but skips the external-data test because the private archive is unavailable on the runner.
