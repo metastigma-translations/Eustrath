@@ -689,3 +689,19 @@ passed **735 tests**, one expected external-archive skip, and
 `python -m compileall -q tools tests`. Weighted progress remains
 **37.2% overall / Stage 2 63.60%**; the complete early-mission integration
 work area remains 0%.
+
+
+## 2026-12-07 — NPC defensive PP and reverse Battle counter replay
+
+Added two deterministic replay fixtures to `tests/test_deterministic_replay.py`.
+
+- `run_npc_defensive_pp_replay()` executes the NPC selected-target continuation through the real Elude/Fortify selector. Explicit baseline / PP1 / PP3 calculation words drive the attackType 1 baseline-nonlethal branch; the selector chooses PP3 and records its temporary activation. The selected expectation's incoming weapon slot is 0, while native `runNonPlayerTurn` still stores `GameStage.opponentWeapon = -1` before `maybeDoBattle`. This is defensive PP evaluation, not an NPC-initiated counterattack or a recomputation of damage/map ranking.
+- `run_npc_reverse_counter_replay()` exercises ordinary `Battle.showBattleScene` with NPC defender counter slot 0. It records primary then reverse AttackResult creation, both one-shot Unit.usedWeapon resource uses, and `battleSceneFinished` applying both result records. The deterministic counter result is a hit whose HP damage is zero; the test checks `opponentCountered` and counter-result application rather than requiring an HP decrease.
+
+These cover distinct native paths: NPC defensive-PP decision and ordinary Battle reverse-counter resolution. Counter-slot selection itself remains an explicit Battle input in the latter fixture; no counter-selection algorithm is inferred. Neither fixture reads the original encrypted `Stage01.isn`, and neither closes complete early-mission execution.
+
+CI [#47828315519](https://github.com/metastigma-translations/Eustrath/actions/runs/47828315519)
+passed **737 tests**, one expected external-archive skip, and
+`python -m compileall -q tools tests`. Weighted progress remains
+**37.2% overall / Stage 2 63.60%**; the complete early-mission integration
+work area remains 0%.

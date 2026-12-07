@@ -419,3 +419,13 @@ At this earlier player-attack checkpoint, the remaining blockers were selected `
 - The fixture uses synthetic in-memory state, not the original encrypted `Stage01.isn`. Real Objective-C thread scheduling, rendered UI, blocking waits and physical user input remain external callback boundaries.
 - CI [#47826818310](https://github.com/metastigma-translations/Eustrath/actions/runs/47826818310) passed **735 tests**, one expected external-archive skip and `python -m compileall -q tools tests`.
 - No weighted score change: **37.2% overall / Stage 2 63.60%**; full early-mission replay remains open.
+
+
+### 2026-12-07 checkpoint — NPC defensive PP and reverse counter replay
+
+- Added `run_npc_defensive_pp_replay()`: a fixed selected-target NPC case uses incoming weapon slot 0 to reach the real Elude/Fortify policy, follows the attackType 1 baseline-nonlethal gate, selects PP3 and records temporary PP activation. The calculation records and map expectation are injected inputs. The replay checks that `GameStage.opponentWeapon` remains `-1` in the NPC `runNonPlayerTurn` continuation, even though its selected expectation carries incoming weapon slot 0 for defensive evaluation.
+- Added `run_npc_reverse_counter_replay()`: ordinary `Battle.showBattleScene` with an NPC defender and explicit counter slot 0; verifies primary then reverse result creation, primary and defender `Unit.usedWeapon:` resource consumption, the `opponentCountered` predicate and application of the reverse result at `battleSceneFinished`. The fixed counter hit deals zero HP damage, so the assertion is on the result/application path, not an invented HP reduction.
+- These are separate mechanics: defensive PP in an NPC AI turn does not imply the NPC selected a counter weapon for `maybeDoBattle`. The reverse-counter fixture is ordinary Battle with a supplied counter slot; it does not implement native counter-slot selection policy.
+- Both fixtures are synthetic and do not load original encrypted `Stage01.isn` or complete early-mission replay.
+- CI [#47828315519](https://github.com/metastigma-translations/Eustrath/actions/runs/47828315519) passed **737 tests**, one expected external-archive skip and `python -m compileall -q tools tests`.
+- No weighted score change: **37.2% overall / Stage 2 63.60%**; full early-mission integration remains 0%.

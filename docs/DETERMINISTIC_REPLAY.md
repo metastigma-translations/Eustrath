@@ -157,3 +157,55 @@ CI push run [#47826818310](https://github.com/metastigma-translations/Eustrath/a
 passed **735 tests** with one expected external-archive skip and
 `python -m compileall -q tools tests`. No weighted functional-progress
 increase is claimed for deterministic replay instrumentation.
+
+
+## Fourth regression slice — NPC defensive PP and reverse counter
+
+### NPC Elude / Fortify selection
+
+`run_npc_defensive_pp_replay()` records the selected-target continuation with
+a fixed incoming weapon slot and explicit baseline / PP1 / PP3 calculation
+words. The native Elude/Fortify policy is executed, not mocked: it compares
+the supplied calculation values, follows the baseline-nonlethal attackType 1
+gate, selects PP3, cancels the comparison probe, then leaves the final PP3
+temporary activation recorded on the Pilot.
+
+The selected expectation's `opponent_weapon_index=0` is the incoming weapon
+used to evaluate defensive PP. It is not copied into
+`GameStage.opponentWeapon`: the recovered NPC `runNonPlayerTurn` continuation
+sets that field to `-1` before `maybeDoBattle`. The replay asserts both
+facts, so it does not invent an NPC-initiated counterattack.
+
+This fixture injects the three attack-calculation records and the native
+Map expectation report. It validates the defensive selection / temporary-PP
+path and downstream AI callback, not the underlying incoming damage
+calculation or native map candidate ranking.
+
+### Ordinary Battle reverse counter
+
+`run_npc_reverse_counter_replay()` records two steps of an ordinary Battle
+where the NPC is the defender:
+
+1. `Battle.showBattleScene` builds the primary attack result, then the
+   reverse counter result, and consumes each Unit's weapon resources in that
+   order.
+2. `Battle.battleSceneFinished` applies the primary and counter results and
+   signals the turn-finished condition.
+
+The counter weapon slot 0, hit rolls and critical rolls are explicit fixture
+inputs. The test verifies the native `opponentCountered` sentinel
+(`counterResult.damage >= 0`), the reverse result application path and
+one-time resource guards. The tested reverse result is a hit with zero HP
+damage, so the test deliberately does not require the defender's attack to
+lower the attacker's HP.
+
+This is an ordinary Battle counter-result replay, not an NPC AI counter-slot
+selection policy. The NPC `runNonPlayerTurn` fixture above still correctly
+uses `GameStage.opponentWeapon = -1`. Both fixtures are synthetic and
+separate from loading the original encrypted `Stage01.isn` or replaying a
+complete mission.
+
+CI push run [#47828315519](https://github.com/metastigma-translations/Eustrath/actions/runs/47828315519)
+passed **737 tests** with one expected external-archive skip and
+`python -m compileall -q tools tests`. No weighted functional-progress
+increase is claimed for replay instrumentation.
