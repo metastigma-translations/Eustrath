@@ -12,6 +12,7 @@ from tools.ai_expectation import (
 )
 from tools.mobility_map import MobilityMap
 from tools.headless_runtime import NonPlayerTurnAreaAndDefensivePPReport
+from tools.combat_calculation import AttackCalculation
 from tools.headless_runtime import HeadlessScenarioRuntime
 from tools.runtime_state import Position, Region
 from tools.unit_movement_stats import resolve_unit_info
@@ -501,6 +502,18 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
                 "tools.headless_runtime.evaluate_native_ai_use_strengthen_against_unit",
                 return_value=strengthen_stub,
             ) as strengthen_call,
+            patch(
+                "tools.headless_runtime.calculate_attack_with_weapon",
+                return_value=AttackCalculation(100, 50, 0, 0, 50, 0, 0),
+            ) as own_attack_call,
+            patch(
+                "tools.headless_runtime.evaluate_native_ai_use_elude_and_fortify_against_unit",
+                return_value=SimpleNamespace(
+                    branch="baseline_nonlethal",
+                    selected_pp_indices=(3,),
+                    final_activation_results=((3, True),),
+                ),
+            ) as elude_call,
         ):
             report = runtime.execute_non_player_turn_post_pp_action(
                 composed,
@@ -512,6 +525,14 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
         strengthen_call.assert_called_once_with(
             runtime.state, "Legnus", "Enemy", 2, grid
         )
+        own_attack_call.assert_called_once_with(
+            runtime.state, "Legnus", "Enemy", 2, grid
+        )
+        elude_call.assert_called_once_with(
+            runtime.state, "Legnus", "Enemy", 1, grid
+        )
+        self.assertIsNotNone(report.ai_use_elude_fortify_report)
+        self.assertEqual(report.ai_use_elude_fortify_report.selected_pp_indices, (3,))
         self.assertIs(report.ai_use_aim_report, aim_stub)
         self.assertIs(report.ai_use_strengthen_report, strengthen_stub)
 
@@ -549,6 +570,8 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
             "unit_ai_use_veto_completed",
             "unit_ai_use_aim_completed",
             "unit_ai_use_strengthen_completed",
+            "unit_ai_elude_fortify_gate_evaluated",
+            "unit_ai_elude_fortify_completed",
             "unit_ai_use_psychics_requested",
             "map_ui_end_user_turn_requested",
             "game_stage_maybe_do_battle_requested",
@@ -572,6 +595,8 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
         )
         self.assertTrue(psychic["aim_leaf_simulated"])
         self.assertTrue(psychic["strengthen_leaf_simulated"])
+        self.assertTrue(psychic["elude_fortify_leaf_simulated"])
+        self.assertEqual(psychic["elude_fortify_gate"], "own_attack_nonlethal")
         self.assertFalse(runtime.state.stage.did_attack)
         self.assertNotIn("sys_battledisagreed", runtime.state.flags)
         self.assertFalse(runtime.state.stage.turn_finished_condition_signaled)

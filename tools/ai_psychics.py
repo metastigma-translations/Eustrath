@@ -794,3 +794,315 @@ def evaluate_native_ai_use_aim_against_unit(
         native_return_value=selected,
         skip_reason=None if attack_type in (1, 2, 3) else "no attackType hit gate; score decides",
     )
+
+
+@dataclass(frozen=True)
+class NativeAIEludeFortifyReport:
+    """Native PP1 Elude / PP3 Fortify decisions for an incoming weapon."""
+
+    unit_name: str
+    opponent_unit_name: str
+    pilot_name: str
+    opponent_weapon_index: int
+    pp1_level: int
+    pp3_level: int
+    doom_pilot: bool
+    baseline_calculation: AttackCalculation | None
+    pp1_calculation: AttackCalculation | None
+    pp3_calculation: AttackCalculation | None
+    current_hp: int | None
+    maximum_hp: int | None
+    attack_type: int | None
+    hit_gain: int | None
+    will_margin: int | None
+    branch: str
+    pp1_probe_succeeded: bool
+    pp1_probe_cancelled: bool
+    pp3_probe_succeeded: bool
+    pp3_probe_cancelled: bool
+    selected_pp_indices: tuple[int, ...]
+    final_activation_results: tuple[tuple[int, bool], ...]
+    skip_reason: str | None = None
+
+
+def evaluate_native_ai_use_elude_and_fortify_against_unit(
+    state: RuntimeState,
+    unit_name: str,
+    opponent_unit_name: str,
+    opponent_weapon_index: int,
+    field_grid: FieldTypeGrid,
+) -> NativeAIEludeFortifyReport:
+    """Mirror Unit(Battle).aiUseEludeAndFortifyAgainstUnit:opponentWeapon:.
+
+    ARMv7 IMP 0x280e5 / Thumb 0x280e4. The method calculates the incoming
+    baseline, then probes PP1 and PP3 separately (always cancelling each
+    temporary probe). Doom Pilot may retain both PP1 and PP3. Ordinary Pilots
+    first branch on whether the baseline damage is lethal, then use the
+    attackType-specific survival / Will / hit thresholds. In the nonlethal
+    attackType-2 branch the selector can choose PP1 or PP3 by comparing their
+    learned PP levels; the other nonlethal types only reach the PP3 choice.
+    The returned report records which native tempActPP: messages were sent.
+    """
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    if not isinstance(unit_name, str) or not unit_name:
+        raise ValueError("unit_name must be a non-empty Unit name")
+    if not isinstance(opponent_unit_name, str) or not opponent_unit_name:
+        raise ValueError("opponent_unit_name must be a non-empty Unit name")
+    if (
+        isinstance(opponent_weapon_index, bool)
+        or not isinstance(opponent_weapon_index, int)
+        or not -(1 << 31) <= opponent_weapon_index <= (1 << 31) - 1
+    ):
+        raise ValueError("opponent_weapon_index must be a signed 32-bit integer")
+    if opponent_weapon_index < 0:
+        raise ValueError("native Elude/Fortify requires a nonnegative opponent weapon slot")
+    if not isinstance(field_grid, FieldTypeGrid):
+        raise ValueError("field_grid must be the original FieldTypeGrid")
+
+    unit = state.units.get(unit_name)
+    opponent = state.units.get(opponent_unit_name)
+    if unit is None:
+        raise ValueError(f"Unit {unit_name!r} is not loaded")
+    if opponent is None:
+        raise ValueError(f"opponent Unit {opponent_unit_name!r} is not loaded")
+    pilot_name = unit.pilot_name
+    if pilot_name is None:
+        raise ValueError(f"active Unit {unit_name!r} has no Pilot for Elude/Fortify")
+    pilot = state.pilots.get(pilot_name)
+    if pilot is None:
+        raise ValueError(f"Unit {unit_name!r} references unloaded Pilot {pilot_name!r}")
+
+    levels = pilot.pp_levels
+    if levels is None or len(levels) != 15:
+        raise ValueError(f"Pilot {pilot_name!r} needs a decoded 15-entry PP level array")
+    pp1 = levels[1]
+    pp3 = levels[3]
+    for index, value in ((1, pp1), (3, pp3)):
+        if isinstance(value, bool) or not isinstance(value, int) or not -128 <= value <= 127:
+            raise ValueError(f"Pilot {pilot_name!r} ppLevel[{index}] is not a signed byte")
+
+    # Native early gate: only return before calculating if neither PP is
+    # learned. If just one is learned, the other temporary probe is still
+    # issued later and its canUsePP: check may simply decline.
+    if pp1 <= 0 and pp3 <= 0:
+        return NativeAIEludeFortifyReport(
+            unit_name, opponent_unit_name, pilot_name, opponent_weapon_index,
+            pp1, pp3, pilot.is_doom_pilot, None, None, None, unit.current_hp,
+            None, unit.attack_type, None, None, "no_elude_or_fortify",
+            False, False, False, False, (), (),
+            "base ppLevel[1] and ppLevel[3] are both nonpositive",
+        )
+
+    def calculate_incoming() -> AttackCalculation:
+        return calculate_attack_with_weapon(
+            state,
+            opponent_unit_name,
+            unit_name,
+            opponent_weapon_index,
+            field_grid,
+        )
+
+    baseline = calculate_incoming()
+
+    pp1_probe_succeeded = pilot_temp_act_pp(state, pilot_name, 1)
+    pp1_candidate: AttackCalculation | None = None
+    pp1_probe_cancelled = False
+    try:
+        # The native method recalculates even when tempActPP:1 was declined.
+        pp1_candidate = calculate_incoming()
+    finally:
+        pp1_probe_cancelled = pilot_cancel_temp_act_pp(pilot, 1)
+        state.scene_events.append({
+            "type": "ai_elude_fortify_probe_cancelled",
+            "method": "Pilot.cancelTempActPP:",
+            "pilot": pilot_name,
+            "ability_index": 1,
+            "cancelled": pp1_probe_cancelled,
+        })
+    if pp1_candidate is None:
+        raise AssertionError("Elude PP1 candidate calculation did not complete")
+    if pp1_probe_succeeded and not pp1_probe_cancelled:
+        raise AssertionError("successful PP1 probe was not cancelled")
+
+    pp3_probe_succeeded = pilot_temp_act_pp(state, pilot_name, 3)
+    pp3_candidate: AttackCalculation | None = None
+    pp3_probe_cancelled = False
+    try:
+        # The native method recalculates even when tempActPP:3 was declined.
+        pp3_candidate = calculate_incoming()
+    finally:
+        pp3_probe_cancelled = pilot_cancel_temp_act_pp(pilot, 3)
+        state.scene_events.append({
+            "type": "ai_elude_fortify_probe_cancelled",
+            "method": "Pilot.cancelTempActPP:",
+            "pilot": pilot_name,
+            "ability_index": 3,
+            "cancelled": pp3_probe_cancelled,
+        })
+    if pp3_candidate is None:
+        raise AssertionError("Fortify PP3 candidate calculation did not complete")
+    if pp3_probe_succeeded and not pp3_probe_cancelled:
+        raise AssertionError("successful PP3 probe was not cancelled")
+
+    if type(pilot.is_doom_pilot) is not bool:
+        raise ValueError(f"Pilot {pilot_name!r}.isDoomPilot is unresolved")
+
+    baseline_damage = baseline.normal_damage
+    baseline_hit = baseline.hit_chance
+    pp1_hit = pp1_candidate.hit_chance
+    pp3_damage = pp3_candidate.normal_damage
+    hit_gain = _signed_int32(baseline_hit - pp1_hit)
+    selected: list[int] = []
+    branch = "ordinary_no_selection"
+    will_margin: int | None = None
+    current_hp = unit.current_hp
+    maximum_hp: int | None = None
+    attack_type = unit.attack_type
+
+    if pilot.is_doom_pilot:
+        branch = "doom_pilot"
+        if hit_gain > 0:
+            selected.append(1)
+        if pp3_damage < baseline_damage:
+            selected.append(3)
+    else:
+        if (
+            isinstance(current_hp, bool)
+            or not isinstance(current_hp, int)
+            or current_hp < 0
+        ):
+            raise ValueError(f"Unit {unit_name!r}.currentHP is unresolved")
+        if isinstance(attack_type, bool) or not isinstance(attack_type, int):
+            raise ValueError(f"Unit {unit_name!r}.attackType is unresolved")
+
+        if current_hp <= baseline_damage:
+            branch = "baseline_lethal"
+            if attack_type == 3:
+                if baseline_hit > 40 and current_hp > pp3_damage:
+                    selected.append(3)
+            elif attack_type == 2:
+                if baseline_hit > 30:
+                    if current_hp > pp3_damage:
+                        selected.append(3)
+                    elif hit_gain > 17:
+                        selected.append(1)
+            elif attack_type == 1:
+                if baseline_hit > 10 and current_hp > pp3_damage:
+                    selected.append(3)
+        else:
+            branch = "baseline_nonlethal"
+            if (
+                isinstance(pilot.will_power, bool)
+                or not isinstance(pilot.will_power, int)
+                or not -(1 << 31) <= pilot.will_power <= (1 << 31) - 1
+            ):
+                raise ValueError(f"Pilot {pilot_name!r}.willPower is unresolved")
+            will_margin = pilot.will_power - unit_will_requirement(state, unit_name)
+            maximum_hp = calculate_max_hp(state, unit_name)
+            if maximum_hp <= 0:
+                raise ValueError(f"Unit {unit_name!r}.maxHP must be positive")
+            residual_hp = current_hp - baseline_damage
+            pp1_eligible = False
+            fortify_policy_reached = False
+
+            if attack_type == 3:
+                fortify_policy_reached = (
+                    will_margin > 9
+                    and baseline_hit > 59
+                    and residual_hp < (maximum_hp * 3) // 10
+                    and baseline_damage >= (current_hp + 1) // 2
+                )
+            elif attack_type == 2:
+                if (
+                    will_margin > 4
+                    and baseline_hit > 49
+                    and residual_hp < (maximum_hp * 2) // 5
+                    and baseline_damage >= (maximum_hp * 2) // 5
+                    and baseline_damage >= current_hp // 3
+                ):
+                    fortify_policy_reached = True
+                    pp1_eligible = hit_gain > 29 or baseline_hit > 89
+            elif attack_type == 1:
+                fortify_policy_reached = (
+                    will_margin > 0
+                    and baseline_hit > 29
+                    and residual_hp < (current_hp + 1) // 2
+                    and baseline_damage >= current_hp // 3
+                )
+
+            if fortify_policy_reached:
+                # The shared native reduction considers PP3 only when its
+                # level is >1 and 30*pp3Level is strictly greater than
+                # 2*(baselineHit - PP1CandidateHit).
+                pp3_eligible = (
+                    pp3 > 1
+                    and _signed_int32(30 * pp3)
+                    > _signed_int32(2 * hit_gain)
+                )
+                if pp1_eligible and pp3_eligible:
+                    selected.append(3 if pp3 > pp1 else 1)
+                elif pp3_eligible:
+                    selected.append(3)
+                elif pp1_eligible:
+                    selected.append(1)
+
+    activation_results: list[tuple[int, bool]] = []
+    for ability_index in selected:
+        activation_results.append((
+            ability_index,
+            pilot_temp_act_pp(state, pilot_name, ability_index),
+        ))
+
+    state.scene_events.append({
+        "type": "ai_elude_fortify_evaluated",
+        "method": "Unit.aiUseEludeAndFortifyAgainstUnit:opponentWeapon:",
+        "unit": unit_name,
+        "opponent_unit": opponent_unit_name,
+        "pilot": pilot_name,
+        "opponent_weapon_index": opponent_weapon_index,
+        "branch": branch,
+        "baseline_damage": baseline_damage,
+        "baseline_hit_chance": baseline_hit,
+        "pp1_damage": pp1_candidate.normal_damage,
+        "pp1_hit_chance": pp1_hit,
+        "pp3_damage": pp3_damage,
+        "hit_gain": hit_gain,
+        "will_margin": will_margin,
+        "current_hp": current_hp,
+        "maximum_hp": maximum_hp,
+        "selected_pp_indices": list(selected),
+        "final_activation_results": [
+            {"ability_index": index, "succeeded": succeeded}
+            for index, succeeded in activation_results
+        ],
+    })
+    return NativeAIEludeFortifyReport(
+        unit_name=unit_name,
+        opponent_unit_name=opponent_unit_name,
+        pilot_name=pilot_name,
+        opponent_weapon_index=opponent_weapon_index,
+        pp1_level=pp1,
+        pp3_level=pp3,
+        doom_pilot=pilot.is_doom_pilot,
+        baseline_calculation=baseline,
+        pp1_calculation=pp1_candidate,
+        pp3_calculation=pp3_candidate,
+        current_hp=current_hp,
+        maximum_hp=maximum_hp,
+        attack_type=attack_type,
+        hit_gain=hit_gain,
+        will_margin=will_margin,
+        branch=branch,
+        pp1_probe_succeeded=pp1_probe_succeeded,
+        pp1_probe_cancelled=pp1_probe_cancelled,
+        pp3_probe_succeeded=pp3_probe_succeeded,
+        pp3_probe_cancelled=pp3_probe_cancelled,
+        selected_pp_indices=tuple(selected),
+        final_activation_results=tuple(activation_results),
+        skip_reason=(
+            "native nonlethal/attackType thresholds decline"
+            if not selected and not pilot.is_doom_pilot
+            else None
+        ),
+    )

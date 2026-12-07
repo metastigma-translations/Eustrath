@@ -15,8 +15,9 @@ from typing import Any, Mapping
 try:
     from tools.ai_full_force import evaluate_native_ai_use_full_force, NativeAIFullForceReport
     from tools.ai_psychics import (
-        NativeAIAimReport, NativeAIStrengthenReport, NativeAIVetoReport,
+        NativeAIAimReport, NativeAIEludeFortifyReport, NativeAIStrengthenReport, NativeAIVetoReport,
         evaluate_native_ai_use_aim_against_unit,
+        evaluate_native_ai_use_elude_and_fortify_against_unit,
         evaluate_native_ai_use_strengthen_against_unit,
         evaluate_native_ai_use_veto_against_unit,
     )
@@ -47,6 +48,7 @@ try:
     )
     from tools.combat_calculation import (
         ArchThunderTargetSelection, select_arch_thunder_targets, area_weapon_range,
+        calculate_attack_with_weapon,
     )
     from tools.attack_area_geometry import (
         EventAreaTargetSelection, NativeAIAreaAimSelection,
@@ -81,8 +83,9 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from ai_full_force import evaluate_native_ai_use_full_force, NativeAIFullForceReport
     from ai_psychics import (
-        NativeAIAimReport, NativeAIStrengthenReport, NativeAIVetoReport,
+        NativeAIAimReport, NativeAIEludeFortifyReport, NativeAIStrengthenReport, NativeAIVetoReport,
         evaluate_native_ai_use_aim_against_unit,
+        evaluate_native_ai_use_elude_and_fortify_against_unit,
         evaluate_native_ai_use_strengthen_against_unit,
         evaluate_native_ai_use_veto_against_unit,
     )
@@ -113,6 +116,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     )
     from combat_calculation import (
         ArchThunderTargetSelection, select_arch_thunder_targets, area_weapon_range,
+        calculate_attack_with_weapon,
     )
     from attack_area_geometry import (
         EventAreaTargetSelection, NativeAIAreaAimSelection,
@@ -708,6 +712,7 @@ class NonPlayerTurnPostPPActionReport:
     turn_finished_condition_signaled: bool
     ai_use_aim_report: NativeAIAimReport | None = None
     ai_use_strengthen_report: NativeAIStrengthenReport | None = None
+    ai_use_elude_fortify_report: NativeAIEludeFortifyReport | None = None
 
 
 @dataclass(frozen=True)
@@ -5241,6 +5246,8 @@ class HeadlessScenarioRuntime:
         veto_report: NativeAIVetoReport | None = None
         aim_report: NativeAIAimReport | None = None
         strengthen_report: NativeAIStrengthenReport | None = None
+        elude_fortify_report: NativeAIEludeFortifyReport | None = None
+        elude_fortify_gate: str | None = None
         panel_requested = False
         pattern_move_requested = False
         provoking_background_requested = False
@@ -5404,6 +5411,69 @@ class HeadlessScenarioRuntime:
                     "skip_reason": strengthen_report.skip_reason,
                 })
 
+            # The outer selector invokes Elude/Fortify only when an opponent
+            # weapon slot exists and the active Unit's own attack is nonlethal,
+            # or its lethal hit chance is at/below the attackType threshold.
+            if psychics_field_grid is not None and selected.opponent_weapon_index >= 0:
+                own_attack = calculate_attack_with_weapon(
+                    self.state,
+                    active_name,
+                    opponent_name,
+                    selected.selected_weapon_index,
+                    psychics_field_grid,
+                )
+                target_hp = self.state.units[opponent_name].current_hp
+                if (
+                    isinstance(target_hp, bool)
+                    or not isinstance(target_hp, int)
+                    or target_hp < 0
+                ):
+                    raise ValueError(
+                        f"opponent Unit {opponent_name!r}.currentHP is unresolved "
+                        "for the Elude/Fortify caller gate"
+                    )
+                if own_attack.normal_damage < target_hp:
+                    elude_fortify_gate = "own_attack_nonlethal"
+                else:
+                    attack_type = active.attack_type
+                    thresholds = {3: 39, 2: 69, 1: 89}
+                    if attack_type in thresholds and own_attack.hit_chance <= thresholds[attack_type]:
+                        elude_fortify_gate = "lethal_hit_chance_gate"
+                    else:
+                        elude_fortify_gate = "lethal_attack_declined"
+                self.state.scene_events.append({
+                    "type": "unit_ai_elude_fortify_gate_evaluated",
+                    "method": "Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon:",
+                    "unit": active_name,
+                    "opponent_unit": opponent_name,
+                    "own_weapon_index": selected.selected_weapon_index,
+                    "opponent_weapon_index": selected.opponent_weapon_index,
+                    "own_attack_damage": own_attack.normal_damage,
+                    "own_attack_hit_chance": own_attack.hit_chance,
+                    "opponent_hp": target_hp,
+                    "gate": elude_fortify_gate,
+                })
+                if elude_fortify_gate in ("own_attack_nonlethal", "lethal_hit_chance_gate"):
+                    elude_fortify_report = evaluate_native_ai_use_elude_and_fortify_against_unit(
+                        self.state,
+                        active_name,
+                        opponent_name,
+                        selected.opponent_weapon_index,
+                        psychics_field_grid,
+                    )
+                    self.state.scene_events.append({
+                        "type": "unit_ai_use_elude_fortify_completed",
+                        "method": "Unit.aiUseEludeAndFortifyAgainstUnit:opponentWeapon:",
+                        "unit": active_name,
+                        "opponent_unit": opponent_name,
+                        "opponent_weapon_index": selected.opponent_weapon_index,
+                        "branch": elude_fortify_report.branch,
+                        "selected_pp_indices": list(elude_fortify_report.selected_pp_indices),
+                        "activation_results": [
+                            {"ability_index": index, "succeeded": succeeded}
+                            for index, succeeded in elude_fortify_report.final_activation_results
+                        ],
+                    })
             psychics_requested = True
             self.state.scene_events.append({
                 "type": "unit_ai_use_psychics_requested",
@@ -5417,7 +5487,8 @@ class HeadlessScenarioRuntime:
                 "veto_leaf_simulated": True,
                 "aim_leaf_simulated": aim_report is not None,
                 "strengthen_leaf_simulated": strengthen_report is not None,
-                "remaining_elude_fortify_simulated": False,
+                "elude_fortify_gate": elude_fortify_gate,
+                "elude_fortify_leaf_simulated": elude_fortify_report is not None,
             })
 
             # runNonPlayerTurn loads the showAttackPanelForAIAttack selector
@@ -5662,6 +5733,7 @@ class HeadlessScenarioRuntime:
             turn_finished_condition_signaled=stage.turn_finished_condition_signaled,
             ai_use_aim_report=aim_report,
             ai_use_strengthen_report=strengthen_report,
+            ai_use_elude_fortify_report=elude_fortify_report,
         )
 
     def execute_non_player_turn_area_then_defensive_pp_fallback(
