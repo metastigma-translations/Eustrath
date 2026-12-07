@@ -324,15 +324,12 @@ def route_native_ai_move_pattern(
         )
     first_map.index(target)
 
-    ai_mobility = (
-        0 if selection.move_pattern == 5
-        else calculate_mobility(state, active_name)
-    )
     movement_type = calculate_movement_type(state, active_name)
 
-    # This second map deliberately starts at the selected target, not at the
-    # active Unit. Map.moveUnit:toCell: later consumes these backpointers.
-    approach_map = build_mobility_map(
+    # Native code temporarily builds a target-rooted backpointer map with the
+    # fixed 0x26ac budget, then restores the original actor-rooted cellMobility
+    # array while retaining the target-rooted scratchPad/backpointers.
+    target_path_map = build_mobility_map(
         # FieldTypeGrid is not retained by the selection report, but the
         # first pass stores a cell for every map location. The field types
         # therefore travel with the selection via this explicit argument
@@ -341,9 +338,16 @@ def route_native_ai_move_pattern(
         first_map.width,
         first_map.height,
         target,
-        ai_mobility + 0x26AC,
+        0x26AC,
         movement_type,
         unit_placed=bytes(area),
+    )
+    approach_map = MobilityMap(
+        width=target_path_map.width,
+        height=target_path_map.height,
+        cell_mobility=first_map.cell_mobility,
+        backpointers=target_path_map.backpointers,
+        start=target,
     )
 
     # Map.placeAllUnits is a distinct step after the target-rooted map build.
