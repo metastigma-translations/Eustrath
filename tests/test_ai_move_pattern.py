@@ -6,6 +6,7 @@ from unittest.mock import patch
 from tools.ai_move_pattern import (
     build_native_ai_move_pattern_map,
     select_native_ai_move_pattern_target,
+    route_native_ai_move_pattern,
 )
 from tools.mobility_map import MobilityMap
 from tools.runtime_state import PilotState, Position, Region, RuntimeState, UnitState, UnitTarget
@@ -190,6 +191,52 @@ class NativeAIMovePatternSelectionTests(unittest.TestCase):
         self.assertIsNone(result.selected_position)
         self.assertIsNone(result.selected_unit_name)
         self.assertEqual(result.mobility_map.remaining_at((2, 2)), 10001)
+
+
+class NativeAIMovePatternRoutingTests(NativeAIMovePatternSelectionTests):
+    def make_selection(self, state, active, grid):
+        with (
+            patch("tools.ai_move_pattern.calculate_mobility", return_value=2),
+            patch("tools.ai_move_pattern.calculate_movement_type", return_value=0),
+        ):
+            return select_native_ai_move_pattern_target(state, grid)
+
+    def test_route_builds_target_rooted_backpointers_and_resolves_enemy_approach(self):
+        state, active, grid = self.make_state(
+            2, units=(("Target", Position(3, 3), 1),)
+        )
+        active.cell_position = Position(0, 0)
+        active.target = UnitTarget(kind="unit", unit_name="Target")
+        selection = self.make_selection(state, active, grid)
+
+        with patch("tools.ai_move_pattern.calculate_movement_type", return_value=0):
+            route = route_native_ai_move_pattern(state, selection)
+
+        self.assertEqual(route.target_position, Position(3, 3))
+        self.assertEqual(route.queue_positions, (Position(3, 3),))
+        self.assertEqual(route.selected_approach_position, Position(3, 3))
+        self.assertEqual(route.move_unit_requested_position, Position(3, 3))
+        # Map.moveUnit:toCell: excludes enemies from the final landing cell.
+        self.assertEqual(route.resolved_destination, Position(3, 2))
+        self.assertEqual(route.movement_waypoints, (Position(3, 2),))
+
+    def test_route_skips_move_unit_when_best_approach_is_actor_origin(self):
+        state, active, grid = self.make_state(
+            2, units=(("Target", Position(2, 1), 1),)
+        )
+        active.target = UnitTarget(kind="unit", unit_name="Target")
+        selection = self.make_selection(state, active, grid)
+
+        with patch("tools.ai_move_pattern.calculate_movement_type", return_value=0):
+            route = route_native_ai_move_pattern(state, selection)
+
+        self.assertEqual(route.queue_positions[:2], (
+            Position(2, 1), Position(2, 2)
+        ))
+        self.assertEqual(route.selected_approach_position, Position(2, 2))
+        self.assertIsNone(route.move_unit_requested_position)
+        self.assertIsNone(route.resolved_destination)
+        self.assertEqual(route.movement_waypoints, ())
 
 
 if __name__ == "__main__":
