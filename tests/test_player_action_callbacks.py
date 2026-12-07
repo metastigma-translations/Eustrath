@@ -17,6 +17,9 @@ from tools.player_action_callbacks import (
     execute_focused_command_use_ability,
     execute_map_ui_use_ability,
     begin_focused_area_attack_aim,
+    prepare_focused_mass_attack_aim_mode,
+    update_focused_mass_attack_aim,
+    execute_focused_command_area_attack,
     prepare_focused_player_battle_setup,
     select_focused_battle_weapon,
     execute_battle_setup_command_engage,
@@ -24,6 +27,8 @@ from tools.player_action_callbacks import (
     execute_player_maybe_do_battle,
 )
 from tools.runtime_state import (
+    AttackAreaState,
+    PilotAbility,
     PilotState,
     Position,
     RuntimeState,
@@ -455,6 +460,168 @@ class FocusedPlayerActionCallbackTests(unittest.TestCase):
                 "_DLWaitTime",
                 "-[FieldMapScreen resumeUserInteraction]",
             ),
+        )
+
+    def make_mass_attack_state(self):
+        state = RuntimeState()
+        active = UnitState(
+            name="Legnus",
+            unit_info_name="Legnus",
+            cell_position=Position(10, 10),
+            pilot_name="Player Pilot",
+            current_energy=5000,
+        )
+        resolve_unit_info(active)
+        active.ammo = tuple(-1 for _ in range(active.num_weapons or 0))
+        state.units[active.name] = active
+        state.pilots["Player Pilot"] = PilotState(
+            name="Player Pilot",
+            ability=PilotAbility(
+                offense_power=50,
+                defense_power=50,
+                accuracy=50,
+                dexterity=50,
+                agility=50,
+                wave_power=50,
+                initial_will_power=100,
+            ),
+            player_controlled=True,
+            faction=0,
+            level=10,
+            will_power=100,
+            pp_levels=(0,) * 15,
+            pp_flags=(0,) * 15,
+        )
+        state.stage.active_unit = active.name
+        state.stage.live_units[:] = [active.name]
+        state.stage.did_move = False
+        state.stage.did_attack = False
+        state.stage.did_repair = False
+        state.stage.turn_finished_condition_signaled = False
+        return state
+
+    def test_mass_attack_aim_mode_uses_map_controller_focus_and_recomputes(self):
+        state = self.make_mass_attack_state()
+
+        prepared = prepare_focused_mass_attack_aim_mode(state, Position(12, 12))
+        self.assertEqual(prepared.area_weapon_id, 4)
+        self.assertEqual(prepared.area_class_name if hasattr(prepared, "area_class_name") else prepared.attack_area.area_class_name, "BigBangAttackArea")
+        self.assertEqual(prepared.attack_area.attack_position, Position(10, 10))
+        self.assertEqual(prepared.focus_cell, Position(12, 12))
+        self.assertEqual(state.map_controller_focus_cell, Position(12, 12))
+        self.assertIs(state.map_effect_mass_attack_area, prepared.attack_area)
+        self.assertIsNone(state.stage.focus_cell)
+        self.assertIsNone(state.stage.attack_area)
+
+        moved = update_focused_mass_attack_aim(state, Position(13, 12))
+        self.assertEqual(moved.focus_cell, Position(13, 12))
+        self.assertEqual(state.map_controller_focus_cell, Position(13, 12))
+        self.assertEqual(state.map_effect_mass_attack_area.aim_point, Position(13, 12))
+        self.assertFalse(any(
+            event.get("method") == "GameStage.setFocusCell:"
+            for event in state.scene_events
+        ))
+
+    def test_mass_attack_confirmation_requires_live_selected_area_before_mutation(self):
+        state = self.make_mass_attack_state()
+        before = (
+            state.stage.active_weapon,
+            state.stage.did_attack,
+            state.stage.turn_finished_condition_signaled,
+            tuple(state.scene_events),
+        )
+        grid = FieldTypeGrid("<player-mass-attack>", 30, 30, (1,) * 900)
+        with self.assertRaisesRegex(ValueError, "prepared effectView.massAttackArea"):
+            execute_focused_command_area_attack(state, grid, {})
+        self.assertEqual(
+            (
+                state.stage.active_weapon,
+                state.stage.did_attack,
+                state.stage.turn_finished_condition_signaled,
+                tuple(state.scene_events),
+            ),
+            before,
+        )
+
+    def test_mass_attack_confirmation_rejects_arch_thunder_focus_transfer(self):
+        state = RuntimeState()
+        active = UnitState(
+            name="Tianerx",
+            unit_info_name="Tianerx Optimus",
+            cell_position=Position(10, 10),
+            pilot_name="Player Pilot",
+        )
+        resolve_unit_info(active)
+        state.units[active.name] = active
+        state.pilots["Player Pilot"] = PilotState(
+            name="Player Pilot",
+            ability=PilotAbility(),
+            player_controlled=True,
+            faction=0,
+            level=10,
+            will_power=100,
+            pp_levels=(0,) * 15,
+            pp_flags=(0,) * 15,
+        )
+        state.stage.active_unit = active.name
+        area = AttackAreaState(
+            attacker_unit_name=active.name,
+            weapon_index=5,
+            area_weapon_id=0,
+            area_class_name="CircularAttackArea",
+            attack_position=Position(10, 10),
+            aim_point=Position(11, 10),
+            reach=5,
+        )
+        state.map_effect_mass_attack_area = area
+        state.map_controller_focus_cell = area.aim_point
+        grid = FieldTypeGrid("<arch-thunder>", 30, 30, (1,) * 900)
+        before = tuple(state.scene_events)
+        with self.assertRaisesRegex(ValueError, "Arch Thunder focus-cell transfer"):
+            execute_focused_command_area_attack(state, grid, {})
+        self.assertEqual(tuple(state.scene_events), before)
+        self.assertFalse(state.stage.turn_finished_condition_signaled)
+
+    def test_mass_attack_confirmation_executes_selected_empty_area_and_signals_turn(self):
+        state = self.make_mass_attack_state()
+        prepare_focused_mass_attack_aim_mode(state, Position(25, 25))
+        grid = FieldTypeGrid("<player-mass-attack>", 30, 30, (1,) * 900)
+
+        report = execute_focused_command_area_attack(state, grid, {})
+
+        self.assertEqual(report.area_weapon_id, 4)
+        self.assertEqual(report.focus_cell, Position(25, 25))
+        self.assertEqual(report.area_turn.producer.targets, ())
+        self.assertTrue(report.area_turn.resources)
+        self.assertTrue(state.stage.did_attack)
+        self.assertIsNone(state.stage.attack_area)
+        self.assertTrue(state.stage.area_attack_resources_consumed)
+        self.assertTrue(state.stage.turn_finished_condition_signaled)
+        event = next(
+            event for event in state.scene_events
+            if event.get("type") == "player_mass_attack_results_produced"
+        )
+        self.assertEqual(event["aim_source"], "MapEffectView.massAttackArea.attackArea")
+        self.assertEqual(event["target_order"], [])
+        selectors = [
+            event["method"]
+            for event in state.scene_events
+            if event.get("type") == "native_focused_player_command_step"
+            and event.get("command") == "commandAreaAttack:"
+        ]
+        self.assertEqual(
+            selectors[-9:],
+            [
+                "-[UIButton isSelected]",
+                "-[GameStage activeUnit]",
+                "-[Unit areaWeaponId]",
+                "-[MapUiController effectView]",
+                "-[MapEffectView massAttackArea]",
+                "-[MassAttackArea attackArea]",
+                "-[GameStage setAttackArea:]",
+                "-[GameStage endUserTurn]",
+                "-[GameStage areaAttack]",
+            ],
         )
 
     def test_area_attack_first_press_only_enters_the_native_aim_state(self):
