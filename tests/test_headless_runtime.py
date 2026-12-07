@@ -3290,12 +3290,11 @@ class BattleShowSceneCompositionTests(unittest.TestCase):
         self.assertTrue(stage.turn_finished_condition_signaled)
         self.assertLess(defender.current_hp, hp_before)
 
-        finish = runtime.finish_turn_before_user_touch(
-            parse_scenario(
-                "<begin 1>\n<end 1>\n",
-                "battle-show-scene-finish-turn",
-            )
+        document = parse_scenario(
+            "<begin 1>\n<end 1>\n",
+            "battle-show-scene-finish-turn",
         )
+        finish = runtime.finish_turn_before_user_touch(document)
         self.assertIsNotNone(finish)
         assert finish is not None
         self.assertTrue(finish.completed)
@@ -3334,6 +3333,33 @@ class BattleShowSceneCompositionTests(unittest.TestCase):
         positions = [event_types.index(kind) for kind in ordered]
         self.assertEqual(positions, sorted(positions))
         self.assertEqual(pilot.pp_flags[10], 0)
+
+        runtime.signal_user_touch()
+        presentation = runtime.finish_turn_presentation(document)
+
+        self.assertIsNotNone(presentation)
+        assert presentation is not None
+        self.assertTrue(presentation.battle_screen_cleared)
+        self.assertTrue(presentation.battle_music_stop_requested)
+        self.assertTrue(presentation.event_flush.completed)
+        self.assertTrue(stage.turn_presentation_completed)
+        final_events = [event["type"] for event in runtime.state.scene_events]
+        self.assertLess(
+            final_events.index("finish_turn_waiting_for_user_touch"),
+            final_events.index("native_condition_signaled", final_events.index("finish_turn_waiting_for_user_touch") + 1),
+        )
+        self.assertLess(
+            final_events.index("native_condition_signaled", final_events.index("finish_turn_waiting_for_user_touch") + 1),
+            final_events.index("turn_result_screen_hide_requested"),
+        )
+        self.assertLess(
+            final_events.index("turn_result_screen_hide_requested"),
+            final_events.index("battle_music_stop_requested"),
+        )
+        self.assertLess(
+            final_events.index("battle_music_stop_requested"),
+            final_events.index("turn_presentation_completed"),
+        )
 
     def test_show_battle_scene_skips_player_pilot_save_for_ai_pilot(self):
         runtime, _attacker, _defender, pilot = self.make_runtime(counter_weapon=-1)
