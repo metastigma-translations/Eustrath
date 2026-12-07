@@ -56,6 +56,14 @@ def resolve_unit_info(
     unit.unit_info_name = info.model_name
     unit.model_name = info.model_name
     unit.unit_info_index = info.index
+    # Unit.initWithName: does not populate these per-scenario AI ivars.
+    # Objective-C alloc leaves their native scalar storage zeroed; later
+    # #attr directives selectively overwrite them.
+    for field_name in (
+        "attack_type", "attack_preference", "move_pattern", "repair_module",
+    ):
+        if getattr(unit, field_name) is None:
+            setattr(unit, field_name, 0)
     # Unit.initWeaponInfo: slices the global 0x40-byte WeaponInfo array by
     # UnitInfo.unitId, initializes numWeapons, then copies each +0x24 word
     # into the parallel ammo array. Preserve already-mutated ammo on repeat
