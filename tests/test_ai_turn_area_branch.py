@@ -907,6 +907,12 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
             expectation=NativeBattleExpectation(25.0),
         )
 
+        # Match the real playATurn prefix before invoking runNonPlayerTurn:
+        # active-unit recovery, Pilot turn-PP cleanup, and action-flag reset.
+        runtime.state.stage.is_resuming = False
+        turn_start = runtime.prepare_active_unit_turn()
+        self.assertEqual(turn_start.dispatch_selector, "runNonPlayerTurn")
+
         with patch(
             "tools.headless_runtime.evaluate_native_map_battle_expectation",
             return_value=map_report,
@@ -965,6 +971,7 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
         events = runtime.state.scene_events
         event_types = [event["type"] for event in events]
         expected_order = [
+            "native_turn_dispatch_requested",
             "non_player_turn_pp_prefix_completed",
             "non_player_turn_repair_gate_evaluated",
             "non_player_turn_shortest_path_requested",
