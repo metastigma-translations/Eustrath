@@ -558,7 +558,10 @@ def evaluate_native_battle_expectation_of_unit(
     scans liveUnits in order, ignores itself and non-enemies, obtains each
     enemy's counter weapon with hasMoved=NO/isCounter=YES, and scores that
     counter. It then obtains the active Unit's weapon using the caller's moved
-    flag and isCounter=NO. The active Unit.attackType combines the two scores:
+    flag and isCounter=NO. A candidate is discarded when that own weapon index
+    is negative (native branch at Thumb 0x9e28 -> 0x9e9e); an enemy's counter
+    weapon alone does not make it an eligible target. The active Unit.attackType
+    combines the two scores:
     type 0/default: own; type 1: own/3-counter; type 2: own-counter/2;
     type 3: own-counter/10. Strict greater-than preserves the first tie.
     The original position is restored on all exits, including exceptions.
@@ -624,16 +627,22 @@ def evaluate_native_battle_expectation_of_unit(
                 moved=moved,
                 is_counter=False,
             )
-            own_score = 0.0
-            if own.weapon_index >= 0:
-                own_score = attack_expectation_with_weapon(
-                    state,
-                    unit_name,
-                    other_name,
-                    own.weapon_index,
-                    field_grid,
-                    is_counter=False,
-                ).score
+            # Native Map.battleExpectationOfUnit branches out at Thumb
+            # 0x9e28 when Unit.weaponForAttackAgainst: returns a negative
+            # index for the active Unit. The opposing counter selection is
+            # diagnostic input only; it cannot make an otherwise unattainable
+            # enemy a selected target.
+            if own.weapon_index < 0:
+                continue
+
+            own_score = attack_expectation_with_weapon(
+                state,
+                unit_name,
+                other_name,
+                own.weapon_index,
+                field_grid,
+                is_counter=False,
+            ).score
 
             if attack_type == 3:
                 score = own_score - counter_score / 10.0
