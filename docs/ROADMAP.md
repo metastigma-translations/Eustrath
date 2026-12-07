@@ -502,3 +502,11 @@ At this earlier player-attack checkpoint, the remaining blockers were selected `
   prove the kills themselves; it begins at the post-kill collection state.
   Dialogue/visual playback and Stage02 loading remain external. This is not a
   complete Stage01 mission replay and does not increase weighted progress.
+
+
+### 2026-12-07 checkpoint — NPC opponentUnit reset and original post-kill response
+
+- [x] Restore the native entry write in GameStage.runNonPlayerTurn: ARMv7 IMP 0x1dc21 directly stores nil to opponentUnit (GameStage ivar offset 0x78) at 0x1dc46 before all repair/area/Map/PP decisions. The one-call headless composer performs the same reset before any early return and records the write in its replay trace.
+- [x] Remove stale-Battle rejection from the processProvoking and enterBattle adapters. Native processProvoking does not inspect/clear GameStage.battle; native enterBattle allocates a new Battle and overwrites that property. Add a regression for the old-object/new-object transition.
+- [x] Extend the opt-in original Stage01 combat test through the first post-Swordsman-kill NPC response. Defender takes the targetless MovePattern path, has no opponent after the entry reset, emits no new provoking request, and finishes its turn.
+- Boundary: this verifies one post-kill NPC response only. Remaining enemy turns, further player decisions/combat, later Stage01 sections, and a verified mission win/loss are still open. No weighted progress increase is claimed for this state-consistency fix.
