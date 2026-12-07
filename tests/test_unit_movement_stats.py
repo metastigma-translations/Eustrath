@@ -107,13 +107,16 @@ class UnitMovementStatsTests(unittest.TestCase):
         self.assertEqual(unit.attack_preference, 0)
         self.assertEqual(unit.move_pattern, 0)
         self.assertEqual(unit.repair_module, 0)
+        self.assertEqual(unit.min_hp, 0)
 
-        # Script #attr overrides survive later native UnitInfo resolution.
+        # Scenario #attr overrides survive later native UnitInfo resolution.
+        unit.min_hp = 25
         unit.attack_type = 3
         unit.attack_preference = 2
         unit.move_pattern = 4
         unit.repair_module = 7
         resolve_unit_info(unit)
+        self.assertEqual(unit.min_hp, 25)
         self.assertEqual(unit.attack_type, 3)
         self.assertEqual(unit.attack_preference, 2)
         self.assertEqual(unit.move_pattern, 4)
