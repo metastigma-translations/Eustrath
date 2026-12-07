@@ -2,7 +2,7 @@
 
 ## Scope and evidence
 
-This note continues the explicitly resolved `FocusedMapUiController` player-turn path after `showDefaultMenu`. It records the actual ARMv7 Objective-C callback boundaries and distinguishes menu/aim preparation from gameplay mutation. The source executable is the supplied `Eustrath HD` Mach-O (ARMv7), SHA-256:
+This note continues the explicitly resolved `FocusedMapUiController` player-turn path after `showDefaultMenu`. It records the actual ARMv7 Objective-C callback boundaries and distinguishes menu/aim preparation from gameplay mutation. The separate `OpenMapUiController` tap/state/action path is documented in [OPEN_MAP_UI_ANALYSIS.md](OPEN_MAP_UI_ANALYSIS.md); do not conflate the two controller families. The source executable is the supplied `Eustrath HD` Mach-O (ARMv7), SHA-256:
 
 `495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148`.
 
