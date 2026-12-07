@@ -650,6 +650,7 @@ def run_npc_single_target_battle_replay() -> tuple[str, RuntimeState]:
 
     opponent = runtime._unit("Inishiard")
     opponent.cell_position = Position(11, 10)
+    opponent.attack_type = 1
     resolve_unit_info(opponent)
     opponent.current_hp = 100000
     opponent.current_energy = 1000
