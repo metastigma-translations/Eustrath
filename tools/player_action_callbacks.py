@@ -1610,9 +1610,6 @@ def prepare_focused_player_battle_setup(
         raise ValueError("BattleSetupController requires both Unit cellPositions")
     if type(state.stage.did_move) is not bool:
         raise ValueError("GameStage.didMove must be resolved before selectWeapons")
-    if state.stage.battle is not None:
-        raise ValueError("BattleSetupController cannot replace an existing Battle")
-
     active_pilot_name = active.pilot_name
     if not isinstance(active_pilot_name, str) or active_pilot_name not in state.pilots:
         raise ValueError("active Unit must have a resolved Pilot for BattleSetupController")
@@ -1842,8 +1839,6 @@ def execute_battle_setup_command_engage(
         raise ValueError("field_grid must be the original FieldTypeGrid")
     setup = _latest_player_battle_setup(state)
     active_name, _active = _active_unit(state)
-    if state.stage.battle is not None:
-        raise ValueError("commandEngage cannot start when a Battle already exists")
     if any(
         event.get("type") == "native_player_battle_engage_scheduled"
         and event.get("active_unit") == active_name
@@ -2032,9 +2027,6 @@ def execute_battle_setup_engage_battle(
         or scheduled.get("enemy_unit") != state.stage.opponent_unit
     ):
         raise ValueError("engageBattle schedule no longer matches active/opponent Unit")
-    if state.stage.battle is not None:
-        raise ValueError("engageBattle cannot replace an existing Battle")
-
     selectors = (
         "-[BattleSetupController finishBattleSetup]",
         "-[BattleSetupController unloadViews]",
@@ -2085,8 +2077,6 @@ def execute_player_maybe_do_battle(state: RuntimeState) -> PlayerMaybeDoBattleRe
         raise ValueError("maybeDoBattle has no preceding engageBattle callback")
     if scheduled.get("maybe_do_battle_executed") is True:
         raise ValueError("maybeDoBattle callback was already executed")
-    if state.stage.battle is not None:
-        raise ValueError("maybeDoBattle must run before finishedProvoking creates Battle")
 
     active_name, _active = _active_unit(state)
     opponent_name = state.stage.opponent_unit
