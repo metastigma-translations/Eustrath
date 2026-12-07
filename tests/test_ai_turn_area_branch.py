@@ -17,6 +17,7 @@ from tools.runtime_state import Position, Region
 from tools.unit_movement_stats import calculate_max_hp, resolve_unit_info
 from tools.pilot_info import resolve_pilot_info
 from tools.validate_maps import FieldTypeGrid
+from tools.scenario_parser import parse_scenario
 
 
 class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
@@ -992,6 +993,104 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
         self.assertEqual(background["selector"], "processProvoking")
         self.assertFalse(background["provoking_thread_simulated"])
 
+        # Continue from maybeDoBattle through the already reconstructed worker
+        # and main-thread callback handoff, then the ordinary battle/turn tail.
+        active_pilot = runtime.state.pilots[attacker.pilot_name]
+        active_pilot.faction = 0
+        active_pilot.player_controlled = False
+        active_pilot.will_power = 130
+        active_pilot.will_power_change = 0
+        attacker.action_gauge = 10000.0
+        attacker.current_energy = 5000
+        ammo = list(attacker.ammo)
+        ammo[0] = 8
+        attacker.ammo = tuple(ammo)
+
+        opponent_pilot = runtime._pilot("Luke")
+        resolve_pilot_info(opponent_pilot)
+        opponent_pilot.unit_name = enemy.name
+        opponent_pilot.faction = 1
+        opponent_pilot.level = 8
+        opponent_pilot.experience = 700
+        opponent_pilot.will_power = 91
+        opponent_pilot.will_power_change = 0
+        enemy.pilot_name = opponent_pilot.name
+
+        document = parse_scenario(
+            "<begin 1>\n<end 1>\n",
+            "non-player-turn-to-battle-lifecycle",
+        )
+        worker = runtime.process_provoking(document)
+        self.assertTrue(worker.completed)
+        self.assertTrue(worker.main_thread_callback_requested)
+        self.assertEqual(worker.matched_event_lines, ())
+
+        battle_handoff = runtime.continue_after_finished_provoking(
+            worker,
+            grid,
+            primary_hit_die_roll=0,
+            primary_critical_die_roll=99,
+        )
+        self.assertEqual(
+            battle_handoff.finished_provoking.dispatch_selector,
+            "enterBattle",
+        )
+        self.assertIsNotNone(battle_handoff.battle_scene)
+        self.assertTrue(battle_handoff.awaiting_battle_scene_finish)
+        battle = runtime.state.stage.battle
+        self.assertIsNotNone(battle)
+        self.assertEqual(battle.attack_unit, attacker.name)
+        self.assertEqual(battle.opponent_unit, enemy.name)
+        self.assertEqual(battle.attack_weapon, 0)
+        self.assertEqual(battle.counter_weapon, -1)
+        self.assertTrue(battle.primary_weapon_resources_consumed)
+        self.assertFalse(battle.counter_weapon_resources_consumed)
+
+        battle_callback = runtime.finish_battle_scene()
+        self.assertTrue(battle_callback.turn_finished_condition_signaled)
+        self.assertTrue(runtime.state.stage.did_attack)
+        self.assertTrue(runtime.state.stage.turn_finished_condition_signaled)
+        self.assertLess(enemy.current_hp, 100000)
+
+        finish = runtime.finish_turn_before_user_touch(document)
+        self.assertIsNotNone(finish)
+        self.assertTrue(finish.completed)
+        self.assertTrue(finish.awaiting_user_touch)
+        self.assertEqual(finish.combat.branch.dispatch_selector, "finishBattle")
+        self.assertTrue(runtime.state.stage.turn_results_shown)
+
+        runtime.signal_user_touch()
+        presentation = runtime.finish_turn_presentation(document)
+        self.assertIsNotNone(presentation)
+        self.assertTrue(presentation.battle_screen_cleared)
+        self.assertTrue(presentation.battle_music_stop_requested)
+        self.assertTrue(presentation.event_flush.completed)
+        self.assertTrue(runtime.state.stage.turn_presentation_completed)
+
+        lifecycle_types = [event["type"] for event in runtime.state.scene_events]
+        ordered_lifecycle = [
+            "native_background_selector_requested",
+            "provoked_events_collected",
+            "provoking_scene_events_flushed",
+            "native_main_thread_selector_requested",
+            "battle_initialized",
+            "battle_show_battle_scene_started",
+            "battle_primary_attack_result_built",
+            "battle_primary_weapon_resources_consumed",
+            "battle_animation_requested",
+            "native_condition_signaled",
+            "finish_battle_completed_from_finish_turn",
+            "finish_turn_unit_accounting_applied",
+            "turn_results_screen_show_requested",
+            "finish_turn_waiting_for_user_touch",
+            "turn_result_screen_hide_requested",
+            "battle_music_stop_requested",
+            "turn_presentation_completed",
+        ]
+        ordered_positions = [
+            lifecycle_types.index(kind) for kind in ordered_lifecycle
+        ]
+        self.assertEqual(ordered_positions, sorted(ordered_positions))
 
 
 if __name__ == "__main__":
