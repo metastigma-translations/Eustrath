@@ -559,3 +559,10 @@ This continuation exposed the missing entry write in the composer: ARMv7 GameSta
 On the original Stage01 inputs, the first post-kill NPC is Defender. Its native Map scorer selects no Battle opponent, the post-PP path runs the targetless MovePattern branch, maybeDoBattle signals turnFinishedCondition, and final turn presentation completes. The replay asserts that no processProvoking request is emitted for this targetless turn. The previous GameStage.battle object remains present through this turn; this is correct: processProvoking does not inspect or clear it, while the subsequent native enterBattle allocates and stores a fresh Battle when a selected opponent is actually reached.
 
 This original-data replay is still a limited continuation: it covers the first player Battle / Swordsman kill and one following Defender turn. It does not simulate the remaining Stage01 NPC turns, further player combat or a complete mission outcome. It is a single deterministic input pass, not a claim that all original game RNG has been reproduced.
+
+
+## Player Battle reuse regression — retained GameStage.battle pointer
+
+tests/test_player_action_callbacks.py adds test_player_attack_callbacks_replace_previous_finished_battle. It seeds a previous BattleState, then executes the ordinary player callback chain. BattleSetup, commandEngage, engageBattle, maybeDoBattle and processProvoking all leave the previous object in GameStage.battle. The finishedProvoking / enterBattle continuation then replaces it with a new BattleState for the current player-selected opponent, after which battleSceneFinished completes.
+
+This test captures the native lifetime boundary. It is not a new original Stage01 combat replay and uses the existing Tianerx Optimus callback fixture. The original Stage01 combat replay remains separately limited to the first Huben/Swordsman Battle and one subsequent Defender NPC response.
