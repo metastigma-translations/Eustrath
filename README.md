@@ -45,6 +45,10 @@ The ordinary scripted `#attack` command is connected through `execute_section()`
 `GameStage.findNextActiveUnit` scheduling, active-Unit finish-turn accounting, pending Will presentation state and the final event flush are reconstructed as headless state transitions. Real `NSCondition` waits, a real time source, player/AI callbacks, rendered UI/audio, and visual effects are not simulated. The project is not yet a playable mission.
 Against the supplied Stage01 opening section, the setup pass processes all 37 commands: 2 joins, 8 mounts, 10 sets, 8 appearances, 1 ignition request, 6 event registrations, and 2 chat markers. All 8 units resolve to native UnitInfo records, including the four Scout instances, and all mounted pilots resolve to PilotInfo records with base abilities and PP progression. It leaves 8 live/map units, no off-stage units, and 6 event descriptors. This is a deterministic setup-state pass, not a playable mission.
 
+### Initial desktop slice
+
+A first Windows/Linux map-and-movement window is available in `tools/desktop_prototype.py`. It loads the original Stage01 scenario and field map, draws starting Units, previews native mobility reachability, and sends a selected destination through the existing player movement callback. See [docs/DESKTOP_PROTOTYPE.md](docs/DESKTOP_PROTOTYPE.md) for setup and current limitations.
+
 ## Run locally
 
 Python 3.10+ is required. No third-party Python packages are needed.
@@ -57,6 +61,7 @@ python tools/analyze_scenarios.py path/to/decoded
 python tools/parse_scenarios.py path/to/decoded --strict
 python tools/inspect_semantics.py path/to/decoded --strict
 python tools/run_headless.py path/to/decoded/Stage01.txt --section 1 --maps path/to/maps
+python -m tools.desktop_prototype --scenario path/to/Stage01.isn --map path/to/Stage01.fd
 ```
 
 The headless CLI accepts decoded UTF-8 scenario text. Its JSON summary omits dialogue and command payloads.
@@ -79,4 +84,4 @@ The headless CLI accepts decoded UTF-8 scenario text. Its JSON summary omits dia
 5. Windows/Linux renderer and input/audio adapters.
 6. Android platform adapter reusing the same core.
 
-See `docs/PROJECT_STATUS.md`, `docs/SOURCE_MATERIALS.md`, `docs/PORTABILITY_AUDIT.md`, `docs/SCENARIO_FORMAT.md`, `docs/SCRIPT_SEMANTICS.md`, `docs/HEADLESS_RUNTIME.md`, and `docs/ROADMAP.md`.
+See `docs/DESKTOP_PROTOTYPE.md`, `docs/PROJECT_STATUS.md`, `docs/SOURCE_MATERIALS.md`, `docs/PORTABILITY_AUDIT.md`, `docs/SCENARIO_FORMAT.md`, `docs/SCRIPT_SEMANTICS.md`, `docs/HEADLESS_RUNTIME.md`, and `docs/ROADMAP.md`.

@@ -128,6 +128,7 @@ The project-wide progress calculation and persistent handoff instructions live i
 
 ## Stage 3 — desktop prototype
 
+- [x] Add the first Tk desktop vertical slice: load original Stage01 inputs, render the terrain/Unit map, select the active player Unit, preview native mobility, issue one native movement, and finish that player's turn.
 - [ ] Choose rendering and audio backends based on recovered requirements.
 - [ ] Add keyboard, mouse, and controller input.
 - [ ] Render maps, units, menus, dialogue, and battle effects.

@@ -2,7 +2,7 @@
 
 **Status snapshot:** 2026-12-07  
 **Overall port completion:** **37.2% (weighted estimate; 37% rounded)**  
-**Current development target:** headless game-core reconstruction, before the Windows/Linux desktop prototype  
+**Current development target:** first Windows/Linux map-and-movement desktop slice, alongside headless-core completion  
 **Canonical roadmap:** [ROADMAP.md](ROADMAP.md)  
 **Runtime evidence and limitations:** [HEADLESS_RUNTIME.md](HEADLESS_RUNTIME.md)  
 **Player-turn UI and command callback evidence:** [PLAYER_TURN_HANDOFF.md](PLAYER_TURN_HANDOFF.md), [FOCUSED_MAP_UI_STATE.md](FOCUSED_MAP_UI_STATE.md), [PLAYER_ACTION_COMMANDS.md](PLAYER_ACTION_COMMANDS.md)
@@ -21,9 +21,9 @@ The overall percentage measures progress toward a portable, playable game on the
 | 0 | Preserve and characterize original evidence | 5% | 86% | 4.3 points |
 | 1 | Formalize data formats and portable schemas | 10% | 75% | 7.5 points |
 | 2 | Reconstruct the headless game core | 40% | 63.60% | 25.44 points |
-| 3 | Windows/Linux desktop prototype | 30% | 0% | 0 points |
+| 3 | Windows/Linux desktop prototype | 30% | 1% | 0.30 points |
 | 4 | Android platform port | 15% | 0% | 0 points |
-| **Total** | | **100%** | | **37.24 → 37.2 → 37%** |
+| **Total** | | **100%** | | **37.54 → 37.5 → 38%** |
 
 Formula: sum(`stage weight × stage completion`). Round the final result to the nearest whole percentage point. Keep the stage weights fixed unless the project scope itself is deliberately revised; record any such change here and explain it.
 
@@ -45,6 +45,8 @@ The Stage 2 estimate uses these functional work areas:
 These are explicit engineering estimates, not measured percentages emitted by the software. Raise them only when behavior is implemented and supported by original-binary evidence, focused tests, and integrated scenario validation. Do not count a parser or helper as a finished subsystem when its native caller, required branches, or end-to-end integration are still missing.
 
 ### Progress change record
+
+- **2026-12-07 — initial Windows/Linux desktop map-and-movement slice added.** Added `tools/desktop_prototype.py` and `docs/DESKTOP_PROTOTYPE.md`. The app takes the original encrypted Stage01 scenario and original `.fd` map as external inputs, executes the opening section, selects the first player-controlled Unit through the runtime scheduler, renders the 30×30 terrain grid and Unit markers, displays Unit/Pilot/HP/EN state, highlights the existing mobility map, and calls the existing player `commandMove` and move-only finish-turn/presentation callbacks. Terrain uses a temporary readable palette because the supplied data archive lacks the referenced art payloads. Added parser/palette tests and an opt-in original-archive integration test that checks Huben's first native move to (11,16). Local static validation: **3 tests passed, one original-archive integration test skipped** because this container's checked-out snapshot predates the new player callback modules; `py_compile` passed. Public CI validation is pending. Stage 3 is conservatively scored at **1%** for the initial desktop shell only; AI phase, battle UI, dialogue/menus, art/audio, save/load, packaging, and actual Windows/Linux GUI validation remain open. The complete Stage01 mission integration area remains 0%. Weighted project estimate: **37.54% → 37.5%**.
 
 - **2026-12-07 — deterministic replay infrastructure added; no weighted score change.** Added `tools/deterministic_replay.py` with versioned JSONL records, canonical full-state SHA-256 snapshots, explicit callback inputs/results, per-step `scene_events` deltas and fail-closed exception records. Added `tests/test_deterministic_replay.py`, which runs a compact Stage01-shaped destroyed-enemy / timer-event fixture twice and requires byte-identical logs and identical final state hashes. The fixture is synthetic; it does not load the original encrypted `Stage01.isn`. The recorder does not synthesize RNG, schedule threads, render UI or claim full mission replay; the early-mission integration work area remains 0%. CI on code/test HEAD [#47823888473](https://github.com/metastigma-translations/Eustrath/actions/runs/47823888473) passed **733 tests** with one expected external-archive skip and `python -m compileall -q tools tests`. Project progress remains **37.2% overall / Stage 2 63.60%**.
 
