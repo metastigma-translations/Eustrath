@@ -472,7 +472,8 @@ class AreaAttackRuntimeTests(unittest.TestCase):
 
         runtime.state.stage.active_unit = attacker.name
         runtime.state.stage.active_weapon = 5
-        runtime.state.stage.focus_cell = Position(1, 1)
+        runtime.state.field_screen_focus_cell = Position(1, 1)
+        runtime.state.map_controller_focus_cell = Position(1, 1)
         runtime.state.stage.live_units[:] = [
             attacker.name, first.name, second.name
         ]
@@ -548,7 +549,8 @@ class AreaAttackRuntimeTests(unittest.TestCase):
                 grid, {target.name: (99, None)}
             )
         self.assertEqual(runtime.state.stage.area_attack_results, [])
-        runtime.state.stage.focus_cell = Position(1, 1)
+        runtime.state.field_screen_focus_cell = Position(1, 1)
+        runtime.state.map_controller_focus_cell = Position(1, 1)
         runtime.state.stage.active_weapon = 4
         with self.assertRaisesRegex(ValueError, "activeWeapon"):
             runtime.produce_arch_thunder_attack_results(
@@ -579,7 +581,8 @@ class AreaAttackRuntimeTests(unittest.TestCase):
         target_pilot.unit_name = target.name
         runtime.state.stage.active_unit = attacker.name
         runtime.state.stage.active_weapon = 5
-        runtime.state.stage.focus_cell = Position(1, 1)
+        runtime.state.field_screen_focus_cell = Position(1, 1)
+        runtime.state.map_controller_focus_cell = Position(1, 1)
         runtime.state.stage.live_units[:] = [attacker.name, target.name]
         grid = FieldTypeGrid(
             path="<arch-thunder-test>",
@@ -616,7 +619,8 @@ class AreaAttackRuntimeTests(unittest.TestCase):
 
         stage = runtime.state.stage
         stage.active_unit = attacker.name
-        stage.focus_cell = Position(1, 1)
+        runtime.state.field_screen_focus_cell = Position(1, 1)
+        runtime.state.map_controller_focus_cell = Position(1, 1)
         stage.live_units[:] = [attacker.name]
         stage.active_weapon = None
         stage.did_attack = False
