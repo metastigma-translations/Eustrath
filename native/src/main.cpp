@@ -2,6 +2,7 @@
 #include "eustrath/scenario.hpp"
 
 #include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
 
 #include <algorithm>
 #include <cmath>
@@ -204,7 +205,6 @@ int runApplication(
                 case SDL_EVENT_KEY_DOWN:
                     switch (event.key.key) {
                         case SDLK_ESCAPE: running = false; break;
-                        case SDLK_PLUS:
                         case SDLK_EQUALS:
                         case SDLK_KP_PLUS:
                             view.zoom = std::min(8.0F, view.zoom * 1.15F);
