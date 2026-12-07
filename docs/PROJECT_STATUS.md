@@ -1,10 +1,11 @@
 # Eustrath — project status and cross-chat handoff
 
-**Status snapshot:** 2026-12-06  
+**Status snapshot:** 2026-12-07  
 **Overall port completion:** **36.3% (weighted estimate; 36% rounded)**  
 **Current development target:** headless game-core reconstruction, before the Windows/Linux desktop prototype  
 **Canonical roadmap:** [ROADMAP.md](ROADMAP.md)  
-**Runtime evidence and limitations:** [HEADLESS_RUNTIME.md](HEADLESS_RUNTIME.md)
+**Runtime evidence and limitations:** [HEADLESS_RUNTIME.md](HEADLESS_RUNTIME.md)  
+**Player-turn UI and command callback evidence:** [PLAYER_TURN_HANDOFF.md](PLAYER_TURN_HANDOFF.md), [FOCUSED_MAP_UI_STATE.md](FOCUSED_MAP_UI_STATE.md), [PLAYER_ACTION_COMMANDS.md](PLAYER_ACTION_COMMANDS.md)
 **Original source archives and executable:** [SOURCE_MATERIALS.md](SOURCE_MATERIALS.md) — files already supplied by the user; retrieve from the Library instead of requesting another upload.
 
 ## Persistent source-file handoff
@@ -552,3 +553,12 @@ The default menu branch is composed through its next state setup: if the first U
 Added the two Unit-selection/state branches and 10 focused regressions. Local full suite with `EUSTRATH_ORIGINAL_ARCHIVE_ROOT` set: **702 tests passed, zero skipped**, including the original Stage01 source-backed regression; `python -m compileall -q tools tests` passed. Public CI has no access to the private archive and is expected to skip that one opt-in test. Original `.isn` and `.fd` files remain outside Git.
 
 Weighted project completion remains **36.3% overall (36% rounded)**: Stage 0 **86%**, Stage 1 **75%**, Stage 2 **61.3%**, Stage 3 **0%**, Stage 4 **0%**. Combat/AI/full-turn remains **27%**. This is a more complete UI-state trace, not player command execution or a mission milestone.
+
+
+## 2026-12-07 — focused player button callbacks reverse-engineered
+
+Recovered the native Thumb callback bodies in the supplied ARMv7 Mach-O for `FocusedMapUiController.commandMove` (`0x47410`), `commandAttack` (`0x462e4`), `commandRepair` (`0x46208`), `commandUseAbility` (`0x46274`), `commandAreaAttack:` (`0x460e4`), and `MapUiController.useAbility:` (`0x453c0`). The results are documented in [PLAYER_ACTION_COMMANDS.md](PLAYER_ACTION_COMMANDS.md) and linked from the roadmap.
+
+The callback boundaries are materially different: move performs a native reachability check and calls logical map movement; attack assigns the focused opponent and opens the attack panel without constructing a Battle; repair ends user interaction, applies `GameStage.repairUnit:` and signals the turn; `commandUseAbility` only opens the active Pilot's panel, while `MapUiController.useAbility:` later calls `Pilot.activatePP:`; area attack has a two-stage button/aim/confirmation flow. The selected player area (`effectView.massAttackArea`) must not be replaced with the existing AI nil-target aim search, and the Arch Thunder focus-cell handoff still needs proof.
+
+This is binary research and documentation, not implementation of the player button adapters. No new code tests were run or are claimed for this documentation-only checkpoint. Existing project progress remains **36.3% overall**, Stage 2 **61.3%**, with its existing Combat/AI/full-turn sub-estimate at **27%**. The original executable and game data remain outside Git.
