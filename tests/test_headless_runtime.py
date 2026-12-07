@@ -3015,7 +3015,7 @@ class ProvokingBattleHandoffTests(unittest.TestCase):
         self.assertEqual(worker.matched_event_lines, (17,))
         self.assertTrue(worker.main_thread_callback_requested)
         self.assertIn("sys_battledisagreed", runtime.state.flags)
-        self.assertIn(event, runtime.state.stage.event_set)
+        self.assertNotIn(event, runtime.state.stage.event_set)
         self.assertEqual(runtime.state.stage.scene_event_queue, [])
 
         finished = runtime.finished_provoking(worker)
