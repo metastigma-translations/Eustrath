@@ -53,7 +53,7 @@ void testFieldMap() {
 void testScenarioSectionOne() {
     const std::string script =
         "<begin header>\n#stage: sample\n<end header>\n"
-        "<begin 1>\n; #ignored\n#unit: UnitA\nSpeaker: dialogue\n<end 1>\n"
+        "<begin 1> ; native event annotation\n; #ignored\n#unit: UnitA\nSpeaker: dialogue\n<end 1>\n"
         "<begin 2>\n#move: UnitA\n<end 2>\n";
     const auto report = eustrath::inspectScenarioStructure(script);
     require(report.sectionCount == 3, "scenario section count is wrong");

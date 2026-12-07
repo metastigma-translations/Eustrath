@@ -10,9 +10,10 @@
 namespace eustrath { namespace {
 std::string trim(const std::string& v){auto a=v.find_first_not_of(" \t\r\n");if(a==std::string::npos)return {};auto b=v.find_last_not_of(" \t\r\n");return v.substr(a,b-a+1);}
 std::string lower(std::string v){std::transform(v.begin(),v.end(),v.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});return v;}
-bool marker(const std::string& line,const char* name,std::string& label){
+bool marker(const std::string& source,const char* name,std::string& label){
+ auto line=source;auto comment=line.find(';');if(comment!=std::string::npos)line=trim(line.substr(0,comment));
  std::string p=std::string("<")+name;if(line.size()<=p.size()||line.compare(0,p.size(),p)!=0)return false;
- if(line[p.size()]!=' '&&line[p.size()]!='\t')return false;if(line.back()!='>')return false;
+ if(line[p.size()]!=' '&&line[p.size()]!='\\t')return false;if(line.back()!='>')return false;
  label=trim(line.substr(p.size(),line.size()-p.size()-1));return !label.empty();
 }
 }

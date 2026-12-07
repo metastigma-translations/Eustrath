@@ -22,7 +22,7 @@ On Linux the executable is named `Eustrath`:
 
     ./Eustrath --scenario /path/to/Stage01.isn --map /path/to/Stage01.fd
 
-The native core decrypts `.isn` data with the recovered DES key and original block/tail behavior, checks the scenario section structure and requires a complete section `1`, then parses the `.fd` grid. Plain UTF-8 scenario text is also accepted for development.
+The native core decrypts `.isn` data with the recovered DES key and original block/tail behavior, checks balanced scenario section markers (including their observed trailing semicolon annotations) and requires a complete section `1`, then parses the `.fd` grid. Plain UTF-8 scenario text is also accepted for development.
 
 ## What this milestone does
 
