@@ -35,6 +35,7 @@ class NativeAIMovePatternSelection:
     selected_unit_name: str | None
     selection_score: int | None
     mobility_map: MobilityMap
+    field_types: tuple[int, ...]
 
     @property
     def selected(self) -> bool:
@@ -265,6 +266,7 @@ def select_native_ai_move_pattern_target(
         selected_unit_name=selected_unit_name,
         selection_score=score,
         mobility_map=mobility_map,
+        field_types=tuple(field_grid.field_types),
     )
 
 
@@ -286,19 +288,22 @@ def route_native_ai_move_pattern(
     state: RuntimeState,
     selection: NativeAIMovePatternSelection,
 ) -> NativeAIMovePatternRoute:
-    """Reconstruct placeAllUnits -> PointQueue -> Map.moveUnit:toCell:.
+    """Reconstruct the second, target-rooted phase of Map.moveAsMovePattern:.
 
-    ARMv7 recheck of Map.moveAsMovePattern: (0xabed):
-    * placeAllUnits marks Map.unitList cells; the active origin is then cleared.
-    * PointQueue is FIFO. The origin is seeded; each popped point examines
-      right, down, left, up. Only occupied neighbours with cellMobility > 10000
-      are queued; their unitPlaced byte is cleared at enqueue time.
-    * Each popped free/visited point competes as an approach point. Prefer
-      greater cellMobility; on a tie prefer the smaller
-      abs(abs(dx) - abs(dy)) relative to the selected target. A complete tie
-      keeps the first queue point.
-    * Map.moveUnit:toCell: receives that point. It places only enemies for
-      empty-cell resolution, then follows the existing backpointer grid.
+    ARMv7 order:
+    1. Build a fresh mobility/backpointer map rooted at the selected target,
+       using Unit.aiMobility + 0x26ac and Unit.movementType.
+    2. Call Map.placeAllUnits, then clear the selected target's unitPlaced byte.
+    3. Seed PointQueue with the target. FIFO expansion checks right/down/left/up;
+       it enqueues only occupied neighbours whose target-rooted cellMobility is
+       strictly greater than 0x2710, clearing unitPlaced as each is enqueued.
+    4. Every popped cell with unitPlaced == 0 competes by descending
+       cellMobility. Equal mobility is resolved by the smaller
+       abs(abs(dx) - abs(dy)) relative to the active Unit's original cell.
+       Strict comparisons retain the first full tie.
+    5. The selected point is passed to Map.moveUnit:toCell:. That method uses
+       placeEnemiesOfUnit: / emptyCellNearCell: and the retained scratchPad
+       backpointers to resolve the final empty destination and movement path.
     """
     if not isinstance(state, RuntimeState):
         raise ValueError("state must be a RuntimeState")
@@ -311,15 +316,37 @@ def route_native_ai_move_pattern(
     if active is None or active.cell_position != selection.origin:
         raise ValueError("active Unit position changed after target selection")
     target = selection.selected_position
-    mobility = selection.mobility_map
-    area = mobility.width * mobility.height
+    first_map = selection.mobility_map
+    area = first_map.width * first_map.height
     if target is None:
         return NativeAIMovePatternRoute(
             active_name, selection.origin, bytes(area), (), None, None, None, ()
         )
-    mobility.index(target)
+    first_map.index(target)
 
-    # Map.clearUnitPlacement + Map.placeAllUnits, preserving Map.unitList order.
+    ai_mobility = (
+        0 if selection.move_pattern == 5
+        else calculate_mobility(state, active_name)
+    )
+    movement_type = calculate_movement_type(state, active_name)
+
+    # This second map deliberately starts at the selected target, not at the
+    # active Unit. Map.moveUnit:toCell: later consumes these backpointers.
+    approach_map = build_mobility_map(
+        # FieldTypeGrid is not retained by the selection report, but the
+        # first pass stores a cell for every map location. The field types
+        # therefore travel with the selection via this explicit argument
+        # attached below by select_native_ai_move_pattern_target.
+        selection.field_types,
+        first_map.width,
+        first_map.height,
+        target,
+        ai_mobility + 0x26AC,
+        movement_type,
+        unit_placed=bytes(area),
+    )
+
+    # Map.placeAllUnits is a distinct step after the target-rooted map build.
     mapped_positions: list[Position] = []
     for mapped_name in state.stage.map_units:
         if not isinstance(mapped_name, str) or not mapped_name:
@@ -329,12 +356,12 @@ def route_native_ai_move_pattern(
             raise ValueError(f"Map.unitList Unit {mapped_name!r} has no resolved cellPosition")
         mapped_positions.append(mapped.cell_position)
     placed = bytearray(build_unit_placement_grid(
-        mobility.width, mobility.height, mapped_positions
+        approach_map.width, approach_map.height, mapped_positions
     ))
-    placed[mobility.index(selection.origin)] = 0
+    placed[approach_map.index(target)] = 0
 
     # PointQueue.addPoint: is tail insertion; removePoint pops the head.
-    queue: deque[Position] = deque((selection.origin,))
+    queue: deque[Position] = deque((target,))
     queue_positions: list[Position] = []
     best_position: Position | None = None
     best_remaining = 0
@@ -344,12 +371,12 @@ def route_native_ai_move_pattern(
     while queue:
         current = queue.popleft()
         queue_positions.append(current)
-        current_index = mobility.index(current)
-        current_remaining = mobility.cell_mobility[current_index]
+        current_index = approach_map.index(current)
+        current_remaining = approach_map.cell_mobility[current_index]
 
         if placed[current_index] == 0:
-            dx = abs(current.x - target.x)
-            dy = abs(current.y - target.y)
+            dx = abs(current.x - selection.origin.x)
+            dy = abs(current.y - selection.origin.y)
             axis_delta = abs(dx - dy)
             if (
                 current_remaining > best_remaining
@@ -364,10 +391,10 @@ def route_native_ai_move_pattern(
 
         for dx, dy in directions:
             x, y = current.x + dx, current.y + dy
-            if not (0 <= x < mobility.width and 0 <= y < mobility.height):
+            if not (0 <= x < approach_map.width and 0 <= y < approach_map.height):
                 continue
-            index = y * mobility.width + x
-            if mobility.cell_mobility[index] <= 10000 or placed[index] == 0:
+            index = y * approach_map.width + x
+            if approach_map.cell_mobility[index] <= 0x2710 or placed[index] == 0:
                 continue
             queue.append(Position(x, y))
             placed[index] = 0
@@ -378,8 +405,9 @@ def route_native_ai_move_pattern(
             None, None, None, ()
         )
 
-    # Map.moveUnit:toCell: calls the enemy-placement path before resolving an
-    # occupied requested cell. Allies do not block that helper.
+    # Map.moveUnit:toCell: repopulates unitPlaced with enemies only, then
+    # resolves a non-enemy cell around the requested point. This does not
+    # mutate Map.unitList occupancy used by placeAllUnits above.
     enemy_positions: list[Position] = []
     for mapped_name in state.stage.map_units:
         if mapped_name == active_name:
@@ -390,18 +418,21 @@ def route_native_ai_move_pattern(
                 raise ValueError(f"enemy Unit {mapped_name!r} cellPosition is unresolved")
             enemy_positions.append(enemy.cell_position)
     enemy_placed = build_unit_placement_grid(
-        mobility.width, mobility.height, enemy_positions
+        approach_map.width, approach_map.height, enemy_positions
     )
     destination = empty_cell_near_cell(
-        enemy_placed, mobility.width, mobility.height, best_position
+        enemy_placed, approach_map.width, approach_map.height, best_position
     )
-    waypoints = reconstruct_backpointer_path(
-        mobility.backpointers,
-        mobility.width,
-        mobility.height,
-        selection.origin,
+    # constructBackPath traces destination -> target. The forward movement
+    # sequence used by Map.moveUnit is the reverse of that backpointer walk.
+    reverse_path = reconstruct_backpointer_path(
+        approach_map.backpointers,
+        approach_map.width,
+        approach_map.height,
+        target,
         destination,
     )
+    waypoints = tuple(reversed(reverse_path))
     return NativeAIMovePatternRoute(
         unit_name=active_name,
         target_position=target,
@@ -410,5 +441,5 @@ def route_native_ai_move_pattern(
         selected_approach_position=best_position,
         move_unit_requested_position=best_position,
         resolved_destination=destination,
-        movement_waypoints=tuple(waypoints),
+        movement_waypoints=waypoints,
     )
