@@ -873,6 +873,7 @@ def begin_focused_area_attack_aim(
 def _make_focused_arch_thunder_aim_state(
     state: RuntimeState,
     focus_cell: Position | tuple[int, int],
+    field_grid: FieldTypeGrid,
 ) -> ArchThunderAimState:
     active_name, active = _active_unit(state)
     if active.cell_position is None:
@@ -880,11 +881,15 @@ def _make_focused_arch_thunder_aim_state(
     selection = unit_area_weapon_selection(state, active_name)
     if selection.weapon_index != 5 or selection.area_weapon_id != 0:
         raise ValueError("active Unit does not have the reconstructed Arch Thunder weapon")
+    if not isinstance(field_grid, FieldTypeGrid):
+        raise ValueError("Arch Thunder aim requires the current native FieldTypeGrid")
     point = _position(focus_cell, "FieldMapScreen.focusCell")
     ranges = arch_thunder_ranges(state, active_name)
-    aim_distance = (
-        abs(point.x - active.cell_position.x)
-        + abs(point.y - active.cell_position.y)
+    # MapEffectView.canAimCell: delegates to Map.isValidCell:. The AimRange
+    # circle is drawn separately; it is not the focus-cell validity predicate.
+    aim_cell_valid = (
+        0 <= point.x < field_grid.width
+        and 0 <= point.y < field_grid.height
     )
     return ArchThunderAimState(
         attacker_unit_name=active_name,
@@ -893,13 +898,14 @@ def _make_focused_arch_thunder_aim_state(
         focus_cell=point,
         aim_range=ranges.aim_range,
         attack_range=ranges.attack_range,
-        aim_cell_valid=aim_distance <= ranges.aim_range,
+        aim_cell_valid=aim_cell_valid,
     )
 
 
 def prepare_focused_arch_thunder_aim_mode(
     state: RuntimeState,
     focus_cell: Position | tuple[int, int],
+    field_grid: FieldTypeGrid,
 ) -> PlayerArchThunderAimModeReport:
     """Prepare the native ArchThunderAim overlay; FieldMapScreen owns its focus.
 
@@ -910,7 +916,7 @@ def prepare_focused_arch_thunder_aim_mode(
         raise ValueError("state must be a RuntimeState")
     if state.stage.turn_finished_condition_signaled:
         raise ValueError("cannot enter ArchThunderAim after the turn-finished signal")
-    aim = _make_focused_arch_thunder_aim_state(state, focus_cell)
+    aim = _make_focused_arch_thunder_aim_state(state, focus_cell, field_grid)
     selectors = (
         "-[FocusedMapUiController hideActionArea]",
         "-[FocusedMapUiController disableFieldMenu]",
@@ -965,7 +971,17 @@ def prepare_focused_arch_thunder_aim_mode(
         state, "updateArchThunderAttackMenu", selectors[11],
         native_effect_applied=False,
         focus_cell={"x": aim.focus_cell.x, "y": aim.focus_cell.y},
-        aim_cell_valid=aim.aim_cell_valid,
+    )
+    _step(
+        state, "updateArchThunderAttackMenu", "-[MapEffectView canAimCell:]",
+        focus_cell={"x": aim.focus_cell.x, "y": aim.focus_cell.y},
+        result=aim.aim_cell_valid,
+    )
+    _step(
+        state, "updateArchThunderAttackMenu", "-[Map isValidCell:]",
+        focus_cell={"x": aim.focus_cell.x, "y": aim.focus_cell.y},
+        map_size={"width": field_grid.width, "height": field_grid.height},
+        result=aim.aim_cell_valid,
     )
     _step(
         state, "updateArchThunderAttackMenu", selectors[12],
@@ -1007,6 +1023,7 @@ def prepare_focused_arch_thunder_aim_mode(
 def update_focused_arch_thunder_aim(
     state: RuntimeState,
     focus_cell: Position | tuple[int, int],
+    field_grid: FieldTypeGrid,
 ) -> PlayerArchThunderAimModeReport:
     """Mirror ArchThunderAim.moveFocusToCell through FieldMapScreen.setFocusOnCell."""
     if not isinstance(state, RuntimeState):
@@ -1014,7 +1031,7 @@ def update_focused_arch_thunder_aim(
     current = state.map_effect_arch_thunder_aim
     if not isinstance(current, ArchThunderAimState):
         raise ValueError("ArchThunderAim has no prepared MapEffectView overlay")
-    updated = _make_focused_arch_thunder_aim_state(state, focus_cell)
+    updated = _make_focused_arch_thunder_aim_state(state, focus_cell, field_grid)
     if (
         updated.attacker_unit_name != current.attacker_unit_name
         or updated.weapon_index != current.weapon_index
