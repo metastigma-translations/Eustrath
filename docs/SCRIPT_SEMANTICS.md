@@ -109,6 +109,15 @@ The `movepattern` field is not a single scalar: its payload contains a mode name
 
 Values such as `side=ally`, `attacktype=fearless`, and `control=ai` demonstrate that not every attribute is numeric. These literal domains are recorded as observed values, not yet as closed enums.
 
+### Complete native Unit attribute audit — 2026-12-07
+
+A fresh programmatic pass over all 57 decoded scenario files found 1,461 active #set directives containing 21 unique attribute names. The verified native setter implementation in tools/unit_attributes.py covers 20 of those 21 names. The only remaining name is equipable, occurring exactly twice, both as equipable=false in Stage38 (for Zeeyown or Wiveather, depending on the sys_Stage34 branch).
+
+The retained original ARMv7 executable string table contains showEquipablePane, -[ItemListViewController showEquipablePane], -[Item isEquipment], and -[Unit equipItem:]; it contains no equipable Unit setter or matching attribute string. No extra Unit field or setter semantics are inferred. The headless interpreter preserves these two values as raw script_attributes, reports equipable as unsupported, and marks the corresponding #set record partial. Regression test_stage38_equipable_is_kept_raw_without_inventing_a_unit_setter verifies the original command shape and fail-closed behavior.
+
+This closes the inventory/audit task, not the unknown semantics: the Stage38 UI may still use equipability metadata through a path not yet recovered from the original executable.
+
+
 ## Event triggers
 
 There are 317 active `#when` directives across the 57 scenarios:
