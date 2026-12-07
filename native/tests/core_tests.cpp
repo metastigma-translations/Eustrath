@@ -50,7 +50,7 @@ void testOpeningStageSetup() {
         "#join $pilot(Luke)\n#join $pilot(Tiana)\n"
         "#mount $unit(Huben Draknir) $pilot(Luke)\n"
         "#mount $unit(Scout-1) $pilot(Scout)\n#mount $unit(Scout-2) $pilot(Scout)\n"
-        "#set $unit(Huben Draknir) $pos(11 22) $attr(ablevel=8)\n"
+        "#set $unit(Huben Draknir) $pos(11 22) $attr(ablevel=8) $attr(will=10) $attr(actcount=7000)\n"
         "#set $unit(Scout-1) $pos(22 7) $attr(ablevel=8)\n"
         "#appear $unit(Huben Draknir)\n#appear $unit(Scout-1)\n#appear $unit(Scout-2)\n"
         "#when $unit(any-enemy) isdestroyed, go 2\n"
@@ -107,6 +107,9 @@ void testStage01FromExternalFiles(const char* scenarioPath,const char* mapPath) 
     require(huben&&huben->name=="Huben Draknir"&&huben->faction==0,"Huben placement/faction mismatch");
     require(huben->currentHp==2300&&huben->maxHp==2380&&huben->currentEnergy==140&&huben->maxEnergy==148,
             "Huben native stat/level setup mismatch");
+    const auto* luke=eustrath::findPilot(stage,"Luke");
+    require(luke&&luke->currentWill==125,"Stage01 native #will result mismatch");
+    require(huben->actionGauge==7000,"Stage01 native #actcount result mismatch");
     const auto* pyro=eustrath::findUnitAt(stage,23,10);
     require(pyro&&pyro->attackPreference==0&&pyro->movePattern==4,"PyroKnight AI attributes mismatch");
     require(pyro->storedItemId&&*pyro->storedItemId==2,"Fire Jewel stored item mismatch");
