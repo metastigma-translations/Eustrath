@@ -494,3 +494,57 @@ Public CI push [#47865996246](https://github.com/metastigma-translations/Eustrat
 and PR validation [#47866014100](https://github.com/metastigma-translations/Eustrath/actions/runs/47866014100)
 passed **754 tests**, with two expected skips for the external-original-data
 tests, and \`python -m compileall -q tools tests\`.
+
+
+## Eleventh regression slice — first real Battle on original Stage01
+
+Added opt-in
+\`tests/test_original_stage01_combat_replay.py\`,
+\`run_original_stage01_first_battle_replay()\`, and
+\`test_original_stage01_first_player_battle_applies_native_kill_and_finish_turn()\`.
+The test loads and decrypts the original \`Stage01.isn\`, loads the original
+30×30 \`Stage01.fd\`, executes opening section 1, and follows the original
+scheduler through the first two Huben Draknir player moves and their intervening
+native NPC response cycles. It then executes the ordinary player attack
+against the original Swordsman through BattleSetup, player psychic-PP setup,
+provoking handoff, Battle result construction, weapon-resource use,
+\`battleSceneFinished\`, ordinary \`finishTurn\`, user-touch and final
+presentation. The original \`any-enemy isdestroyed\` registration dispatches
+Section 2 and runs its \`if/elseif/endif\` commands after the kill.
+
+Native result on the supplied original inputs:
+- First player actor: Huben Draknir / Luke.
+- Player-selected moves: (11,22) → (11,16) → (13,16).
+- Ordinary weapon slot 0, defender counter slot -1.
+- Native normal damage 3095; hit chance 95%.
+- Deterministic hit/critical inputs 0/99 produce hit=yes, critical=no,
+  damage=3095; original Swordsman HP 2100 is reduced to zero.
+- Huben energy after weapon use: 138; Luke Will after the kill event: 127.
+- Swordsman is removed from \`liveUnits\`; Section 2 is dispatched with
+  argument \`2\`; no Stage02 transition or mission completion is fabricated.
+
+This source-backed combat test is a single deterministic pass over the
+original data. It does not claim byte-identical duplicate-run replay, a full
+mission, all NPC combat branches, dialogue rendering or a victory/defeat
+outcome. The player movement cells and attack target are explicit inputs.
+
+The battle exposed a native initialization dependency: \`Unit.initWithIndex:\`
+(IMP \`0x1013d\`) writes zero to \`minHP\` at ivar offset \`0x30\`. The runtime
+previously left \`min_hp\` unresolved, preventing HP application. That default
+is now reconstructed in \`resolve_unit_info()\`, with scenario \`#attr minhp\`
+overrides retained.
+
+Original source hashes remain:
+- \`Stage01.isn\`:
+  \`df90a125f56fac07a5d4d028edd51895c0cf6649c3647356c5f56c641808c130\`
+- \`Stage01.fd\`:
+  \`42bbd0bfe17421c2fcd41da76e5adcf676b36a61db8aeb8fbe75753f91eaced4\`
+
+Full local suite with the original archive configured passed **755 tests,
+zero skips**, and \`python -m compileall -q tools tests\` passed. Public CI on
+code head \`328b8457233b6bdf6f8a044d1f43abf89a9bc83f\`:
+- Push [#47870903593](https://github.com/metastigma-translations/Eustrath/actions/runs/47870903593)
+- PR [#47870917294](https://github.com/metastigma-translations/Eustrath/actions/runs/47870917294)
+
+Both passed **755 tests**, with three expected skips for opt-in original
+archive tests, and \`python -m compileall -q tools tests\`.
