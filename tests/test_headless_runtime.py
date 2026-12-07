@@ -170,6 +170,83 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertFalse(runtime.state.stage.is_game_over)
 
 
+    def test_find_next_active_unit_collects_and_flushes_native_timeelapsed_events(self):
+        document = parse_scenario(
+            """<begin 1>
+#when $time(5) timeelapsed, go 2
+<end 1>
+<begin 2>
+#save $flag(time_elapsed_scheduler_dispatch)
+<end 2>
+""",
+            "timeelapsed-scheduler-integration.txt",
+        )
+        runtime = HeadlessScenarioRuntime()
+        unit = runtime.state.unit("Huben Draknir")
+        resolve_unit_info(unit)
+        pilot = runtime.state.pilot("Luke")
+        resolve_pilot_info(pilot)
+        unit.pilot_name = pilot.name
+        pilot.unit_name = unit.name
+        pilot.player_controlled = True
+        pilot.faction = 0
+        pilot.pp_levels = (0,) * 15
+        pilot.pp_flags = (0,) * 15
+        pilot.temp_pp_flags = (0,) * 15
+
+        unit.current_energy = calculate_max_energy(runtime.state, unit.name)
+        unit.action_gauge = 0.0
+        unit.stay_until_time = 0.0
+
+        stage = runtime.state.stage
+        stage.active_unit = unit.name
+        stage.live_units[:] = [unit.name]
+        stage.map_units[:] = [unit.name]
+        stage.is_game_over = False
+        stage.stage_over = False
+        stage.stage_time = 0.0
+        stage.time_tick = 0.0
+        stage.stop_command = 0
+
+        registered = runtime.execute_section(document, "1")
+        self.assertTrue(registered.completed, registered.diagnostics)
+        self.assertEqual(len(stage.event_set), 1)
+        self.assertEqual(stage.scene_event_queue, [])
+
+        # The selected Unit's computed remainingTurn becomes a nonzero
+        # timeTick. Native findNextActiveUnit sends GameStage.timeElapsed
+        # before returning; the wrapper must collect and dispatch the event
+        # without requiring an external manual collect/flush call.
+        selection = runtime.find_next_active_unit()
+
+        self.assertEqual(selection.active_unit, unit.name)
+        self.assertGreater(selection.time_tick, 5.0)
+        self.assertGreater(selection.stage_time, 5.0)
+        self.assertIn("time_elapsed_scheduler_dispatch", runtime.state.flags)
+        self.assertEqual(stage.event_set, [])
+        self.assertEqual(stage.scene_event_queue, [])
+        self.assertEqual(stage.stage_time, selection.stage_time)
+
+        event_types = [event["type"] for event in runtime.state.scene_events]
+        self.assertIn("game_stage_time_elapsed_completed", event_types)
+        self.assertIn("time_elapsed_scene_events_flushed", event_types)
+        self.assertLess(
+            event_types.index("game_stage_time_elapsed_completed"),
+            event_types.index("time_elapsed_scene_events_flushed"),
+        )
+        self.assertIn("event_dispatched", event_types)
+
+        # The timer registration is removed once. A later scheduling pass
+        # cannot dispatch the same #when again.
+        stage.turn_finished_condition_signaled = True
+        second = runtime.find_next_active_unit()
+        self.assertEqual(second.active_unit, unit.name)
+        self.assertEqual(
+            sum(event.get("argument") == "2" for event in stage.event_set),
+            0,
+        )
+        self.assertEqual(runtime.state.flags, {"time_elapsed_scheduler_dispatch"})
+
     def test_external_stage01_original_isn_and_map_drive_starting_unit_mobility(self):
         bundle_value = os.environ.get("EUSTRATH_ORIGINAL_ARCHIVE_ROOT")
         if not bundle_value:
