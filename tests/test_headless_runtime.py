@@ -2936,7 +2936,18 @@ class FinishTurnPipelineTests(unittest.TestCase):
         assert presentation is not None
         self.assertTrue(presentation.battle_screen_cleared)
         self.assertTrue(presentation.battle_music_stop_requested)
-        self.assertTrue(presentation.event_flush.completed)
+        self.assertTrue(
+            presentation.event_flush.completed,
+            (
+                presentation.event_flush.stopped_reason,
+                presentation.event_flush.diagnostics,
+                stage.is_game_over,
+                stage.next_scenario_name,
+                stage.ending_name,
+                stage.stop_command,
+                list(stage.scene_event_queue),
+            ),
+        )
         self.assertTrue(runtime.state.stage.turn_presentation_completed)
         final_events = [event["type"] for event in runtime.state.scene_events]
         self.assertLess(
