@@ -632,3 +632,30 @@ Added `prepare_focused_arch_thunder_aim_mode(...)` and `update_focused_arch_thun
 The new end-to-end ID0 regression verifies focus updates, map-boundary checking, target order, native-format result snapshots, one-shot weapon resource use, turn signaling, `finishAreaAttack`, active-Unit finish-turn accounting, turn-results wait, explicit user-touch signal and final screen/event flush. The generic MassAttack IDs1–6 route remains separate and uses the selected view-owned `MassAttackArea` object.
 
 CI on code HEAD [#47819644293](https://github.com/metastigma-translations/Eustrath/actions/runs/47819644293) passed **729 tests** with one expected external-archive skip and `python -m compileall -q tools tests`. The weighted functional estimate is **37.2% overall / Stage 2 63.60%** (Stage 0 86%, Stage 1 75%, Stage 3 0%, Stage 4 0%). Full early-mission integration remains 0%; real rendered UI, blocking waits, worker/main-thread scheduling, remaining NPC policy and broad win/lose rules remain incomplete.
+
+
+## 2026-12-07 — deterministic NPC area-attack replay
+
+Extended `tests/test_deterministic_replay.py` with
+`run_npc_area_attack_replay()` and
+`test_npc_area_attack_slice_replays_byte_identically`. The new regression
+builds a fixed in-memory NPC combat state (Legnus / Tiana against Inishiard,
+PyroKnight and HydroKnight), supplies explicit target roll pairs, and records
+the existing `execute_non_player_turn_area_attack_branch` callback.
+
+Two independently initialized runs must yield byte-identical JSONL and
+identical final RuntimeState hashes. Assertions cover the native target order,
+area-result snapshots, the one-shot weapon-resource consumption,
+`did_attack`, the turn-finished signal, changed state hashes and emitted
+scene events.
+
+This increases deterministic replay coverage, not functional AI completion:
+the fixture does not load original Stage01 data, execute the later NPC
+action/defence policy, or prove a complete mission. The overall estimate
+remains **37.2% / Stage 2 63.60%**; the early-mission integration work area
+remains 0%.
+
+GitHub Actions push run
+[#47825327174](https://github.com/metastigma-translations/Eustrath/actions/runs/47825327174)
+passed **734 tests** with one expected external-archive skip and
+`python -m compileall -q tools tests`.

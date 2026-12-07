@@ -399,3 +399,13 @@ At this earlier player-attack checkpoint, the remaining blockers were selected `
 - Added `docs/DETERMINISTIC_REPLAY.md` with the format, code usage and current boundaries.
 - CI code/test run [#47823888473](https://github.com/metastigma-translations/Eustrath/actions/runs/47823888473) passed **733 tests**, one expected external-archive skip and Python compileall. Documentation changes are separate from that tested code/test commit.
 - This closes the initial replay-framework task only. Replay baselines for combat/area/NPC slices and complete early-mission win/loss remain open. No weighted score change: **37.2% overall / Stage 2 63.60%**; early-mission integration remains 0%.
+
+
+### 2026-12-07 checkpoint — NPC area-attack deterministic replay
+
+- Extended `tests/test_deterministic_replay.py` with a fixed in-memory NPC combat fixture that runs the existing `execute_non_player_turn_area_attack_branch` callback: Legnus / Tiana attacks the ordered targets Inishiard, PyroKnight and HydroKnight.
+- The recorder captures explicit live-unit order, field-grid dimensions/hash, terrain costs and per-target roll pairs. Two independently constructed runtimes must produce byte-identical JSONL and identical final RuntimeState hashes.
+- Assertions verify the native target order, emitted attack results, one-time weapon resource consumption, `did_attack` and turn-finished signaling.
+- This is a deterministic replay of one existing NPC combat branch, not the complete `runNonPlayerTurn` policy, original encrypted Stage01 execution or a full mission replay. Later NPC action/defence policy remains open.
+- CI push run [#47825327174](https://github.com/metastigma-translations/Eustrath/actions/runs/47825327174) passed **734 tests**, one expected external-archive skip and `python -m compileall -q tools tests`.
+- No weighted progress change: **37.2% overall / Stage 2 63.60%**; complete early-mission integration remains 0%.
