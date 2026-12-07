@@ -73,7 +73,7 @@ The if family is structurally nested:
 
 Across the 57 files, 258 if and 258 endif directives were found, along with 30 elseif and 68 else directives. The parser verifies nesting and reports orphaned, duplicate, or misplaced branch directives. It does not evaluate predicates.
 
-#when directives include event predicates and a go N target. There are 317 active when directives. A structural cross-reference scan finds a target 2 with no matching active numeric section in Stage43 and Stage46; this is recorded as a data observation, not automatically treated as an error because the original runtime's fallback behavior is not known.
+#when directives include event predicates and a go N target. There are 317 active directives across 57 decoded scenario files. The seven predicates actually used with native spellings are `provokedwith`, `isdestroyed`, `killing`, `timeelapsed`, `foughtwith`, `attacked`, and `moved`; two one-off spellings (`foughtwithdb` in Stage09 and `isdestoryed` in Stage61) have no matching token or collector in the original executable and are retained as unsupported rather than aliased. The six wildcard Unit values in active expressions are `any-enemy`, `any-ally`, `any-allies`, `any-Sniper`, `all-enemies`, and `all-allies`; matching semantics are documented in `SCRIPT_SEMANTICS.md`. A structural cross-reference scan finds a target 2 with no matching active numeric section in Stage43 and Stage46; this is recorded as a data observation, not automatically treated as an error because the original runtime's fallback behavior is not known.
 
 ## Dialogue lines
 
