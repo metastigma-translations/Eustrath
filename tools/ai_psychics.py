@@ -536,12 +536,14 @@ def evaluate_native_ai_use_aim_against_unit(
     For other Pilots, attackType 1/2 impose baseline/candidate hit gates;
     type 3 imposes a baseline hit ceiling; other types proceed directly to the
     native score. The score is:
-        candidateHit * (baselineHit - candidateHit) * willDelta
-    where willDelta is trigger1-trigger0 when the baseline is nonlethal, or
+        candidateHit * (hitDelta * willDelta - firstUseMultiplier * trigger5)
+    where hitDelta = baselineHit - candidateHit and willDelta is
+    trigger1-trigger0 when the baseline is nonlethal, or
     trigger7+3-trigger0 when baseline damage is lethal. On first use, a
-    negative trigger5 delta is subtracted with multiplier 60 for attackType 1,
-    20 for attackType 2, otherwise 0. If opponent HP is below max HP, subtract
-    20000. Only a final score strictly greater than 20000 selects PP0.
+    negative trigger5 delta is subtracted from the *hitDelta × willDelta*
+    intermediate with multiplier 60 for attackType 1, 20 for attackType 2,
+    otherwise 0. If opponent HP is below max HP, subtract 20000. Only a final
+    score strictly greater than 20000 selects PP0.
 
     A successful decision calls tempActPP:0 again. This leaves PP0 temporary
     for the later common activateTempActPPs / consumeTempActPPsCost sequence;
@@ -718,14 +720,16 @@ def evaluate_native_ai_use_aim_against_unit(
                     trigger5_multiplier = (
                         60 if attack_type == 1 else 20 if attack_type == 2 else 0
                     )
-                    will_delta = _signed_int32(
-                        will_delta - _signed_int32(trigger5_multiplier * trigger5_delta)
-                    )
 
     opponent_max_hp = calculate_max_hp(state, opponent_unit_name)
     damaged_penalty = 20000 if opponent_hp < opponent_max_hp else 0
-    score = _signed_int32(candidate_hit * hit_delta)
-    score = _signed_int32(score * will_delta)
+    hit_will_product = _signed_int32(hit_delta * will_delta)
+    if trigger5_delta is not None and trigger5_delta < 0:
+        hit_will_product = _signed_int32(
+            hit_will_product
+            - _signed_int32(trigger5_multiplier * trigger5_delta)
+        )
+    score = _signed_int32(candidate_hit * hit_will_product)
     score = _signed_int32(score - damaged_penalty)
     selected = hit_gate_passed and score > 20000
     final_activation = (
