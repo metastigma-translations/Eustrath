@@ -3138,6 +3138,47 @@ class FinishTurnPipelineTests(unittest.TestCase):
             final_events.index("turn_presentation_completed"),
         )
 
+    def test_completed_turn_can_be_followed_by_a_second_finish_turn(self):
+        from tools.turn_progression import prepare_active_unit_turn
+
+        runtime, unit = self.make_runtime()
+        unit.current_energy = 100
+        unit.base_stats.max_energy = 100
+        document = parse_scenario(
+            "<begin 1>\n<end 1>\n", "finish-turn-two-cycles"
+        )
+
+        first = runtime.finish_turn_before_user_touch(document)
+        self.assertIsNotNone(first)
+        self.assertTrue(first.completed)
+        runtime.signal_user_touch()
+        first_presentation = runtime.finish_turn_presentation(document)
+        self.assertIsNotNone(first_presentation)
+        self.assertTrue(runtime.state.stage.turn_presentation_completed)
+
+        # Duplicate invocation in the same completed turn is still rejected.
+        with self.assertRaisesRegex(ValueError, "already been prepared"):
+            runtime.finish_turn_before_user_touch(document)
+
+        runtime.prepare_waiting_turn_finished()
+        next_turn = prepare_active_unit_turn(runtime.state)
+        self.assertEqual(next_turn.dispatch_selector, "runNonPlayerTurn")
+        self.assertFalse(runtime.state.stage.user_touch_wait_prepared)
+        self.assertFalse(runtime.state.stage.turn_results_shown)
+        self.assertFalse(runtime.state.stage.turn_presentation_completed)
+        self.assertFalse(runtime.state.stage.user_touch_condition_signaled)
+
+        # Simulate the second turn's native action callback signal.
+        runtime.state.stage.turn_finished_condition_signaled = True
+        second = runtime.finish_turn_before_user_touch(document)
+        self.assertIsNotNone(second)
+        self.assertTrue(second.completed)
+        self.assertTrue(second.awaiting_user_touch)
+        runtime.signal_user_touch()
+        second_presentation = runtime.finish_turn_presentation(document)
+        self.assertIsNotNone(second_presentation)
+        self.assertTrue(runtime.state.stage.turn_presentation_completed)
+
     def test_finish_turn_pipeline_waits_for_turn_finished_signal(self):
         runtime, unit = self.make_runtime()
         runtime.state.stage.turn_finished_condition_signaled = False
