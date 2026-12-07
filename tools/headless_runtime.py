@@ -14,6 +14,7 @@ from typing import Any, Mapping
 
 try:
     from tools.ai_full_force import evaluate_native_ai_use_full_force, NativeAIFullForceReport
+    from tools.ai_psychics import NativeAIVetoReport, evaluate_native_ai_use_veto_against_unit
     from tools.ai_expectation import (
         NativeBattleExpectation, NativePPExpectationAttempt,
         NativeDefensivePPActionsReport, NativeMapBattleExpectationReport,
@@ -74,6 +75,7 @@ try:
     from tools.turn_progression import (ActiveUnitSelectionReport, FinishTurnUnitEffects, TurnStartReport, TurnResultsFlushReport, FinishTurnCombatBranchReport, prepare_active_unit_turn, select_next_active_unit, select_finish_turn_combat_branch, wait_for_turn_finished_signal, apply_signaled_finish_turn_effects, flush_live_unit_will_power_changes, prepare_waiting_user_touch, mark_turn_results_shown, signal_user_touch, wait_for_user_touch_signal)
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from ai_full_force import evaluate_native_ai_use_full_force, NativeAIFullForceReport
+    from ai_psychics import NativeAIVetoReport, evaluate_native_ai_use_veto_against_unit
     from ai_expectation import (
         NativeBattleExpectation, NativePPExpectationAttempt,
         NativeDefensivePPActionsReport, NativeMapBattleExpectationReport,
@@ -684,6 +686,7 @@ class NonPlayerTurnPostPPActionReport:
     ai_use_full_force_requested: bool
     ai_use_full_force_report: NativeAIFullForceReport | None
     ai_use_psychics_requested: bool
+    ai_use_veto_report: NativeAIVetoReport | None
     attack_panel_requested: bool
     move_as_move_pattern_requested: bool
     movement_pattern_selection: NativeAIMovePatternSelection | None
@@ -5223,6 +5226,7 @@ class HeadlessScenarioRuntime:
         full_force_requested = False
         full_force_report: NativeAIFullForceReport | None = None
         psychics_requested = False
+        veto_report: NativeAIVetoReport | None = None
         panel_requested = False
         pattern_move_requested = False
         provoking_background_requested = False
@@ -5302,6 +5306,29 @@ class HeadlessScenarioRuntime:
                     "visual_focus_simulated": False,
                 })
 
+            # aiUsePsychicsAgainst: begins with aiUseVetoAgainstUnit:.
+            # Its first argument is the selected opponent Unit. Reproduce the
+            # verified PP4 gate before recording the still-pending Aim,
+            # Strengthen and Elude/Fortify leaves.
+            veto_report = evaluate_native_ai_use_veto_against_unit(
+                self.state,
+                active_name,
+                opponent_name,
+            )
+            self.state.scene_events.append({
+                "type": "unit_ai_use_veto_completed",
+                "method": "Unit.aiUseVetoAgainstUnit:",
+                "unit": active_name,
+                "opponent_unit": opponent_name,
+                "native_return_value": veto_report.native_return_value,
+                "pp4_level": veto_report.pp4_level,
+                "doom_pilot": veto_report.doom_pilot,
+                "overlap_sum": veto_report.overlap_sum,
+                "will_margin": veto_report.will_margin,
+                "margin_threshold": veto_report.margin_threshold,
+                "temporary_activation_succeeded": veto_report.temporary_activation_succeeded,
+            })
+
             # Keep the actual caller's field mapping: r3 receives +0x08 (the
             # active Unit's weapon), while the stack argument receives +0x18
             # (the opponent's counter weapon). The selector's parameter names
@@ -5316,7 +5343,8 @@ class HeadlessScenarioRuntime:
                 "withWeapon_argument": selected.opponent_weapon_index,
                 "native_struct_active_weapon_index": selected.selected_weapon_index,
                 "native_struct_opponent_weapon_index": selected.opponent_weapon_index,
-                "psychic_pp_effects_simulated": False,
+                "veto_leaf_simulated": True,
+                "remaining_aim_strengthen_elude_simulated": False,
             })
 
             # runNonPlayerTurn loads the showAttackPanelForAIAttack selector
@@ -5549,6 +5577,7 @@ class HeadlessScenarioRuntime:
             ai_use_full_force_requested=full_force_requested,
             ai_use_full_force_report=full_force_report,
             ai_use_psychics_requested=psychics_requested,
+            ai_use_veto_report=veto_report,
             attack_panel_requested=panel_requested,
             move_as_move_pattern_requested=pattern_move_requested,
             movement_pattern_selection=movement_pattern_selection,
