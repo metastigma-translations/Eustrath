@@ -381,3 +381,70 @@ These are ordinary runtime integration tests, not byte-identical
 rendering, next-stage loading, or full mission outcome is claimed. Public CI
 skips the encrypted-original case unless the original archive root is
 configured.
+
+
+## Eighth regression slice — player ordinary Battle lifecycle
+
+\`tests/test_player_deterministic_replay.py\` adds
+\`run_player_ordinary_battle_replay()\` and
+\`test_player_ordinary_battle_lifecycle_replays_byte_identically()\`. The
+eleven recorded steps are:
+
+1. \`commandAttack\` selects the focused opponent and requests the attack panel.
+2. \`BattleSetupController.beginWithStage:attacker:\` initializes the player
+   setup using a fixed deterministic weapon-selector seam (attacker slot 0,
+   defender counter slot -1).
+3. \`commandEngage\` runs the player counter-psychic temporary-PP checks.
+4. The delayed \`engageBattle\` callback closes setup and schedules \`maybeDoBattle\`.
+5. \`maybeDoBattle\` requests the provoking worker.
+6. \`processProvoking\` flushes the empty fixture event queue.
+7. \`finishedProvoking\` enters Battle and requests \`Battle.showBattleScene\`.
+8. \`battleSceneFinished\` applies the primary AttackResult, consumes the
+   attacker weapon resource and signals \`turnFinishedCondition\`.
+9. \`finishTurn\` runs through the user-touch wait.
+10. The fixture explicitly signals user touch.
+11. Final turn presentation clears the Battle screen reference, requests the
+    battle-music stop and flushes scene events.
+
+The fixed primary rolls are hit=0 / critical=99. The BattleSetup weapon choice
+is an explicit fixture seam rather than a replay of native weapon ranking;
+the downstream battle calculation, result application, resource consumption,
+provoking handoff and turn-finish callbacks are executed by their existing
+headless implementations. Two independent runs must produce byte-identical
+JSONL and identical full RuntimeState hashes.
+
+This is a synthetic Tianerx Optimus / Defender battle fixture, not a battle
+loaded from Stage01 and not an execution of the original Objective-C app.
+The overlay, panels, worker thread, main-thread scheduling, animation, audio
+playback and blocking waits remain external requests.
+
+## Ninth regression slice — player selected MassAttack lifecycle
+
+The same test module adds \`run_player_mass_attack_replay()\` and
+\`test_player_mass_attack_lifecycle_replays_byte_identically()\`. The six
+recorded steps cover:
+
+1. Open the selected MassAttack aim mode and construct the native BigBang
+   area effect.
+2. Update the screen-owned focus cell.
+3. Confirm the selected area; enumerate Inishiard, PyroKnight and
+   HydroKnight in \`liveUnits\` order; create the native 0x30-byte results;
+   and consume the selected weapon resources once.
+4. Run \`finishTurn\` through result processing and the user-touch wait.
+5. Explicitly signal user touch.
+6. Complete final turn presentation and event flushing.
+
+The fixture uses \`areaWeaponId=4\`, a 21×21 all-Plain map, and fixed per-target
+hit/critical rolls of 0/99. It uses the real selected-area construction,
+focus-update, target selection, area-result producer, resource-use and
+finishAreaAttack / finishTurn paths. It does not simulate a complete Stage01
+mission or render the aim overlay and battle effects. Two independent runs
+must produce byte-identical JSONL and identical full RuntimeState hashes.
+
+The current code/test head \`990e31ccf65735f9ec9e89223758aa6c2448620e\`
+passed push [#47863655569](https://github.com/metastigma-translations/Eustrath/actions/runs/47863655569)
+and PR validation [#47863676666](https://github.com/metastigma-translations/Eustrath/actions/runs/47863676666):
+**753 tests**, one expected external-archive skip, and
+\`python -m compileall -q tools tests\`. Replay coverage does not increase the
+weighted functional-progress percentage. A complete original-data early
+mission from startup through verified win/loss remains outstanding.
