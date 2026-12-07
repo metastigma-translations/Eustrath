@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from tools.ai_psychics import (
     evaluate_native_ai_use_veto_against_unit,
+    evaluate_native_ai_use_aim_against_unit,
     evaluate_native_ai_use_strengthen_against_unit,
     unit_will_requirement,
 )
@@ -323,6 +324,261 @@ class NativeAIStrengthenTests(AIPsychicsTestCase):
                 self.assertIsNone(report.will_margin)
                 self.assertEqual(pilot.pp_flags[2], 1)
                 self.assertEqual(pilot.temp_pp_flags[2], 1)
+
+
+
+
+
+class NativeAIAimTests(AIPsychicsTestCase):
+    @staticmethod
+    def calculation(*, damage: int, hit: int) -> AttackCalculation:
+        return AttackCalculation(
+            attacker_unit_name="Tianerx",
+            defender_unit_name="Defender",
+            weapon_index=0,
+            counter_weapon=-1,
+            normal_damage=damage,
+            critical_damage=damage * 5 // 4,
+            hit_chance=hit,
+            native_word_0x0c=damage,
+            native_word_0x10=damage * 5 // 4,
+            effective_barrier=0,
+            weapon_flag_0x3c=0,
+        )
+
+    @staticmethod
+    def field_grid() -> FieldTypeGrid:
+        return FieldTypeGrid("<aim>", 2, 1, (1, 1))
+
+    def test_aim_returns_no_before_calculation_when_base_pp0_is_zero(self):
+        state, active, opponent, pilot, _other = self.make_state()
+        pilot.pp_levels = (0,) * 15
+        with patch("tools.ai_psychics.calculate_attack_with_weapon") as calculate:
+            report = evaluate_native_ai_use_aim_against_unit(
+                state, active.name, opponent.name, 0,
+                self.field_grid(), is_first=True,
+            )
+        calculate.assert_not_called()
+        self.assertFalse(report.native_return_value)
+        self.assertEqual(report.skip_reason, "base ppLevel[0] is not positive")
+        self.assertEqual(pilot.pp_flags[0], 0)
+        self.assertEqual(pilot.temp_pp_flags[0], 0)
+
+    def test_aim_doom_pilot_selects_only_when_candidate_hit_is_greater(self):
+        state, active, opponent, pilot, _other = self.make_state()
+        pilot.is_doom_pilot = True
+        pilot.pp_levels = (2,) + (0,) * 14
+        pilot.will_power = 120
+        opponent.current_hp = 100
+        baseline = self.calculation(damage=10, hit=60)
+        candidate = self.calculation(damage=10, hit=61)
+        with patch(
+            "tools.ai_psychics.calculate_attack_with_weapon",
+            side_effect=(baseline, candidate),
+        ):
+            report = evaluate_native_ai_use_aim_against_unit(
+                state, active.name, opponent.name, 1,
+                self.field_grid(), is_first=True,
+            )
+        self.assertTrue(report.native_return_value)
+        self.assertTrue(report.doom_pilot)
+        self.assertEqual(report.hit_delta, -1)
+        self.assertTrue(report.probe_cancelled)
+        self.assertTrue(report.final_temporary_activation_succeeded)
+        self.assertEqual(pilot.pp_flags[0], 1)
+        self.assertEqual(pilot.temp_pp_flags[0], 1)
+        self.assertEqual(pilot.will_power, 120)
+
+    def test_aim_nonlethal_score_uses_hit_delta_times_will_delta_and_strict_threshold(self):
+        state, active, opponent, pilot, _other = self.make_state(attack_type=2)
+        active.attack_type = 2
+        pilot.pp_levels = (2,) + (0,) * 14
+        pilot.will_power = 160
+        opponent.current_hp = 1000
+        baseline = self.calculation(damage=100, hit=79)
+        candidate = self.calculation(damage=200, hit=60)
+        with (
+            patch(
+                "tools.ai_psychics.calculate_attack_with_weapon",
+                side_effect=(baseline, candidate),
+            ),
+            patch(
+                "tools.ai_psychics.calculate_max_hp",
+                return_value=1000,
+            ),
+            patch(
+                "tools.ai_psychics.pilot_will_delta",
+                side_effect=lambda _pilot, trigger: {0: 0, 1: 20}[trigger],
+            ) as will_delta,
+        ):
+            accepted = evaluate_native_ai_use_aim_against_unit(
+                state, active.name, opponent.name, 0,
+                self.field_grid(), is_first=True,
+            )
+        self.assertTrue(accepted.hit_gate_passed)
+        self.assertEqual(accepted.hit_delta, 19)
+        self.assertEqual(accepted.will_delta, 20)
+        self.assertEqual(accepted.native_score, 60 * 19 * 20)
+        self.assertTrue(accepted.native_return_value)
+        self.assertTrue(accepted.probe_cancelled)
+        self.assertTrue(accepted.final_temporary_activation_succeeded)
+        self.assertEqual(will_delta.call_args_list[0].args[1], 1)
+        self.assertEqual(will_delta.call_args_list[1].args[1], 0)
+        self.assertEqual(pilot.pp_flags[0], 1)
+        self.assertEqual(pilot.temp_pp_flags[0], 1)
+        self.assertEqual(pilot.will_power, 160)
+
+        # Type 1 permits this candidate but the exact product is 20,000;
+        # native cmp / ble rejects it rather than selecting on equality.
+        active.attack_type = 1
+        baseline = self.calculation(damage=100, hit=70)
+        candidate = self.calculation(damage=200, hit=50)
+        pilot.pp_flags = (0,) * 15
+        pilot.temp_pp_flags = (0,) * 15
+        with (
+            patch(
+                "tools.ai_psychics.calculate_attack_with_weapon",
+                side_effect=(baseline, candidate),
+            ),
+            patch("tools.ai_psychics.calculate_max_hp", return_value=1000),
+            patch(
+                "tools.ai_psychics.pilot_will_delta",
+                side_effect=lambda _pilot, trigger: {0: 0, 1: 20}[trigger],
+            ),
+        ):
+            boundary = evaluate_native_ai_use_aim_against_unit(
+                state, active.name, opponent.name, 0,
+                self.field_grid(), is_first=True,
+            )
+        self.assertEqual(boundary.native_score, 20000)
+        self.assertFalse(boundary.native_return_value)
+        self.assertFalse(boundary.final_temporary_activation_succeeded)
+        self.assertEqual(pilot.pp_flags[0], 0)
+        self.assertEqual(pilot.temp_pp_flags[0], 0)
+
+    def test_aim_damaged_target_penalty_is_exactly_twenty_thousand(self):
+        state, active, opponent, pilot, _other = self.make_state(attack_type=2)
+        active.attack_type = 2
+        pilot.pp_levels = (2,) + (0,) * 14
+        opponent.current_hp = 999
+        baseline = self.calculation(damage=100, hit=79)
+        candidate = self.calculation(damage=200, hit=60)
+        with (
+            patch(
+                "tools.ai_psychics.calculate_attack_with_weapon",
+                side_effect=(baseline, candidate),
+            ),
+            patch("tools.ai_psychics.calculate_max_hp", return_value=1000),
+            patch(
+                "tools.ai_psychics.pilot_will_delta",
+                side_effect=lambda _pilot, trigger: {0: 0, 1: 20}[trigger],
+            ),
+        ):
+            report = evaluate_native_ai_use_aim_against_unit(
+                state, active.name, opponent.name, 0,
+                self.field_grid(), is_first=True,
+            )
+        self.assertEqual(report.damaged_target_penalty, 20000)
+        self.assertEqual(report.native_score, 60 * 19 * 20 - 20000)
+        self.assertFalse(report.native_return_value)
+        self.assertEqual(pilot.pp_flags[0], 0)
+
+    def test_aim_lethal_first_use_trigger5_is_mls_adjustment_after_hit_will_product(self):
+        state, active, opponent, pilot, _other = self.make_state(attack_type=1)
+        active.attack_type = 1
+        pilot.pp_levels = (2,) + (0,) * 14
+        opponent.current_hp = 1000
+        baseline = self.calculation(damage=1000, hit=89)
+        candidate = self.calculation(damage=1000, hit=50)
+        values = {0: 0, 7: 10, 5: -2}
+        with (
+            patch(
+                "tools.ai_psychics.calculate_attack_with_weapon",
+                side_effect=(baseline, candidate),
+            ),
+            patch("tools.ai_psychics.calculate_max_hp", return_value=1000),
+            patch(
+                "tools.ai_psychics.pilot_will_delta",
+                side_effect=lambda _pilot, trigger: values[trigger],
+            ) as will_delta,
+        ):
+            report = evaluate_native_ai_use_aim_against_unit(
+                state, active.name, opponent.name, 0,
+                self.field_grid(), is_first=True,
+            )
+        # 50 * ((89 - 50) * (10 + 3 - 0) - 60 * -2) = 31,350.
+        self.assertEqual(report.will_delta, 13)
+        self.assertEqual(report.trigger5_delta, -2)
+        self.assertEqual(report.trigger5_multiplier, 60)
+        self.assertEqual(report.native_score, 31350)
+        self.assertTrue(report.native_return_value)
+        self.assertEqual(
+            [call.args[1] for call in will_delta.call_args_list],
+            [7, 0, 5],
+        )
+
+        pilot.pp_flags = (0,) * 15
+        pilot.temp_pp_flags = (0,) * 15
+        with (
+            patch(
+                "tools.ai_psychics.calculate_attack_with_weapon",
+                side_effect=(baseline, candidate),
+            ),
+            patch("tools.ai_psychics.calculate_max_hp", return_value=1000),
+            patch(
+                "tools.ai_psychics.pilot_will_delta",
+                side_effect=lambda _pilot, trigger: values[trigger],
+            ) as will_delta_not_first,
+        ):
+            not_first = evaluate_native_ai_use_aim_against_unit(
+                state, active.name, opponent.name, 0,
+                self.field_grid(), is_first=False,
+            )
+        self.assertIsNone(not_first.trigger5_delta)
+        self.assertEqual(not_first.trigger5_multiplier, 0)
+        self.assertEqual(not_first.native_score, 50 * 39 * 13)
+        self.assertEqual(
+            [call.args[1] for call in will_delta_not_first.call_args_list],
+            [7, 0],
+        )
+
+    def test_aim_attack_type_hit_gates_match_native_strict_boundaries(self):
+        cases = (
+            (3, 51, 60, False),
+            (2, 80, 60, False),
+            (2, 79, 59, False),
+            (1, 89, 49, False),
+        )
+        for attack_type, baseline_hit, candidate_hit, expected in cases:
+            with self.subTest(attack_type=attack_type, baseline_hit=baseline_hit,
+                              candidate_hit=candidate_hit):
+                state, active, opponent, pilot, _other = self.make_state(
+                    attack_type=attack_type
+                )
+                active.attack_type = attack_type
+                pilot.pp_levels = (2,) + (0,) * 14
+                opponent.current_hp = 1000
+                baseline = self.calculation(damage=100, hit=baseline_hit)
+                candidate = self.calculation(damage=200, hit=candidate_hit)
+                with (
+                    patch(
+                        "tools.ai_psychics.calculate_attack_with_weapon",
+                        side_effect=(baseline, candidate),
+                    ),
+                    patch("tools.ai_psychics.calculate_max_hp", return_value=1000),
+                    patch(
+                        "tools.ai_psychics.pilot_will_delta",
+                        side_effect=lambda _pilot, trigger: {0: 0, 1: 20}[trigger],
+                    ),
+                ):
+                    report = evaluate_native_ai_use_aim_against_unit(
+                        state, active.name, opponent.name, 0,
+                        self.field_grid(), is_first=True,
+                    )
+                self.assertEqual(report.hit_gate_passed, expected)
+                self.assertFalse(report.native_return_value)
+                self.assertEqual(pilot.pp_flags[0], 0)
+                self.assertEqual(pilot.temp_pp_flags[0], 0)
 
 
 
