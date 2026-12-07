@@ -614,13 +614,26 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertFalse(event["condition_evaluated"])
         self.assertEqual(report.executed[0].status, "partial")
 
-    def test_unknown_when_predicate_is_preserved_instead_of_rejected(self):
+    def test_unknown_when_predicates_are_preserved_without_native_condition_ids(self):
         runtime = HeadlessScenarioRuntime()
-        doc = parse_scenario("<begin 1>\n#when $unit(Hero) foughtwithdb $unit(Enemy), go 9\n<end 1>\n")
+        doc = parse_scenario(
+            "<begin 1>\\n"
+            "#when $unit(any-enemy) foughtwithdb $unit(Yudenthile), go 9\\n"
+            "#when $unit(any-ally) isdestoryed, go 18\\n"
+            "<end 1>\\n"
+        )
         report = runtime.execute_section(doc, "1")
         self.assertIsNone(report.stopped_at)
-        self.assertEqual(runtime.state.stage.event_set[0]["predicate"], "foughtwithdb")
-        self.assertIsNone(runtime.state.stage.event_set[0]["runtime_handler"])
+        self.assertEqual(len(runtime.state.stage.event_set), 2)
+        self.assertEqual(
+            [event["predicate"] for event in runtime.state.stage.event_set],
+            ["foughtwithdb", "isdestoryed"],
+        )
+        for event in runtime.state.stage.event_set:
+            self.assertIsNone(event["condition_id"])
+            self.assertIsNone(event["runtime_handler"])
+            self.assertFalse(event["condition_evaluated"])
+        self.assertTrue(all(record.status == "partial" for record in report.executed))
 
     def test_when_go_action_is_parsed_and_dispatched_to_target_section(self):
         source = "<begin 1>\n#when $unit(Hero) isdestroyed, go 2\n<end 1>\n<begin 2>\n#save $flag(target_ran)\n<end 2>\n"
