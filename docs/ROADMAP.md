@@ -460,3 +460,12 @@ At this earlier player-attack checkpoint, the remaining blockers were selected `
 - The synthetic route selects the actor's existing cell, so no `Map.moveUnit:toCell:` call or movement is fabricated. A separate local check on the recovery-bundle decoded Stage01 script plus original Stage01.fd produced the same targetless branch for PyroKnight; it did not read encrypted Stage01.isn directly or complete the mission.
 - CI push [#47833312781](https://github.com/metastigma-translations/Eustrath/actions/runs/47833312781) and PR validation [#47833323918](https://github.com/metastigma-translations/Eustrath/actions/runs/47833323918) passed **739 tests**, one expected external-archive skip, and `python -m compileall -q tools tests`.
 - No weighted progress change: **37.2% overall / Stage 2 63.60%**; full early-mission win/lose replay remains a Stage 2 exit condition.
+
+
+### 2026-12-07 checkpoint — scheduler-driven timer events
+
+- Connected `HeadlessScenarioRuntime.find_next_active_unit()` to the native post-Unit-update `GameStage.timeElapsed` call: pass calculated `timeTick` into `collect_timeelapsed_events`, then synchronously call `flush_scene_events(active_document)` for a queued match.
+- Added a focused regression proving the scheduler-computed delta triggers a registered `$time(5)` event, dispatches its `go 2` target before returning, removes the one-shot registration, and leaves no pending scene event.
+- Supplemental local validation on the recovery bundle's decoded Stage01 / original Stage01.fd ran 12 sequential turn cycles; all seven NPCs used their headless targetless MovePattern path, and the Stage01 source-line-93 `$time(100)` event dispatched `go 7` on cycle 8 at `stageTime=109.8901`. Player turn completion was an external signal, no NPC movement/attack or mission outcome occurred, section 7 dialogue was not rendered, and encrypted `Stage01.isn` was not read directly.
+- CI push [#47838813167](https://github.com/metastigma-translations/Eustrath/actions/runs/47838813167) and PR validation [#47838830614](https://github.com/metastigma-translations/Eustrath/actions/runs/47838830614) passed **746 tests**, one expected external-archive skip and `python -m compileall -q tools tests`.
+- No overall weighted score change: **37.2% / Stage 2 63.60%**; full early-mission completion remains the Stage 2 exit condition.

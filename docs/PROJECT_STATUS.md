@@ -90,7 +90,7 @@ These are explicit engineering estimates, not measured percentages emitted by th
 - Post-merge CI on `main`: push [#1184](https://github.com/metastigma-translations/Eustrath/actions/runs/47659397053) successful with **549 tests** and `python -m compileall -q tools tests`.
 - Latest added regression: a non-player Pilot fixture now exercises the non-event generic active-turn area caller, confirms `savePlayerPilot:` precedes the area-screen request, and runs target fan-out through the shared post-signal `finishAreaAttack` consumer. Its code commit is `3455c698ec16fc2e8b40dd3b57fe11e0dd986fc3`.
 - Implemented headless scope includes native event collection/dispatch, movement/pathfinding, Unit/Pilot transitions, ordinary Optimus scripted `#attack` weapons 0–4, generic scripted event-area `#attack` IDs 1–6, active-turn area attack IDs 0–6, common area-result finalization, turn scheduler/start/finish prefixes, the initial non-player PP activation prefix, and the full isolated `Map.repairByAI:` operation (target selection, conditional backpointer movement and `GameStage.repairUnit:` effects). Exact evidence and boundaries are in [HEADLESS_RUNTIME.md](HEADLESS_RUNTIME.md).
-- **`runNonPlayerTurn` + battle/turn lifecycle:** `HeadlessScenarioRuntime.execute_non_player_turn_area_then_defensive_pp_fallback(...)` composes the recovered AI decisions through `maybeDoBattle`. The single-target deterministic replay calls the native `evaluate_native_map_battle_expectation(...)` scorer rather than injecting a selected-target report. The per-Unit scorer now rejects an enemy when the active Unit's own weapon selector returns a negative index (Thumb 0x9e28 -> 0x9e9e); an enemy counter weapon alone is not sufficient. A targetless NPC then executes the existing `Map.moveAsMovePattern:` selector/router and reaches the nil-opponent `maybeDoBattle` arm, which synchronously signals `turnFinishedCondition`. A new five-step deterministic replay covers that fallback through finishTurn presentation. The selected-target replay continues through `process_provoking`, `continue_after_finished_provoking`, the real primary Battle/result/resource leaves, `finish_battle_scene`, `finish_turn_before_user_touch`, user-touch signaling and `finish_turn_presentation`. The NPC caller still deliberately sets `GameStage.opponentWeapon=-1` after defensive-risk scoring; the incoming weapon estimate is not a Battle counter slot. `processProvoking` and `finishedProvoking` are stepped explicitly in headless mode, not scheduled on real worker/main threads. The player ordinary-attack callback chain and player BattleSetup counter selector also run headlessly through Battle-scene completion by explicitly stepping callback handoffs. Actual app-process Objective-C execution, real worker/main-thread scheduling, rendered UI/animation/audio and blocking waits remain unimplemented. Player generic MassAttack IDs1–6 and Arch Thunder ID0 now both run through final result presentation in deterministic headless mode. The ID0 path reads `GameStage.fieldScreen.focusCell`; `GameStage` has no separate `focusCell` ivar. A complete early-mission win/lose replay is still unimplemented.
+- **`runNonPlayerTurn` + battle/turn lifecycle:** `HeadlessScenarioRuntime.execute_non_player_turn_area_then_defensive_pp_fallback(...)` composes the recovered AI decisions through `maybeDoBattle`. The single-target deterministic replay calls the native `evaluate_native_map_battle_expectation(...)` scorer rather than injecting a selected-target report. The per-Unit scorer now rejects an enemy when the active Unit's own weapon selector returns a negative index (Thumb 0x9e28 -> 0x9e9e); an enemy counter weapon alone is not sufficient. A targetless NPC then executes the existing `Map.moveAsMovePattern:` selector/router and reaches the nil-opponent `maybeDoBattle` arm, which synchronously signals `turnFinishedCondition`. A new five-step deterministic replay covers that fallback through finishTurn presentation. The selected-target replay continues through `process_provoking`, `continue_after_finished_provoking`, the real primary Battle/result/resource leaves, `finish_battle_scene`, `finish_turn_before_user_touch`, user-touch signaling and `finish_turn_presentation`. The NPC caller still deliberately sets `GameStage.opponentWeapon=-1` after defensive-risk scoring; the incoming weapon estimate is not a Battle counter slot. `processProvoking` and `finishedProvoking` are stepped explicitly in headless mode, not scheduled on real worker/main threads. The player ordinary-attack callback chain and player BattleSetup counter selector also run headlessly through Battle-scene completion by explicitly stepping callback handoffs. The scheduler now connects `findNextActiveUnit` -> Unit timing -> `GameStage.timeElapsed` -> synchronous timer-event flush; `#when $time(N) timeelapsed` targets are dispatched before the next active Unit is returned. A local 12-cycle Stage01 check against the recovery-bundle decoded script / original field map dispatched source-line-93 `go 7` at stageTime 109.8901 on cycle 8. This was not an encrypted `.isn` run: three player turns were externally finished, seven NPC turns selected targetless MovePattern, and the dialogue/UI content of section 7 was not rendered. Actual app-process Objective-C execution, real worker/main-thread scheduling, rendered UI/animation/audio and blocking waits remain unimplemented. Player generic MassAttack IDs1–6 and Arch Thunder ID0 now both run through final result presentation in deterministic headless mode. The ID0 path reads `GameStage.fieldScreen.focusCell`; `GameStage` has no separate `focusCell` ivar. A complete early-mission win/lose replay is still unimplemented.
 - Other explicit limitations: Hecatomb area ID7 has no native shape; UI/animation/audio and blocking waits are not executed; broader victory/defeat rules and a complete playable mission remain outstanding.
 
 **Weighted project progress:** **37.2% overall (37% rounded)** — Stage 0 **86%**, Stage 1 **75%**, Stage 2 **63.60%**, Stage 3 **0%**, Stage 4 **0%**. Stage weights and calculation remain in the table above. This percentage is not the Stage 2 checklist ratio.
@@ -814,3 +814,40 @@ passed **739 tests**, one expected external-archive skip and
 `python -m compileall -q tools tests`. Weighted progress remains
 **37.2% overall / Stage 2 63.60%**; replay coverage does not increase
 functional completion.
+
+
+## 2026-12-07 — scheduler-driven timeelapsed event dispatch
+
+Connected the original `GameStage.findNextActiveUnit` tail through
+`GameStage.timeElapsed` to the headless runtime. The scheduler now passes its
+computed `timeTick` into the existing countdown collector after it has
+advanced all live Units, then synchronously flushes any resulting `sceneEvents`
+using the active scenario document. A timer `go N` callback therefore runs
+at the native scheduler boundary before the selected Unit is returned; the
+test no longer needs to manually call `collect_timeelapsed_events()` or
+`flush_scene_events()`.
+
+Added `test_find_next_active_unit_collects_and_flushes_native_timeelapsed_events`.
+The test registers a `$time(5)` condition, gets a larger `timeTick) from a
+resolved native Unit/Pilot pair, runs `find_next_active_unit()`, and verifies
+the target section flag, one-shot event removal and drained queue. Duplicate
+scheduler passes do not redispatch the same event.
+
+A supplemental local sequential 12-cycle check used the recovery bundle's
+decoded Stage01 script and original Stage01.fd map. All seven starting NPCs
+received one non-player turn via the real Map scorer and targetless MovePattern
+fallback. On cycle 8, at `stageTime=109.8901` with `timeTick=10.8802`, the
+timer registration from Stage01 source line 93 dispatched `go 7` once and
+was removed. The other three player cycles used an external finish-turn
+signal rather than executing player commands; the seven NPCs selected their
+current cells as best approaches, so no movement, combat, kills, or mission
+outcome occurred. Section 7's three dialogue lines remained UI content and
+were not rendered. The scenario input was the decoded recovery-bundle
+`Stage01.txt`, not a direct read of encrypted `Stage01.isn`.
+
+CI code/test push [#47838813167](https://github.com/metastigma-translations/Eustrath/actions/runs/47838813167)
+and PR validation [#47838830614](https://github.com/metastigma-translations/Eustrath/actions/runs/47838830614)
+passed **746 tests**, one expected external-archive skip and
+`python -m compileall -q tools tests`. Weighted progress remains
+**37.2% overall / Stage 2 63.60%**; this closes a scheduler-event integration
+leaf, not the Stage 2 full-early-mission exit condition.

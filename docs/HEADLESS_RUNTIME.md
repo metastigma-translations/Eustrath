@@ -158,7 +158,7 @@ Pass the directory containing the original `.fd` files to `HeadlessScenarioRunti
 
 `Map.constructBackPath:toCell:` decoder reads one byte per cell from its predecessor grid. Marker `1` is the origin; values `2`, `3`, `4`, and `5` step to predecessor cells at `(x-1,y)`, `(x,y-1)`, `(x+1,y)`, and `(x,y+1)`, respectively. It writes these direction bytes while walking backward from the destination. `Map.moveUnit:toCell:` then consumes the bytes in reverse order to step forward from the unit's origin. `reconstruct_backpointer_path(...)` reproduces that decoding and returns forward waypoints, excluding the origin and including the destination. `apply_backpointer_movement_path(...)` feeds those waypoints into the same logical position updates. It validates bounds, the origin marker, malformed codes, incomplete chains, and cycles rather than following an invalid grid indefinitely. This only decodes a predecessor grid that another layer has already built.
 
-`collect_timeelapsed_events(time_tick)` mirrors the native `GameStage.timeElapsed` countdown step. The ARMv7 code reads `GameStage.timeTick`, subtracts that delta from the remaining numeric value stored in the `$time(N)` subject noun, writes the result back through `Noun.setValue:`, and adds the event to `sceneEvents` when the remaining value is zero or below. The caller supplies the measured delta; this API does not create a clock or assume wall-clock units. The separate `Unit.timeElapsed:` method updates unit action timing and is not part of this event collector.
+`collect_timeelapsed_events(time_tick)` mirrors the native `GameStage.timeElapsed` countdown step. The ARMv7 code reads `GameStage.timeTick`, subtracts that delta from the remaining numeric value stored in the `$time(N)` subject noun, writes the result back through `Noun.setValue:`, and adds the event to `sceneEvents` when the remaining value is zero or below. The caller supplies the measured delta; this API does not create a clock or assume wall-clock units. The separate `Unit.timeElapsed:` method updates unit action timing and is not part of this event collector. The runtime scheduler now supplies that delta automatically and flushes due events at the native call site rather than requiring callers to invoke the collector manually.
 
 The battle callback `processKillWithSubject:object:` has a separately reconstructed sequence. The ARMv7 body calls `collectKillingWithSubject:object:`, then `flushSceneEvents`, then `crashUnit:` for the callback's second argument, and finally `collectKilledWithSubject:object:`. `crashUnit:` delegates the visual crash callback and then invokes `killedUnit:`. The latter adds the Unit to `destroyedUnits`, issues the `unitGotDestroyed:` effect request, and removes the Unit from `liveUnits`.
 
@@ -653,7 +653,9 @@ The original ARMv7 code confirms the deterministic scheduling leaf in GameStage.
 - The first sorted Unit becomes activeUnit. Its remainingTurn is stored as GameStage.timeTick and added to GameStage.stageTime.
 - The same time tick is passed to every live Unit through Unit.timeElapsed:. That method increases actionGauge by timeTick * Unit.agility. Separately, when stayUntilTime is positive, it subtracts timeTick; an expired value is clamped to zero, and movePattern == 5 becomes 1.
 
-The headless runtime implements this leaf in select_next_active_unit(...) and exposes it through HeadlessScenarioRuntime.find_next_active_unit(). The update uses native binary32 rounding for the relevant float operations, applies the boss-Pilot and PP8 agility rules, updates the live-unit order, active Unit, timeTick, stageTime, action gauges, and stay timers. Units without a Pilot return native agility zero; malformed or unresolved scenario references fail closed.
+The headless runtime implements this leaf in `select_next_active_unit(...)` and exposes it through `HeadlessScenarioRuntime.find_next_active_unit()`. The update uses native binary32 rounding for the relevant float operations, applies the boss-Pilot and PP8 agility rules, updates the live-unit order, active Unit, timeTick, stageTime, action gauges, and stay timers. Units without a Pilot return native agility zero; malformed or unresolved scenario references fail closed.
+
+After the Unit timing updates, the wrapper also executes the native tail of `GameStage.findNextActiveUnit`: `GameStage.timeElapsed` (ARMv7 IMP 0x19729). It decrements every registered `$time(N)` event by the newly calculated `timeTick`, queues those whose remaining value is zero or below, and immediately calls the active scenario's `flushSceneEvents` before returning the selected Unit. The active `ScenarioDocument` is retained from the last successful `execute_section`; if time processing queues a scene event without an active document, the wrapper fails closed rather than leaving the event silently undispatched.
 
 `wait_for_turn_finished_signal(...)` / `wait_till_turn_finished()` expose the native `turnFinishedCondition` as a nonblocking readiness check. The verified `findNextActiveUnit` scheduler is implemented, including live player-Pilot detection, `isStageOver`, `remainingTurn` ordering, boss-Pilot / PP8 agility, `timeTick` / `stageTime`, action-gauge advancement and `stayUntilTime` countdown. The finish-turn active-Unit tail also models moved-event dispatch, movement PP10 cleanup, the 8000/10000/6000 gauge branches, idle Will trigger 10 and PP13 suppression.
 
@@ -1272,3 +1274,29 @@ routing selected PyroKnight's existing cell (23,10), so native
 `maybeDoBattle` branch signaled `turnFinishedCondition`. This was a
 headless check against the decoded recovery-bundle script, not a direct read
 of the encrypted `Stage01.isn` and not a complete mission replay.
+
+
+## 2026-12-07 scheduler / timeelapsed integration
+
+Recovered call order in the original ARMv7 methods:
+
+- `GameStage.findNextActiveUnit` (IMP 0x1b545) selects the next Unit, stores its `remainingTurn` as `timeTick`, advances every live Unit through `Unit.timeElapsed:`, then calls `GameStage.timeElapsed` before returning.
+- `GameStage.timeElapsed` (IMP 0x19729) scans `eventSet` for condition id 8 (`timeelapsed`), subtracts the current `timeTick` from each registered `$time(N)`, updates the Noun value, and collects matches at zero or below. Its tail flushes scene events synchronously.
+- The headless `find_next_active_unit()` wrapper now calls the existing `collect_timeelapsed_events(report.time_tick)` after `select_next_active_unit`, then calls `flush_scene_events(active_document)` whenever the scene-event queue receives a time match. A match therefore executes its `go N` target before `find_next_active_unit()` returns, as in the native call path.
+
+The new scheduler integration regression registers `#when $time(5) timeelapsed, go 2`,
+computes a real Unit `timeTick` through the scheduler, and checks that section 2
+is dispatched, the registration is removed, and the scene-event queue drains.
+It does not inject a timer delta or call the collector / flush manually.
+
+A local sequential 12-turn check used the recovery bundle's decoded Stage01
+script plus the original Stage01.fd map. Seven starting NPCs each ran their
+native headless non-player turn; their selected fallback was targetless
+MovePattern and no movement was fabricated. On turn 8, with `stageTime`
+109.8901 and `timeTick` 10.8802, Stage01's timer event (source line 93)
+dispatched `go 7` once and its registration was removed. Section 7's three
+dialogue lines remain UI content and were not rendered or spoken. The three
+player turn completions were external finish-turn inputs; player commands,
+combat, movement, win/loss and a complete mission were not exercised. This
+used `Stage01.txt` from the recovery bundle, not a direct read of encrypted
+`Stage01.isn`.

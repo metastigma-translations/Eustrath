@@ -332,3 +332,28 @@ and PR validation [#47833323918](https://github.com/metastigma-translations/Eust
 passed **739 tests**, one expected external-archive skip and
 `python -m compileall -q tools tests`. No weighted functional-progress
 increase is claimed for replay instrumentation.
+
+
+## Scheduler integration regression — automatic timeelapsed dispatch
+
+In addition to the deterministic low-level timer fixture above,
+`tests/test_headless_runtime.py` now verifies the real scheduler call path:
+`find_next_active_unit()` computes `timeTick` from Unit `remainingTurn`,
+advances Unit timers, passes that delta into `GameStage.timeElapsed`, and
+flushes the registered `#when $time(5) timeelapsed` event before returning.
+The target section sets a flag, its one-shot registration is removed, and a
+later scheduler pass does not dispatch it again. The test does not manually
+supply the timer delta or call the event collector / flush functions.
+
+The compact earlier replay still intentionally supplies a fixed 100-tick
+delta to isolate the collector/scene-dispatch pair. The new scheduler test
+covers the automatic call site separately. An additional local check on the
+decoded recovery-bundle Stage01 script / original Stage01.fd map observed the
+real source-line-93 `go 7` timer event dispatch on scheduler cycle 8; it is
+not an encrypted-`.isn` replay or complete mission run.
+
+CI push [#47838813167](https://github.com/metastigma-translations/Eustrath/actions/runs/47838813167)
+and PR [#47838830614](https://github.com/metastigma-translations/Eustrath/actions/runs/47838830614)
+passed **746 tests**, one expected external-archive skip and
+`python -m compileall -q tools tests`. No weighted completion increase is
+claimed for the scheduler integration regression.
