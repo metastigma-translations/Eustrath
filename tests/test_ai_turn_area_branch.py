@@ -309,10 +309,10 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
         self.assertEqual(
             observed,
             [
-                ((), ()),       # initial native Map expectation
-                ((9,), ()),     # temporary PP9 probe
-                ((10,), ()),    # temporary PP10 probe
-                ((12,), (10,)), # PP12 sees permanently activated PP10
+                ((), ()),           # initial native Map expectation
+                ((9,), (9,)),       # tempActPP sets both PP9 flag arrays
+                ((10,), (10,)),     # tempActPP sets both PP10 flag arrays
+                ((12,), (10, 12)),  # PP12 sees PP10 plus temporary PP12
             ],
         )
         self.assertEqual(scorer.call_count, 4)
@@ -359,7 +359,7 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             map_path = Path(directory) / "Stage01.fd"
             rows = [" ".join(["pl"] * grid.width) for _ in range(grid.height)]
-            map_path.write_text("\\n".join(rows), encoding="utf-8")
+            map_path.write_text("\n".join(rows), encoding="utf-8")
             runtime.map_directory = Path(directory)
             runtime.state.stage.map_data_filename = "Stage01"
 
