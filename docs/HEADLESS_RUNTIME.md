@@ -1420,3 +1420,20 @@ That opt-in test requires `EUSTRATH_ORIGINAL_ARCHIVE_ROOT` to contain the
 original `Stage01.isn` and `Stage01.fd`. A successful section-100 dispatch
 would establish the post-kill scenario handoff only; it is not a full combat
 or mission replay, and the next-stage file is not loaded.
+
+
+## 2026-12-07 — native Unit.minHP initialization
+
+Reconstructed the \`Unit.initWithIndex:\` initialization observed in the original
+ARMv7 Mach-O (IMP \`0x1013d\`). The method explicitly stores zero into the
+\`minHP\` ivar at offset \`0x30\`. \`resolve_unit_info()\` now initializes
+\`UnitState.min_hp\` to zero when native Unit initialization is resolved, while
+preserving a later scenario \`#attr minhp=...\` override. This matters because
+\`Unit.adjustedHP:\` clamps damage against \`minHP\`; leaving it unresolved caused
+the first original Stage01 player Battle to stop before applying damage.
+
+Regression coverage verifies both the native zero default and preservation of
+an explicit nonzero scenario override. The original Stage01 Swordsman battle
+now resolves and applies a 3095-damage hit against 2100 HP, removes the
+destroyed Unit from \`liveUnits\`, consumes the attacker's weapon resources and
+completes the ordinary Battle / finishTurn / Section 2 event-dispatch path.
