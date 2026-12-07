@@ -71,11 +71,14 @@ std::vector<std::filesystem::path> resourceRoots() {
 }
 
 std::optional<std::filesystem::path> findResourceFile(std::string_view filename) {
-    static const std::array<std::string_view, 19> folders{{
+    static const std::array<std::string_view, 31> folders{{
         "", "Resources", "resources", "Assets", "assets", "Data", "data",
         "GameData", "GameData/Resources", "GameData/Assets",
-        "Music", "music", "BGM", "bgm", "Audio", "audio",
-        "GameData/Music", "GameData/BGM", "Data/Music"
+        "Textures", "textures", "Texture", "texture",
+        "Images", "images", "UI", "ui",
+        "GameData/Textures", "GameData/textures", "GameData/Texture",
+        "GameData/Images", "GameData/images", "GameData/UI", "GameData/ui",
+        "Music", "music", "BGM", "bgm", "Audio", "audio"
     }};
 
     std::error_code error;
