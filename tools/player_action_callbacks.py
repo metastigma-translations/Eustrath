@@ -607,8 +607,8 @@ def execute_focused_command_heal(
         "hp_before": hp_before,
         "hp_after": hp_after,
         "hp_restored": hp_after - hp_before,
-        "will_power_before": activation.will_power_before,
-        "will_power_after": activation.will_power_after,
+        "will_power_before": activation.will_before,
+        "will_power_after": activation.will_after,
         "turn_finished_condition_signaled": state.stage.turn_finished_condition_signaled,
         "next_state": "FocusedMapUiStateUnitMenu",
     })
