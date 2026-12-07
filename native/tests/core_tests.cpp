@@ -45,7 +45,7 @@ void testScenarioSectionOne() {
 }
 void testOpeningStageSetup() {
     const std::string script=
-        "<begin header>\n#stage: Sample Stage\n#mapfield: SampleMap\n<end header>\n"
+        "<begin header>\n#stage: Sample Stage\n#mapfield: SampleMap\n#bgm: 08\n<end header>\n"
         "<begin 1>\n"
         "#join $pilot(Luke)\n#join $pilot(Tiana)\n"
         "#mount $unit(Huben Draknir) $pilot(Luke)\n"
@@ -57,6 +57,7 @@ void testOpeningStageSetup() {
         "#ignite $unit(Huben Draknir)\n#endchat\n<end 1>\n";
     const auto stage=eustrath::loadOpeningStage(script);
     require(stage.title=="Sample Stage"&&stage.mapData=="SampleMap","header fields lost");
+    require(stage.bgm=="08","scenario BGM identifier was not preserved");
     require(stage.units.size()==3&&stage.liveUnits.size()==3,"opening Unit set incorrect");
     require(stage.pilots.size()==4,"repeated Pilot template was not cloned");
     require(stage.eventDescriptors.size()==1&&stage.effectRequests.size()==1&&stage.chatMarkers==1,
@@ -98,6 +99,7 @@ void testStage01FromExternalFiles(const char* scenarioPath,const char* mapPath) 
     const auto map=eustrath::parseFieldMap(eustrath::readTextFile(mapPath));
     require(map.width==30&&map.height==30,"original Stage01 map dimensions changed");
     require(stage.title=="An Encounter"&&stage.mapData=="Stage01","Stage01 header mismatch");
+    require(stage.bgm=="08","original Stage01 BGM id mismatch");
     require(stage.units.size()==8&&stage.liveUnits.size()==8,"Stage01 Unit count mismatch");
     require(stage.pilots.size()==9,"Stage01 Pilot instance count mismatch");
     require(stage.eventDescriptors.size()==6&&stage.effectRequests.size()==1&&stage.chatMarkers==2,
