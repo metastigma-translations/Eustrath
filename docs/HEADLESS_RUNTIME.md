@@ -968,3 +968,19 @@ The order was checked in ARMv7 `-[GameStage finishTurn]` (IMP `0x1da61`, Thumb `
 If the combat branch returns an unsupported result, the pipeline stops before unit accounting or turn-result presentation and returns the reason. A missing `turnFinishedCondition` signal returns `None` with no state changes. Duplicate pre-touch execution is rejected. No blocking OS wait, user input, rendered panel, or animation is fabricated.
 
 Three integration tests cover the full no-attack/move-only route through touch and presentation, the unsignaled-condition no-op, and duplicate-call rejection. GitHub Actions push run [#1361](https://github.com/metastigma-translations/Eustrath/actions/runs/47756925708) passed **646 tests** and `python -m compileall -q tools tests`.
+
+
+## 2026-12-07 progress — processProvoking / finishedProvoking / enterBattle handoff
+
+Reconstructed the worker-to-main-thread chain after `GameStage.maybeDoBattle`:
+
+- `processProvoking` (ARMv7 IMP `0x16729`) calls `collectProvokedWithSubject:object:` (IMP `0x16905`, native condition ID 1 / `provokedwith`) using activeUnit and opponentUnit, then calls `flushSceneEvents` and schedules `finishedProvoking` through `performSelectorOnMainThread:withObject:waitUntilDone:` with nil / NO.
+- `finishedProvoking` (IMP `0x18205`) checks `hasFlag:@"sys_battledisagreed"`. If the flag is present after the provoked event scripts run, it calls `signalTurnFinished`; if the flag is absent, it calls `enterBattle`.
+- `enterBattle` (IMP `0x18071`) dismisses the active and opponent formations, creates `Battle` with `initWithUnit:weapon:againstUnit:counterWeapon:`, stores it on GameStage, then calls `Battle.showBattleScene`.
+
+Added three headless leaves:
+- `process_provoking(document)` queues the native `provokedwith` pair events, dispatches `flush_scene_events`, and returns an explicit main-thread callback request. It does not create an OS worker thread or autorelease pool.
+- `finished_provoking(process_report)` accepts only a completed worker report and follows the exact flag branch.
+- `enter_battle()` builds `BattleState` from the four native GameStage fields, records both formation dismissals, and requests `Battle.showBattleScene`. It does **not** invent attack dice, apply results, consume weapon resources, or render a battle; those remain explicit later battle-resolution steps.
+
+Regression tests cover the reversed native pair-noun matching for `provokedwith`, a scenario event that restores `sys_battledisagreed` and therefore signals the turn without creating Battle, the absent-flag path that initializes Battle and requests its scene, and fail-closed behavior when event flushing cannot complete. GitHub Actions push run [#1371](https://github.com/metastigma-translations/Eustrath/actions/runs/47757493846) passed **649 tests** and `python -m compileall -q tools tests`.
