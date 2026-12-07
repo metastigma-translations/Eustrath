@@ -20,8 +20,8 @@ from tools.ai_psychics import (
 )
 from tools.combat_resources import unit_area_weapon_selection, unit_is_area_weapon, unit_is_weapon_available
 from tools.pilot_info import activate_pilot_pp, pilot_cancel_temp_act_pp
-from tools.runtime_state import AttackAreaState, Position, RuntimeState
-from tools.combat_calculation import area_weapon_range
+from tools.runtime_state import ArchThunderAimState, AttackAreaState, Position, RuntimeState
+from tools.combat_calculation import area_weapon_range, arch_thunder_ranges
 from tools.attack_area_geometry import resolve_mass_attack_area_shape
 from tools.unit_movement_stats import active_pp_level, calculate_max_hp
 from tools.validate_maps import FieldTypeGrid
@@ -119,6 +119,18 @@ class PlayerAreaAimCommandReport:
     next_state: str
     sound_id: int
     selected_button: bool
+    requested_selectors: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class PlayerArchThunderAimModeReport:
+    active_unit: str
+    weapon_index: int
+    focus_cell: Position
+    aim_range: int
+    attack_range: int
+    aim_cell_valid: bool
+    area_attack_button_enabled: bool
     requested_selectors: tuple[str, ...]
 
 
@@ -858,6 +870,194 @@ def begin_focused_area_attack_aim(
 
 
 
+def _make_focused_arch_thunder_aim_state(
+    state: RuntimeState,
+    focus_cell: Position | tuple[int, int],
+) -> ArchThunderAimState:
+    active_name, active = _active_unit(state)
+    if active.cell_position is None:
+        raise ValueError("active Unit cellPosition is unresolved for Arch Thunder Aim")
+    selection = unit_area_weapon_selection(state, active_name)
+    if selection.weapon_index != 5 or selection.area_weapon_id != 0:
+        raise ValueError("active Unit does not have the reconstructed Arch Thunder weapon")
+    point = _position(focus_cell, "FieldMapScreen.focusCell")
+    ranges = arch_thunder_ranges(state, active_name)
+    aim_distance = (
+        abs(point.x - active.cell_position.x)
+        + abs(point.y - active.cell_position.y)
+    )
+    return ArchThunderAimState(
+        attacker_unit_name=active_name,
+        weapon_index=selection.weapon_index,
+        attack_position=active.cell_position,
+        focus_cell=point,
+        aim_range=ranges.aim_range,
+        attack_range=ranges.attack_range,
+        aim_cell_valid=aim_distance <= ranges.aim_range,
+    )
+
+
+def prepare_focused_arch_thunder_aim_mode(
+    state: RuntimeState,
+    focus_cell: Position | tuple[int, int],
+) -> PlayerArchThunderAimModeReport:
+    """Prepare the native ArchThunderAim overlay; FieldMapScreen owns its focus.
+
+    The native GameStage.archThunderAttack reads GameStage.fieldScreen.focusCell
+    directly. There is no GameStage.focusCell setter or transfer callback.
+    """
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    if state.stage.turn_finished_condition_signaled:
+        raise ValueError("cannot enter ArchThunderAim after the turn-finished signal")
+    aim = _make_focused_arch_thunder_aim_state(state, focus_cell)
+    selectors = (
+        "-[FocusedMapUiController hideActionArea]",
+        "-[FocusedMapUiController disableFieldMenu]",
+        "-[FocusedMapUiController showAreaAttackMenu]",
+        "-[MapUiController effectView]",
+        "-[GameStage activeUnit]",
+        "-[Unit cellPosition]",
+        "-[Unit archThunderAimRange]",
+        "-[MapEffectView setNormalAttackPosition:range:]",
+        "-[Unit archThunderAttackRange]",
+        "-[MapEffectView setArchThunderAttackAt:reach:]",
+        "-[MapUiController focusCell]",
+        "-[MapEffectView moveArchThunderAttackPositionTo:]",
+        "-[FieldMapScreen setFocusPointerEffect:]",
+        "-[FocusedMapUiController setAreaAttackButtonEnabled:]",
+    )
+    for selector in selectors[:3]:
+        _step(state, "setArchThunderAimMode", selector)
+    _step(state, "setArchThunderAimMode", selectors[3])
+    _step(state, "setArchThunderAimMode", selectors[4], active_unit=aim.attacker_unit_name)
+    _step(
+        state, "setArchThunderAimMode", selectors[5],
+        attack_position={"x": aim.attack_position.x, "y": aim.attack_position.y},
+    )
+    _step(
+        state, "setArchThunderAimMode", selectors[6],
+        aim_range=aim.aim_range,
+    )
+    _step(
+        state, "setArchThunderAimMode", selectors[7],
+        native_effect_applied=False,
+        attack_position={"x": aim.attack_position.x, "y": aim.attack_position.y},
+        reach=aim.aim_range,
+        rendered=False,
+    )
+    _step(
+        state, "setArchThunderAimMode", selectors[8],
+        attack_range=aim.attack_range,
+    )
+    _step(
+        state, "setArchThunderAimMode", selectors[9],
+        native_effect_applied=False,
+        attack_position={"x": aim.attack_position.x, "y": aim.attack_position.y},
+        reach=aim.attack_range,
+        rendered=False,
+    )
+    _step(
+        state, "updateArchThunderAttackMenu", selectors[10],
+        focus_cell={"x": aim.focus_cell.x, "y": aim.focus_cell.y},
+    )
+    _step(
+        state, "updateArchThunderAttackMenu", selectors[11],
+        native_effect_applied=False,
+        focus_cell={"x": aim.focus_cell.x, "y": aim.focus_cell.y},
+        aim_cell_valid=aim.aim_cell_valid,
+    )
+    _step(
+        state, "updateArchThunderAttackMenu", selectors[12],
+        native_effect_applied=False,
+        focus_pointer_enabled=aim.aim_cell_valid,
+    )
+    _step(
+        state, "updateArchThunderAttackMenu", selectors[13],
+        native_effect_applied=False,
+        enabled=aim.aim_cell_valid,
+    )
+    state.field_screen_focus_cell = aim.focus_cell
+    state.map_controller_focus_cell = aim.focus_cell
+    state.map_effect_arch_thunder_aim = aim
+    state.map_effect_mass_attack_area = None
+    state.scene_events.append({
+        "type": "native_player_arch_thunder_aim_prepared",
+        "active_unit": aim.attacker_unit_name,
+        "weapon_index": aim.weapon_index,
+        "focus_cell": {"x": aim.focus_cell.x, "y": aim.focus_cell.y},
+        "aim_range": aim.aim_range,
+        "attack_range": aim.attack_range,
+        "aim_cell_valid": aim.aim_cell_valid,
+        "area_attack_button_enabled": aim.aim_cell_valid,
+        "map_effect_rendered": False,
+    })
+    return PlayerArchThunderAimModeReport(
+        active_unit=aim.attacker_unit_name,
+        weapon_index=aim.weapon_index,
+        focus_cell=aim.focus_cell,
+        aim_range=aim.aim_range,
+        attack_range=aim.attack_range,
+        aim_cell_valid=aim.aim_cell_valid,
+        area_attack_button_enabled=aim.aim_cell_valid,
+        requested_selectors=selectors,
+    )
+
+
+def update_focused_arch_thunder_aim(
+    state: RuntimeState,
+    focus_cell: Position | tuple[int, int],
+) -> PlayerArchThunderAimModeReport:
+    """Mirror ArchThunderAim.moveFocusToCell through FieldMapScreen.setFocusOnCell."""
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    current = state.map_effect_arch_thunder_aim
+    if not isinstance(current, ArchThunderAimState):
+        raise ValueError("ArchThunderAim has no prepared MapEffectView overlay")
+    updated = _make_focused_arch_thunder_aim_state(state, focus_cell)
+    if (
+        updated.attacker_unit_name != current.attacker_unit_name
+        or updated.weapon_index != current.weapon_index
+        or updated.attack_position != current.attack_position
+    ):
+        raise ValueError("active Unit/Arch Thunder weapon changed while aim mode was open")
+    selectors = (
+        "-[FocusedMapUiStateArchThunderAim moveFocusToCell:withController:]",
+        "-[FocusedMapUiController moveFocusToCell:]",
+        "-[FieldMapScreen setFocusOnCell:]",
+        "-[MapEffectView setFocusCell:]",
+        "-[FieldMapScreen updateFocusedCellInfo]",
+    )
+    for selector in selectors:
+        _step(
+            state, "moveArchThunderFocus",
+            selector,
+            focus_cell={"x": updated.focus_cell.x, "y": updated.focus_cell.y},
+        )
+    state.field_screen_focus_cell = updated.focus_cell
+    state.map_controller_focus_cell = updated.focus_cell
+    state.map_effect_arch_thunder_aim = updated
+    state.scene_events.append({
+        "type": "native_player_arch_thunder_aim_updated",
+        "active_unit": updated.attacker_unit_name,
+        "focus_cell": {"x": updated.focus_cell.x, "y": updated.focus_cell.y},
+        "aim_range": updated.aim_range,
+        "aim_cell_valid": updated.aim_cell_valid,
+        "area_attack_button_enabled": updated.aim_cell_valid,
+        "map_effect_rendered": False,
+    })
+    return PlayerArchThunderAimModeReport(
+        active_unit=updated.attacker_unit_name,
+        weapon_index=updated.weapon_index,
+        focus_cell=updated.focus_cell,
+        aim_range=updated.aim_range,
+        attack_range=updated.attack_range,
+        aim_cell_valid=updated.aim_cell_valid,
+        area_attack_button_enabled=updated.aim_cell_valid,
+        requested_selectors=selectors,
+    )
+
+
 def _make_focused_mass_attack_area(
     state: RuntimeState,
     focus_cell: Position | tuple[int, int],
@@ -948,7 +1148,9 @@ def prepare_focused_mass_attack_aim_mode(
         native_effect_applied=False,
         enabled=True,
     )
+    state.field_screen_focus_cell = area.aim_point
     state.map_controller_focus_cell = area.aim_point
+    state.map_effect_arch_thunder_aim = None
     state.map_effect_mass_attack_area = area
     state.scene_events.append({
         "type": "native_player_mass_attack_aim_prepared",
@@ -1023,7 +1225,9 @@ def update_focused_mass_attack_aim(
         native_effect_applied=False,
         rendered=False,
     )
+    state.field_screen_focus_cell = area.aim_point
     state.map_controller_focus_cell = area.aim_point
+    state.map_effect_arch_thunder_aim = None
     state.map_effect_mass_attack_area = area
     state.scene_events.append({
         "type": "native_player_mass_attack_aim_updated",
