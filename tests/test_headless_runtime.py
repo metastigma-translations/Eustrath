@@ -3091,6 +3091,95 @@ class ProvokingBattleHandoffTests(unittest.TestCase):
             event_types.index("battle_scene_requested"),
         )
 
+    def test_continuation_composes_finished_provoking_into_battle_scene(self):
+        helper = PrimaryBattleAttackCompositionTests()
+        runtime, attacker, defender, pilot = helper.make_runtime()
+        stage = runtime.state.stage
+        stage.battle = None
+        stage.opponent_unit = defender.name
+        stage.opponent_weapon = -1
+        stage.live_units[:] = [attacker.name, defender.name]
+        stage.map_units[:] = [attacker.name, defender.name]
+        stage.did_move = False
+        stage.did_attack = False
+        stage.did_repair = False
+        stage.turn_finished_condition_signaled = False
+        pilot.player_controlled = True
+        pilot.faction = 0
+        runtime.state.pilots[defender.pilot_name].faction = 1
+
+        worker = runtime.process_provoking(self.document())
+        self.assertTrue(worker.completed)
+
+        handoff = runtime.continue_after_finished_provoking(
+            worker,
+            FieldTypeGrid("<provoking-battle>", 2, 1, (1, 1)),
+            primary_hit_die_roll=0,
+            primary_critical_die_roll=99,
+        )
+
+        self.assertEqual(
+            handoff.finished_provoking.dispatch_selector,
+            "enterBattle",
+        )
+        self.assertIsNotNone(handoff.battle_scene)
+        assert handoff.battle_scene is not None
+        self.assertTrue(handoff.battle_scene.awaiting_battle_scene_finish)
+        self.assertTrue(handoff.awaiting_battle_scene_finish)
+        self.assertFalse(handoff.turn_finished_condition_signaled)
+        battle = stage.battle
+        self.assertIsNotNone(battle)
+        assert battle is not None
+        self.assertIs(battle.attack_result, handoff.battle_scene.primary_attack.result)
+        self.assertTrue(battle.primary_weapon_resources_consumed)
+        self.assertFalse(battle.counter_weapon_resources_consumed)
+        event_types = [event["type"] for event in runtime.state.scene_events]
+        self.assertLess(
+            event_types.index("native_main_thread_selector_requested"),
+            event_types.index("battle_initialized"),
+        )
+        self.assertLess(
+            event_types.index("battle_initialized"),
+            event_types.index("battle_show_battle_scene_started"),
+        )
+        self.assertLess(
+            event_types.index("battle_primary_weapon_resources_consumed"),
+            event_types.index("battle_animation_requested"),
+        )
+
+    def test_continuation_takes_disagreement_signal_branch_without_battle_inputs(self):
+        runtime = self.make_runtime()
+        event = {
+            "source_line": 23,
+            "predicate": "provokedwith",
+            "condition_id": 1,
+            "subject": {"kind": "unit", "value": "Enemy"},
+            "object": {"kind": "unit", "value": "Hero"},
+            "action": 1,
+            "argument": "sys_battledisagreed",
+        }
+        runtime.state.stage.event_set.append(event)
+        worker = runtime.process_provoking(self.document())
+        self.assertTrue(worker.completed)
+
+        handoff = runtime.continue_after_finished_provoking(worker)
+
+        self.assertEqual(
+            handoff.finished_provoking.dispatch_selector,
+            "signalTurnFinished",
+        )
+        self.assertIsNone(handoff.battle_scene)
+        self.assertFalse(handoff.awaiting_battle_scene_finish)
+        self.assertTrue(handoff.turn_finished_condition_signaled)
+        self.assertTrue(runtime.state.stage.turn_finished_condition_signaled)
+        self.assertIsNone(runtime.state.stage.battle)
+        self.assertFalse(
+            any(
+                event.get("type") == "battle_show_battle_scene_started"
+                for event in runtime.state.scene_events
+            )
+        )
+
     def test_unsupported_provoked_event_does_not_dispatch_finished_provoking(self):
         runtime = self.make_runtime()
         event = {
