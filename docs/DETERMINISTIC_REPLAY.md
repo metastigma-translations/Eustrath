@@ -566,3 +566,28 @@ This original-data replay is still a limited continuation: it covers the first p
 tests/test_player_action_callbacks.py adds test_player_attack_callbacks_replace_previous_finished_battle. It seeds a previous BattleState, then executes the ordinary player callback chain. BattleSetup, commandEngage, engageBattle, maybeDoBattle and processProvoking all leave the previous object in GameStage.battle. The finishedProvoking / enterBattle continuation then replaces it with a new BattleState for the current player-selected opponent, after which battleSceneFinished completes.
 
 This test captures the native lifetime boundary. It is not a new original Stage01 combat replay and uses the existing Tianerx Optimus callback fixture. The original Stage01 combat replay remains separately limited to the first Huben/Swordsman Battle and one subsequent Defender NPC response.
+
+
+## Original Stage01 loss-path regression — seeded Battle and Section 4
+
+Opt-in test_original_stage01_defeat_runs_section4_and_stops_scheduler was
+added to tests/test_original_stage01_combat_replay.py. It loads the original
+encrypted Stage01.isn and original Stage01.fd, executes original Section 1,
+then seeds the already-selected PyroKnight / Huben Draknir Battle at the
+defeat handoff with Huben HP=1065. The primary AttackResult is built by the
+existing native-derived combat calculation using explicit rolls (hit=0,
+critical=99); the original tables produce 1306 damage and a lethal result.
+
+The normal Battle finish callback dispatches original Section 4. That
+section's exact specificunit Huben Draknir attribute is now parsed as one
+multiword Unit name, and Defender receives MovePattern 2 targeting Huben.
+After the explicit user-touch signal and final presentation, the original
+destroyed-Unit check matches allied Luke / Pilot ID 1, sets GameStage.isGameOver,
+and the next scheduler pass returns no active Unit with gameOver=true and
+stageOver=true.
+
+This test verifies an original-data defeat callback, not every preceding
+player movement and NPC cycle in one continuous replay. It uses a seeded
+Battle boundary to isolate the Section 4 / Battle.finishTurn / GameOver
+handoff. It is not labelled as the complete Stage01 mission replay or a
+byte-identical DeterministicReplayRecorder session.
