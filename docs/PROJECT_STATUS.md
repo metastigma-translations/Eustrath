@@ -1144,3 +1144,42 @@ Validation on code/test HEAD 8d0a2fcb56afaa334323c9dfe2b1bcbfce859bcf:
   same result.
 
 Weighted progress remains 37.2% overall / Stage 2 63.60%.
+
+
+## 2026-12-07 — complete #when predicate and wildcard Unit-noun audit
+
+Scanned all 57 decoded scenario files: **317 active #when directives** and
+**37 distinct $unit(...) values**. Seven native predicates appear in active
+scenario lines (315 total); the other two one-off spellings are unsupported:
+Stage09 line 123 uses foughtwithdb, and Stage61 line 176 uses isdestoryed.
+The original binary contains foughtwith / isdestroyed and their native
+collectors, but no matching token or collector for either misspelling.
+Headless registration retains them verbatim with no condition ID or runtime
+handler. Neither is silently aliased.
+
+The original executable also exposes collectMissedWithSubject:object: and
+collectKilledWithSubject:object:. Their native IDs (3 and 6) were already
+present in EVENT_CONDITION_IDS and the generic pair collector already
+handled them; EVENT_RUNTIME_HANDLERS was missing the semantic links. Added
+those mappings.
+
+All six wildcard Unit spellings actually present in the scenario corpus are
+covered by the native-derived matcher: any-enemy (51), any-ally (94),
+any-allies (1), any-Sniper (2), all-enemies (44), all-allies (5).
+The plural any-allies alias now has a direct regression; any-model uses
+case-sensitive model matching, and all-* are evaluated only by the special
+all-destroyed collector rather than by individual Unit matching.
+
+Validation on code/test HEAD 7fc5550bcf6a9df8d5ab42ddb7e6852bc4b0ce46:
+- Focused local event / semantics / runtime set: **176 tests passed, one
+  expected external-archive skip**.
+- Local compileall passed.
+- Push CI [#47888955372](https://github.com/metastigma-translations/Eustrath/actions/runs/47888955372):
+  **765 tests**, five expected external-data skips, compileall passed.
+- PR CI [#47888966977](https://github.com/metastigma-translations/Eustrath/actions/runs/47888966977):
+  same result.
+
+The Stage 1 wildcard noun audit is complete. Attribute-qualified #if
+predicates (hpisbelow, side, levelisabove) and the two unresolved source
+spellings remain open. No weighted progress increase is claimed;
+overall remains **37.2% / Stage 2 63.60%**.
