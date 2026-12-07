@@ -140,14 +140,17 @@ def prepare_battle_finish_experience(
     ) >= 0
     counter_destroyed: bool | None = None
 
-    if player_controlled:
-        if countered:
-            attack_result.experience = _require_i32(
-                counter_result.experience, "Battle.counterResult.experience"
-            )
-            attack_result.level = _require_i32(
-                counter_result.level, "Battle.counterResult.level"
-            )
+    if player_controlled and countered:
+        # The native caller reads the reverse result only after
+        # opponentCountered (counterResult.damage >= 0) is true. When the
+        # no-counter sentinel is negative, the rest of that zero-initialized
+        # AttackResult is not a valid result and must not be inspected.
+        attack_result.experience = _require_i32(
+            counter_result.experience, "Battle.counterResult.experience"
+        )
+        attack_result.level = _require_i32(
+            counter_result.level, "Battle.counterResult.level"
+        )
         if not isinstance(counter_result.destroyed, bool):
             raise ValueError("Battle.counterResult.destroyed flag is unknown")
         counter_destroyed = counter_result.destroyed
