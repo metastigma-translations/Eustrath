@@ -828,7 +828,7 @@ test no longer needs to manually call `collect_timeelapsed_events()` or
 `flush_scene_events()`.
 
 Added `test_find_next_active_unit_collects_and_flushes_native_timeelapsed_events`.
-The test registers a `$time(5)` condition, gets a larger `timeTick) from a
+The test registers a `$time(5)` condition, gets a larger `timeTick` from a
 resolved native Unit/Pilot pair, runs `find_next_active_unit()`, and verifies
 the target section flag, one-shot event removal and drained queue. Duplicate
 scheduler passes do not redispatch the same event.
