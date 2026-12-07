@@ -11,7 +11,6 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(EUSTRATH_FETCH_SDL3 "Fetch SDL3 when no SDL3 package is installed" ON)
 option(EUSTRATH_FETCH_SDL3_IMAGE "Fetch SDL3_image when no package is installed" ON)
-option(EUSTRATH_FETCH_SDL3_MIXER "Fetch SDL3_mixer when no package is installed" ON)
 
 find_package(SDL3 3.4.0 CONFIG QUIET)
 if(NOT TARGET SDL3::SDL3 AND EUSTRATH_FETCH_SDL3)
@@ -38,9 +37,7 @@ if(NOT TARGET SDL3::SDL3 AND EUSTRATH_FETCH_SDL3)
     FetchContent_MakeAvailable(SDL3)
 endif()
 
-# SDL3 is built static below. Keep this normal variable OFF before configuring
-# sibling SDL3_image and SDL3_mixer projects so they select SDL3::SDL3 rather
-# than looking for the unavailable SDL3::SDL3-shared component.
+# SDL3 is built static. Keep this normal variable OFF while configuring SDL3_image.
 set(BUILD_SHARED_LIBS OFF)
 
 if(NOT TARGET SDL3::SDL3)
@@ -83,39 +80,6 @@ if(NOT TARGET SDL3_image::SDL3_image)
     message(FATAL_ERROR "SDL3_image was not found and could not be fetched")
 endif()
 
-find_package(SDL3_mixer CONFIG QUIET)
-if(NOT TARGET SDL3_mixer::SDL3_mixer AND EUSTRATH_FETCH_SDL3_MIXER)
-    set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-    set(SDLMIXER_VENDORED OFF CACHE BOOL "" FORCE)
-    set(SDLMIXER_INSTALL OFF CACHE BOOL "" FORCE)
-    set(SDLMIXER_TESTS OFF CACHE BOOL "" FORCE)
-    set(SDLMIXER_EXAMPLES OFF CACHE BOOL "" FORCE)
-    set(SDLMIXER_GME OFF CACHE BOOL "" FORCE)
-    set(SDLMIXER_MOD OFF CACHE BOOL "" FORCE)
-    set(SDLMIXER_MIDI OFF CACHE BOOL "" FORCE)
-    set(SDLMIXER_OPUS OFF CACHE BOOL "" FORCE)
-    set(SDLMIXER_WAVPACK OFF CACHE BOOL "" FORCE)
-    set(SDLMIXER_MP3 ON CACHE BOOL "" FORCE)
-    set(SDLMIXER_MP3_DRMP3 ON CACHE BOOL "" FORCE)
-    set(SDLMIXER_MP3_MPG123 OFF CACHE BOOL "" FORCE)
-    set(SDLMIXER_FLAC ON CACHE BOOL "" FORCE)
-    set(SDLMIXER_FLAC_DRFLAC ON CACHE BOOL "" FORCE)
-    set(SDLMIXER_FLAC_LIBFLAC OFF CACHE BOOL "" FORCE)
-    set(SDLMIXER_VORBIS_STB ON CACHE BOOL "" FORCE)
-    set(SDLMIXER_VORBIS_VORBISFILE OFF CACHE BOOL "" FORCE)
-    set(SDLMIXER_VORBIS_TREMOR OFF CACHE BOOL "" FORCE)
-    FetchContent_Declare(
-        SDL3_mixer
-        GIT_REPOSITORY https://github.com/libsdl-org/SDL_mixer.git
-        GIT_TAG release-3.2.0
-        GIT_SHALLOW TRUE
-    )
-    FetchContent_MakeAvailable(SDL3_mixer)
-endif()
-if(NOT TARGET SDL3_mixer::SDL3_mixer)
-    message(FATAL_ERROR "SDL3_mixer was not found and could not be fetched")
-endif()
-
 add_library(eustrath_core
     native/src/des.cpp
     native/src/field_map.cpp
@@ -140,8 +104,20 @@ target_link_libraries(Eustrath PRIVATE
     eustrath_core
     SDL3::SDL3
     SDL3_image::SDL3_image
-    SDL3_mixer::SDL3_mixer
 )
+
+if(WIN32)
+    target_link_libraries(Eustrath PRIVATE mfplat mfreadwrite mfuuid ole32)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(EUSTRATH_FFMPEG REQUIRED IMPORTED_TARGET
+        libavformat libavcodec libavutil libswresample
+    )
+    target_link_libraries(Eustrath PRIVATE PkgConfig::EUSTRATH_FFMPEG)
+else()
+    message(FATAL_ERROR "Original M4A audio decoding is supported on Windows and Linux")
+endif()
+
 if(MSVC)
     target_compile_options(Eustrath PRIVATE /W4 /permissive-)
 else()
