@@ -97,6 +97,28 @@ class UnitMovementStatsTests(unittest.TestCase):
         self.assertEqual(unit.base_stats.mobility, 6)
         self.assertEqual(unit.base_movement_type, 2)
 
+    def test_resolve_unit_info_defaults_native_zero_initialized_ai_policy_fields(self):
+        state = RuntimeState()
+        unit = state.unit("PyroKnight")
+
+        resolve_unit_info(unit)
+
+        self.assertEqual(unit.attack_type, 0)
+        self.assertEqual(unit.attack_preference, 0)
+        self.assertEqual(unit.move_pattern, 0)
+        self.assertEqual(unit.repair_module, 0)
+
+        # Script #attr overrides survive later native UnitInfo resolution.
+        unit.attack_type = 3
+        unit.attack_preference = 2
+        unit.move_pattern = 4
+        unit.repair_module = 7
+        resolve_unit_info(unit)
+        self.assertEqual(unit.attack_type, 3)
+        self.assertEqual(unit.attack_preference, 2)
+        self.assertEqual(unit.move_pattern, 4)
+        self.assertEqual(unit.repair_module, 7)
+
     def test_resolve_unit_info_seeds_base_stats_and_zero_upgrade(self):
         state = RuntimeState()
         unit = state.unit("Tianerx")
