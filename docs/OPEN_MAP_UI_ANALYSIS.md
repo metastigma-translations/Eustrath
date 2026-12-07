@@ -107,6 +107,55 @@ A successful earlier action prevents later checks. This is not an attack-first o
 
 This is a real repair action, not merely a panel-opening request.
 
+## Cancel and Tactics command callbacks
+
+The two toolbar callbacks are not the same kind of action:
+
+- `OpenMapUiController.commandTactics` (Thumb `0x47a78`) calls `SoundManager.soundManager`, plays sound **0x1a**, then sends `openSystemPanel` to the controller's `mapScreen`. It does not send an action to `uiState` or change the Unit/turn state directly. The effect belongs to the FieldMapScreen system-panel path.
+- `OpenMapUiController.commandCancel` (Thumb `0x47abc`) plays sound **0x1b**, then sends `cancelActionWithController:self` to the current `uiState`.
+- `OpenMapUiController.cancelAttack` (Thumb `0x48598`) sends the same `cancelActionWithController:self` message to the current `uiState`, but does not play a sound itself.
+
+The current state therefore owns the meaning of Cancel. It is not a single hard-coded "go to Default" callback.
+
+### State-specific Cancel dispatch
+
+| Current state | `cancelActionWithController:` IMP | Result |
+|---|---:|---|
+| NoControl | `0x49030` | Empty / no-op |
+| Default | `0x49034` | Empty / no-op |
+| UnitMenu | inherits `OpenMapUiState` `0x49040` | Hide action area, switch to Default |
+| UnitInfo | inherits `OpenMapUiState` `0x49040` | Hide action area, switch to Default |
+| UnitMoved | `0x49318` | Call controller `cancelMove` |
+| AttackSetup | `0x492b0` | Call controller `cancelAttackSetupMode` |
+| MassAttackAim | `0x491a0` | Call controller `cancelMassAttackAimMode` |
+| ArchThunderAim | `0x491f4` | Call controller `cancelArchThunderAimMode` |
+| SelectHealTarget | `0x49248` | Call controller `cancelHealTargetMode` |
+
+The base `OpenMapUiState.cancelActionWithController:` body (Thumb `0x49040`) sends `hideActionArea` to `controller.mapScreen`, obtains `[OpenMapUiState stateDefault]`, then sends `changeToUiState:` to the controller. UnitMenu and UnitInfo use this inherited behavior because they do not override the selector.
+
+The Default and NoControl states deliberately override Cancel with an empty `bx lr` body. Those states do not fall through to the base "hide action area / return to Default" behavior.
+
+### Actual move cancellation
+
+`OpenMapUiController.cancelMove` (Thumb `0x47ffc`) is a real rollback sequence, not merely a state change:
+
+1. `mapScreen.disableUserInteraction`.
+2. Resolve `mapScreen.map` and `gameStage.activeUnit`.
+3. Send `Map.moveUnitBackToStartPosition:` with the active Unit.
+4. Send `GameStage.setDidMove:NO`.
+5. `mapScreen.enableUserInteraction`.
+6. Obtain `[OpenMapUiState stateUnitMenu]` and call `changeToUiState:`.
+
+No `signalTurnFinished`, weapon resource use, or attack is issued by this cancellation method. It explicitly reverses the movement action and clears the moved flag before restoring UnitMenu.
+
+### AttackSetup cancellation and `lastState`
+
+`OpenMapUiStateAttackSetup.cancelActionWithController:` (Thumb `0x492b0`) delegates to `OpenMapUiController.cancelAttackSetupMode`. That method (Thumb `0x47fa4`) reads the controller's `lastState` ivar at **+32** and calls `changeToUiState:` with that state. It does not itself issue `signalTurnFinished`, create a Battle, or set attack results.
+
+The controller's `changeToUiState:` (Thumb `0x48670`) writes the supplied state into the current `uiState` ivar at **+28**, then calls `beginWithController:self` on the new state. The body does not update `lastState`; the code that populates that separate ivar has not yet been identified. Do not assume that `lastState` is always Default.
+
+`OpenMapUiController.setAttackSetupMode` (Thumb `0x47fc0`) hides the Tactics button and UnitMenu, then asks `FieldMapScreen.showAttackPanel:NO` to begin the attack setup UI. That call is a panel/setup request, not the actual battle-confirmation action.
+
 ## Cell eligibility is represented by MapEffectView.cellState bits
 
 `MapUiController` composes high-level map ownership checks with per-cell flags:
