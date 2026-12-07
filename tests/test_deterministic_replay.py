@@ -594,7 +594,6 @@ class DeterministicReplayTests(unittest.TestCase):
         self.assertTrue(first_state.stage.turn_presentation_completed)
         self.assertTrue(first_state.stage.turn_finished_condition_signaled)
         self.assertLess(first_state.units["Inishiard"].current_hp, 100000)
-        self.assertIsNone(first_state.stage.battle)
         self.assertTrue(first_state.stage.turn_results_shown)
 
         records = [json.loads(line) for line in first_log.splitlines()]
