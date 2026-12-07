@@ -869,12 +869,12 @@ The AI nil-target score and aim-point search are now implemented as standalone h
 
 Added the per-target scan in tools/ai_expectation.py from ARMv7 IMP Map.battleExpectationOfUnit:atPosition:moved: (0x9cfd). native_unit_is_enemy mirrors Unit.isEnemyUnit: / Pilot.isEnemy: using Pilot faction comparison, including the native nil-Pilot cases; Unit.faction and playerControlled are not substitutes. native_weapon_for_attack mirrors Unit.weaponForAttackAgainst:hasMoved:isCounter: (0x29469): ascending weapon scan, availability gate, area-weapon exclusion, native low-hit, lethal, and nonlethal good/excellent-accuracy decision tree, damage and energy preference. The counter weapon is selected with hasMoved=NO and isCounter=YES; the active weapon uses the method's moved argument and isCounter=NO.
 
-The per-unit evaluator temporarily sets the active Unit's candidate position, walks GameStage.liveUnits in order, chooses and scores each enemy counter before the active Unit's own weapon, applies the attackType combination (own; own/3-counter; own-counter/2; own-counter/10), keeps the first equal-scoring target and restores the original position in finally. Nine new tests cover faction semantics, area exclusion, good/excellent accuracy ranking, lethal/energy preference, attack/counter scoring, stable ties, no-target defaults and exception cleanup.
+The per-unit evaluator temporarily sets the active Unit's candidate position, walks GameStage.liveUnits in order, chooses each enemy's counter weapon before the active Unit's own weapon, and applies the attackType combination (own; own/3-counter; own-counter/2; own-counter/10) only when the active Unit's own selector returns a non-negative weapon index. The native branch at Thumb 0x9e28 -> 0x9e9e skips that enemy candidate when the active Unit has no weapon; an enemy counter weapon on its own is insufficient. The first equal-scoring eligible target is preserved and the original position is restored in finally. Tests cover faction semantics, area exclusion, weapon ranking, attack/counter scoring, counter-only rejection, stable ties, no-target defaults and exception cleanup.
 
 Historical boundary at the per-unit scorer checkpoint; superseded by the following outer Map.battleExpectation: implementation. The returned numeric score is reconstructed; the remaining opaque 20-byte payload is not fabricated because it includes process-local native identity. The defensive PP9/PP10/PP12 helper still requires the outer Map expectation callback; the live runNonPlayerTurn defensive fallback is not yet end-to-end connected. Weighted project progress remains 36.3%.
 
 
-Weapon selection and availability both now use native Unit.energyConsumption: semantics: active PP14 removes EN cost for ordinary (non-area) weapons, but not area weapons. An additional availability test covers the PP14 discount at zero current EN. Missing weapon indexes remain `-1`; the per-unit scorer still records the first enemy with zero own/counter contribution rather than dropping the enemy candidate.
+Weapon selection and availability both now use native Unit.energyConsumption: semantics: active PP14 removes EN cost for ordinary (non-area) weapons, but not area weapons. An additional availability test covers the PP14 discount at zero current EN. Missing weapon indexes remain `-1`; the per-unit scorer now follows the native negative-own-weapon branch and drops that enemy candidate even when its counter weapon is available.
 
 ## 2026-12-07 progress — outer Map.battleExpectation: scorer
 
@@ -916,9 +916,9 @@ The repair + area + defensive-PP boundary is now available as one explicit headl
 
 The native Map report is now retained in NativeDefensivePPActionsReport when the native scorer is used. It tracks the baseline result and only advances the retained result when a temporary PP strictly improves the score; therefore the selected target/cell/weapon payload corresponds to the PP state left active after the PP9/10/12 sequence, not merely the last attempted probe.
 
-Added execute_non_player_turn_post_pp_action(...) for the next runNonPlayerTurn block. When the Map report contains an opponent it requests Unit.aiUseFullForce, records the raw _DLWaitTime argument 0x33333333 when the selected CGPoint differs, applies the already reconstructed Map mobility backpointer path through logical setCellPosition updates, requests GameStage.focusActiveUnit, records the exact ABI argument values passed to Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon:, requests GameStage.showAttackPanelForAIAttack, stores GameStage.opponentUnit and opponentWeapon=-1, then records GameStage.maybeDoBattle. If no opponent is selected, it records a Map.moveAsMovePattern: request and then maybeDoBattle; the complex targetless movement algorithm itself is not claimed as ported.
+Added execute_non_player_turn_post_pp_action(...) for the next runNonPlayerTurn block. When the Map report contains an opponent it requests Unit.aiUseFullForce, records the raw _DLWaitTime argument 0x33333333 when the selected CGPoint differs, applies the already reconstructed Map mobility backpointer path through logical setCellPosition updates, requests GameStage.focusActiveUnit, records the exact ABI argument values passed to Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon:, loads but does not message showAttackPanelForAIAttack, stores GameStage.opponentUnit and opponentWeapon=-1, then records GameStage.maybeDoBattle. If no opponent is selected, the composer executes Map.moveAsMovePattern: target selection and approach routing before maybeDoBattle; the nil-opponent branch signals turnFinishedCondition synchronously.
 
-The method now models the selected-opponent aiUseFullForce / PP5 decision and the Veto/Aim/Strengthen/Elude-Fortify psychic PP leaves when their required inputs are available. Attack-panel rendering and maybeDoBattle's downstream battle/UI wait remain external requests. It does not signal turnFinishedCondition. Three tests cover selected-target movement/argument order, the no-opponent move-pattern fallback, and the same-cell no-wait branch.
+The method now models the selected-opponent aiUseFullForce / PP5 decision and the Veto/Aim/Strengthen/Elude-Fortify psychic PP leaves when their required inputs are available. Attack-panel rendering, worker/main-thread scheduling, animation/audio and blocking waits remain external. With no selected opponent, maybeDoBattle takes the native nil-opponent arm and signals turnFinishedCondition. The targetless deterministic replay checks Map scoring -> MovePattern 4 / targetRegion -> approach route -> maybeDoBattle -> synchronous turn-finished signal -> finishTurn presentation.
 
 
 ## 2026-12-07 progress — complete the selected-target / targetless branch after PP
@@ -927,7 +927,7 @@ The accepted NativeMapBattleExpectationReport is now attached to NativeDefensive
 
 Added execute_non_player_turn_post_pp_action(...) and connected it to the one-call composer whenever the native Map report is available. The selected-opponent branch follows the recovered order: Unit.aiUseFullForce request; GameStage.activeWeapon = report +8; when CGPoint differs, set didMove, request _DLWaitTime with raw argument 0x33333333, invoke Map.moveUnit:toCell: using the existing mobility backpointers for logical Unit position updates, then request focusActiveUnit; invoke Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon: with the corrected native ABI arguments (report +0x18 in `opponentWeapon` / r3, report +0x08 on the stack as `withWeapon`); the selector `showAttackPanelForAIAttack` is loaded but not messaged; store opponentUnit and opponentWeapon=-1; finally request maybeDoBattle.
 
-If there is no selected opponent, the branch records Map.moveAsMovePattern: and then maybeDoBattle. Its complex movement-policy algorithm is still not ported, and the rendered attack panel, animation/audio and maybeDoBattle battle/UI dispatch remain explicit requests, not simulated transitions. The code does not signal turnFinishedCondition. Three tests cover selected-cell movement, exact psychic selector argument order, no-opponent fallback, and no movement wait when the selected position equals the current cell.
+If there is no selected opponent, the branch executes the reconstructed Map.moveAsMovePattern: target selection and two-phase approach routing, then calls maybeDoBattle. A selected approach equal to the actor's current cell does not call Map.moveUnit:toCell:; when no opponent exists, maybeDoBattle synchronously signals turnFinishedCondition. The deterministic targetless replay covers this transition and finishTurn presentation. Actual view rendering, the asynchronous processProvoking thread on the selected-opponent branch, battle animation/audio and blocking waits remain outside the headless runtime.
 
 
 ## 2026-12-07 progress — Unit.aiUseFullForce / PP5 probability
@@ -1234,3 +1234,41 @@ Focused tests now cover 10 cases: default UnitMenu, co-located first Map-list oc
 The current recorder is documented in [DETERMINISTIC_REPLAY.md](DETERMINISTIC_REPLAY.md) and implemented in `tools/deterministic_replay.py`. It emits a versioned JSONL header plus one record per explicitly invoked callback. Each step stores caller-supplied inputs, full RuntimeState hashes before/after, the callback result, newly appended `scene_events`, and an exception record before rethrow. Canonical serialization preserves native list order, sorts mappings/sets, encodes floats exactly with `float.hex()`, and rejects unknown object types. A deterministic Stage01 event-slice regression verifies byte-identical logs and final-state hashes across two independent runs.
 
 This records a replay for later inspection; it does not itself rerun or verify a replay against a previously committed golden file. The first fixture covers the Stage01 destroyed-enemy and fixed timer-event dispatch slice, not a full early mission. Combat/area/NPC replay baselines and a full original-data win/loss replay remain open.
+
+
+## 2026-12-07 disassembly correction — per-Unit target eligibility
+
+A further read of the original ARMv7 Thumb body for
+`Map.battleExpectationOfUnit:atPosition:moved:` (IMP 0x9cfd) corrected the
+candidate gate. The enemy's counter weapon is selected and its defensive-risk
+score is calculated first. The active Unit's own ordinary weapon is then
+selected using the supplied `moved` value and `isCounter=NO`. At Thumb
+`0x9e28`, a negative own weapon index branches to `0x9e9e`, skipping the
+enemy entirely. Therefore a counter weapon on the enemy does not make that
+enemy an eligible target when the active Unit itself cannot attack it.
+
+`evaluate_native_battle_expectation_of_unit()` now implements that gate:
+negative own weapon -> continue to the next live Unit; only a non-negative
+own index is scored and retained. The outer `Map.battleExpectation:` still
+keeps the first *eligible* result, including a zero or negative score, and
+replaces it only on a strict greater-than score. This is distinct from the
+inner per-enemy eligibility condition.
+
+Two regressions cover the no-weapons and counter-only cases. The native
+targetless path then proceeds through the existing `Map.moveAsMovePattern:`
+selector/router. A deterministic replay exercises that entire nil-opponent
+path through `maybeDoBattle` and confirms its synchronous
+`signalTurnFinished` behavior.
+
+### Targetless Stage01 data check
+
+A local supplemental check used the recovery bundle's decoded Stage01 script
+and its original Stage01.fd map (30×30). With PyroKnight as the active NPC
+and the native zero-initialized attackType/repair-module values, the native
+Map scorer evaluated 80 candidate positions and retained no enemy. The
+subsequent MovePattern 4 / targetRegion branch selected (7,25); approach
+routing selected PyroKnight's existing cell (23,10), so native
+`Map.moveUnit:toCell:` was not requested. The nil-opponent
+`maybeDoBattle` branch signaled `turnFinishedCondition`. This was a
+headless check against the decoded recovery-bundle script, not a direct read
+of the encrypted `Stage01.isn` and not a complete mission replay.

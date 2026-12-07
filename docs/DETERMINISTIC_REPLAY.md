@@ -286,3 +286,49 @@ CI push [#47829631257](https://github.com/metastigma-translations/Eustrath/actio
 passed **737 tests**, one expected external-archive skip, and
 `python -m compileall -q tools tests`. No weighted functional-progress
 increase is claimed for replay instrumentation.
+
+
+## Seventh regression slice — native targetless MovePattern fallback
+
+Added `run_npc_targetless_move_pattern_replay()` and
+`test_npc_targetless_move_pattern_replays_byte_identically()`. The five
+recorded callbacks are:
+
+1. Prepare the NPC active turn.
+2. Run the default native `Map.battleExpectation:` scorer and post-PP action
+   continuation, with no injected Map report.
+3. Finish the turn and prepare the user-touch wait.
+4. Explicitly signal and check the external user-touch condition.
+5. Run final turn presentation and scene-event flush.
+
+The fixture uses Legnus / Tiana at (2,2), Inishiard / Luke at (27,27), and
+a 30×30 all-Plain field grid with the native `FIELD_MOVEMENT_COSTS` table.
+The active Unit has MovePattern 4 with targetRegion (23,23,2,2), but the
+opponent is outside its ordinary-weapon range. The native per-Unit scorer
+therefore returns no selected opponent. The targetless continuation selects
+the region point (23,23); the approach router selects the actor's current
+cell (2,2), so it does not call `Map.moveUnit:toCell:` or invent movement
+waypoints. `maybeDoBattle` takes the nil-opponent arm and synchronously
+signals `turnFinishedCondition`. The test then completes finishTurn,
+user-touch and final presentation.
+
+The replay also covers a binary-confirmed eligibility correction at
+`Map.battleExpectationOfUnit:atPosition:moved:`: the opposing counter slot
+is used for defensive-risk scoring, but if the active Unit's own selector
+returns a negative weapon index (Thumb 0x9e28 -> 0x9e9e), the enemy is skipped.
+A counter weapon alone cannot make the enemy a selected target. The outer
+Map scorer still selects the first eligible target result, including
+zero/negative scores, and applies strict greater-than to later candidates.
+
+Two independent runs must yield byte-identical JSONL and identical complete
+RuntimeState hashes. This is synthetic callback integration; it does not read
+the encrypted original `Stage01.isn` or constitute a full mission replay.
+The supplemental recovery-bundle Stage01 data check is described in
+`docs/HEADLESS_RUNTIME.md` and is not presented as direct encrypted-file
+execution.
+
+CI push [#47833312781](https://github.com/metastigma-translations/Eustrath/actions/runs/47833312781)
+and PR validation [#47833323918](https://github.com/metastigma-translations/Eustrath/actions/runs/47833323918)
+passed **739 tests**, one expected external-archive skip and
+`python -m compileall -q tools tests`. No weighted functional-progress
+increase is claimed for replay instrumentation.

@@ -90,7 +90,7 @@ These are explicit engineering estimates, not measured percentages emitted by th
 - Post-merge CI on `main`: push [#1184](https://github.com/metastigma-translations/Eustrath/actions/runs/47659397053) successful with **549 tests** and `python -m compileall -q tools tests`.
 - Latest added regression: a non-player Pilot fixture now exercises the non-event generic active-turn area caller, confirms `savePlayerPilot:` precedes the area-screen request, and runs target fan-out through the shared post-signal `finishAreaAttack` consumer. Its code commit is `3455c698ec16fc2e8b40dd3b57fe11e0dd986fc3`.
 - Implemented headless scope includes native event collection/dispatch, movement/pathfinding, Unit/Pilot transitions, ordinary Optimus scripted `#attack` weapons 0–4, generic scripted event-area `#attack` IDs 1–6, active-turn area attack IDs 0–6, common area-result finalization, turn scheduler/start/finish prefixes, the initial non-player PP activation prefix, and the full isolated `Map.repairByAI:` operation (target selection, conditional backpointer movement and `GameStage.repairUnit:` effects). Exact evidence and boundaries are in [HEADLESS_RUNTIME.md](HEADLESS_RUNTIME.md).
-- **`runNonPlayerTurn` + battle/turn lifecycle:** `HeadlessScenarioRuntime.execute_non_player_turn_area_then_defensive_pp_fallback(...)` composes the recovered AI decisions through `maybeDoBattle`. The single-target deterministic replay now calls the native `evaluate_native_map_battle_expectation(...)` scorer rather than injecting a selected-target report: it builds mobility/occupancy maps, scans candidate cells and live enemy Units, selects ordinary weapons with the native selector, combines attack/counter expectations by attackType and carries the selected cell/opponent/weapon into the post-PP callback. The same replay then runs `process_provoking`, `continue_after_finished_provoking`, the real primary Battle/result/resource leaves, `finish_battle_scene`, `finish_turn_before_user_touch`, user-touch signaling and `finish_turn_presentation`. The NPC `runNonPlayerTurn` caller still deliberately sets `GameStage.opponentWeapon=-1` after defensive-risk scoring; this incoming weapon estimate is not a Battle counter slot. `processProvoking` and `finishedProvoking` are stepped explicitly in headless mode, not scheduled on real worker/main threads. The player ordinary-attack callback chain and player BattleSetup counter selector also run headlessly through Battle-scene completion by explicitly stepping callback handoffs. Actual app-process Objective-C execution, real worker/main-thread scheduling, rendered UI/animation/audio and blocking waits remain unimplemented. Player generic MassAttack IDs1–6 and Arch Thunder ID0 now both run through final result presentation in deterministic headless mode. The ID0 path reads `GameStage.fieldScreen.focusCell`; `GameStage` has no separate `focusCell` ivar. A complete early-mission win/lose replay is still unimplemented.
+- **`runNonPlayerTurn` + battle/turn lifecycle:** `HeadlessScenarioRuntime.execute_non_player_turn_area_then_defensive_pp_fallback(...)` composes the recovered AI decisions through `maybeDoBattle`. The single-target deterministic replay calls the native `evaluate_native_map_battle_expectation(...)` scorer rather than injecting a selected-target report. The per-Unit scorer now rejects an enemy when the active Unit's own weapon selector returns a negative index (Thumb 0x9e28 -> 0x9e9e); an enemy counter weapon alone is not sufficient. A targetless NPC then executes the existing `Map.moveAsMovePattern:` selector/router and reaches the nil-opponent `maybeDoBattle` arm, which synchronously signals `turnFinishedCondition`. A new five-step deterministic replay covers that fallback through finishTurn presentation. The selected-target replay continues through `process_provoking`, `continue_after_finished_provoking`, the real primary Battle/result/resource leaves, `finish_battle_scene`, `finish_turn_before_user_touch`, user-touch signaling and `finish_turn_presentation`. The NPC caller still deliberately sets `GameStage.opponentWeapon=-1` after defensive-risk scoring; the incoming weapon estimate is not a Battle counter slot. `processProvoking` and `finishedProvoking` are stepped explicitly in headless mode, not scheduled on real worker/main threads. The player ordinary-attack callback chain and player BattleSetup counter selector also run headlessly through Battle-scene completion by explicitly stepping callback handoffs. Actual app-process Objective-C execution, real worker/main-thread scheduling, rendered UI/animation/audio and blocking waits remain unimplemented. Player generic MassAttack IDs1–6 and Arch Thunder ID0 now both run through final result presentation in deterministic headless mode. The ID0 path reads `GameStage.fieldScreen.focusCell`; `GameStage` has no separate `focusCell` ivar. A complete early-mission win/lose replay is still unimplemented.
 - Other explicit limitations: Hecatomb area ID7 has no native shape; UI/animation/audio and blocking waits are not executed; broader victory/defeat rules and a complete playable mission remain outstanding.
 
 **Weighted project progress:** **37.2% overall (37% rounded)** — Stage 0 **86%**, Stage 1 **75%**, Stage 2 **63.60%**, Stage 3 **0%**, Stage 4 **0%**. Stage weights and calculation remain in the table above. This percentage is not the Stage 2 checklist ratio.
@@ -364,7 +364,7 @@ The per-unit evaluator temporarily sets the active Unit's candidate position, wa
 Historical boundary at the per-unit scorer checkpoint; superseded by the later outer Map.battleExpectation: implementation. The returned numeric score is reconstructed; the remaining opaque 20-byte payload is not fabricated because it includes process-local native identity. The defensive PP9/PP10/PP12 helper still requires the outer Map expectation callback; the live runNonPlayerTurn defensive fallback is not yet end-to-end connected. Weighted project progress remains 36.3%.
 
 
-Weapon selection and availability both now use native Unit.energyConsumption: semantics: active PP14 removes EN cost for ordinary (non-area) weapons, but not area weapons. An additional availability test covers the PP14 discount at zero current EN. Missing weapon indexes remain `-1`; the per-unit scorer still records the first enemy with zero own/counter contribution rather than dropping the enemy candidate.
+Weapon selection and availability both now use native Unit.energyConsumption: semantics: active PP14 removes EN cost for ordinary (non-area) weapons, but not area weapons. An additional availability test covers the PP14 discount at zero current EN. Missing weapon indexes remain `-1`; the per-unit scorer follows the native negative-own-weapon branch and drops that enemy candidate even when its counter weapon is available.
 
 ## 2026-12-07 progress — outer Map.battleExpectation: scorer
 
@@ -770,4 +770,47 @@ CI [#47829631257](https://github.com/metastigma-translations/Eustrath/actions/ru
 passed **737 tests**, one expected external-archive skip and
 `python -m compileall -q tools tests`. Weighted progress remains
 **37.2% overall / Stage 2 63.60%**; replay instrumentation does not add
+functional completion.
+
+
+## 2026-12-07 — native target eligibility and targetless NPC fallback
+
+Rechecked the per-Unit native scorer in the supplied ARMv7 executable.
+After the opposing Unit's counter slot is determined for defensive-risk
+scoring, the active Unit's own weapon selector runs. At Thumb 0x9e28, a
+negative own weapon index branches to 0x9e9e and skips that candidate. This
+corrects the prior headless behavior that retained the first enemy when both
+attack contributions were zero. The counter weapon alone does not qualify
+an enemy as a target.
+
+Updated `evaluate_native_battle_expectation_of_unit()` to skip candidates
+with no active-Unit weapon; added regressions for no weapons and a
+counter-only enemy. The outer Map scorer still selects the first valid
+per-Unit result (even if its score is zero/negative) and then uses strict
+greater-than to compare later cells.
+
+Added `run_npc_targetless_move_pattern_replay()` and
+`test_npc_targetless_move_pattern_replays_byte_identically()`. Across five
+recorded callbacks, the actual native Map scorer returns no opponent, the
+post-PP continuation executes MovePattern 4 / targetRegion selection and
+approach routing, and the nil-opponent `maybeDoBattle` arm signals
+`turnFinishedCondition`. The route fixture selects the active Unit's own
+cell, so it correctly does not request `Map.moveUnit:toCell:`; turn finish,
+user-touch signaling and final presentation still complete deterministically.
+Independent runs must produce byte-identical JSONL and identical full
+RuntimeState hashes.
+
+A supplemental local check against the recovery bundle's decoded Stage01
+scenario and the archive's original Stage01.fd found the same kind of
+targetless case for PyroKnight: 80 candidate positions evaluated, no enemy
+retained, MovePattern 4 selected its target region, and the existing cell
+won approach routing so no movement was requested. This check used the
+decoded recovery-bundle script rather than reading the encrypted Stage01.isn,
+and is not a full mission replay.
+
+CI push [#47833312781](https://github.com/metastigma-translations/Eustrath/actions/runs/47833312781)
+and PR validation [#47833323918](https://github.com/metastigma-translations/Eustrath/actions/runs/47833323918)
+passed **739 tests**, one expected external-archive skip and
+`python -m compileall -q tools tests`. Weighted progress remains
+**37.2% overall / Stage 2 63.60%**; replay coverage does not increase
 functional completion.
