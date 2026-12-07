@@ -1141,7 +1141,7 @@ The exact PR source export used for this run carries archive commit marker `0536
 Executed with `EUSTRATH_ORIGINAL_ARCHIVE_ROOT` pointing to the extracted original archive root containing `Stage01.isn` and `Stage01.fd`:
 
 ```powershell
-$env:EUSTRATH_ORIGINAL_ARCHIVE_ROOT = "C:\\path\\to\\extracted\\Eustrath HD"
+$env:EUSTRATH_ORIGINAL_ARCHIVE_ROOT = "C:\path\to\extracted\Eustrath HD"
 python -m unittest tests.test_headless_runtime.HeadlessRuntimeTests.test_external_stage01_original_isn_and_map_drive_starting_unit_mobility -v
 ```
 
