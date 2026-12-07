@@ -459,6 +459,7 @@ def run_npc_reverse_counter_replay() -> tuple[str, RuntimeState]:
     attacker.weapon_info_set = "tianerx_optimus"
     attacker.num_weapons = 6
     attacker.attack_adjust = 17
+    attacker.attack_type = 1
     attacker.ammo = (9, 8, 7, 6, 5, -1)
     attacker.current_energy = 300
     attacker.current_hp = 2500
@@ -481,6 +482,7 @@ def run_npc_reverse_counter_replay() -> tuple[str, RuntimeState]:
     defender.weapon_info_set = "tianerx_optimus"
     defender.num_weapons = 6
     defender.attack_adjust = 11
+    defender.attack_type = 1
     defender.ammo = (4, 4, 4, 4, 4, -1)
     defender.current_energy = 300
     defender.current_hp = 2500
