@@ -116,4 +116,4 @@ The headless CLI accepts decoded UTF-8 scenario text. Its JSON summary omits dia
 5. Windows/Linux native client — C++17/SDL3 Stage01 loader, 37 terrain types, native mobility/reachability, first logical Huben move, CMake and CI artifacts are present; native turn scheduler, remaining gameplay, original assets, audio and save/load remain.
 6. Android platform adapter reusing the same core.
 
-See `docs/NATIVE_CLIENT.md`, `docs/DESKTOP_PROTOTYPE.md`, `docs/PROJECT_STATUS.md`, `docs/SOURCE_MATERIALS.md`, `docs/PORTABILITY_AUDIT.md`, `docs/SCENARIO_FORMAT.md`, `docs/SCRIPT_SEMANTICS.md`, `docs/HEADLESS_RUNTIME.md`, and `docs/ROADMAP.md`.
+See `docs/NATIVE_CLIENT.md`, `docs/DESKTOP_PROTOTYPE.md`, `docs/PROJECT_STATUS.md`, `docs/SOURCE_MATERIALS.md`, `docs/PORTABILITY_AUDIT.md`, `docs/SCENARIO_FORMAT.md`, `docs/SCRIPT_SEMANTICS.md`, `docs/HEADLESS_RUNTIME.md`, `docs/OPEN_MAP_UI_ANALYSIS.md`, and `docs/ROADMAP.md`.
