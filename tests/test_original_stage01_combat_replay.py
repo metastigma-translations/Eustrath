@@ -308,6 +308,66 @@ def run_original_stage01_first_battle_replay(archive_root: Path):
         attack_swordsman_and_finish,
     )
 
+    def first_npc_response_after_swordsman_kill():
+        selection = runtime.find_next_active_unit()
+        if selection.active_unit != "Defender":
+            raise AssertionError(
+                f"expected original Stage01 Defender after the Swordsman kill, got {selection.active_unit!r}"
+            )
+        turn = runtime.prepare_active_unit_turn()
+        event_start = len(state.scene_events)
+        if turn.dispatch_selector != "runNonPlayerTurn":
+            raise AssertionError(turn.dispatch_selector)
+        report = runtime.execute_non_player_turn_area_then_defensive_pp_fallback(
+            field_grid.field_types,
+            field_grid.width,
+            field_grid.height,
+            field_grid=field_grid,
+            full_force_random_value=0,
+        )
+        post = report.post_pp_action
+        if post is None:
+            raise AssertionError("Defender did not reach the native post-PP action")
+        if post.action != "move_as_move_pattern":
+            raise AssertionError(f"unexpected Defender action after Swordsman kill: {post.action}")
+        if stage.opponent_unit is not None or post.opponent_unit_name is not None:
+            raise AssertionError(
+                f"stale opponentUnit was reused after Swordsman kill: {stage.opponent_unit!r}"
+            )
+        if not stage.turn_finished_condition_signaled:
+            raise AssertionError("targetless Defender turn did not signal turnFinishedCondition")
+        if any(
+            event.get("type") == "native_background_selector_requested"
+            and event.get("selector") == "processProvoking"
+            for event in state.scene_events[event_start:]
+        ):
+            raise AssertionError("targetless Defender turn must not schedule processProvoking")
+
+        finish = runtime.finish_turn_before_user_touch(document)
+        if finish is None or not finish.completed:
+            raise AssertionError(None if finish is None else finish.unsupported_reason)
+        runtime.signal_user_touch()
+        presentation = runtime.finish_turn_presentation(document)
+        if presentation is None or not presentation.event_flush.completed:
+            raise AssertionError(presentation)
+        return {
+            "active_unit": selection.active_unit,
+            "dispatch_selector": turn.dispatch_selector,
+            "action": post.action,
+            "previous_opponent_cleared": stage.opponent_unit is None,
+            "opponent": post.opponent_unit_name,
+            "move_pattern": post.movement_pattern_selection.move_pattern,
+            "turn_finished": stage.turn_finished_condition_signaled,
+            "presentation_completed": stage.turn_presentation_completed,
+            "old_battle_reference_retained": stage.battle is not None,
+        }
+
+    recorder.record_step(
+        "stage01-first-npc-response-after-swordsman-kill",
+        {"expected_active_unit": "Defender", "stale_previous_opponent": "Swordsman"},
+        first_npc_response_after_swordsman_kill,
+    )
+
     swordsman = state.units["Swordsman"]
     if swordsman.current_hp != 0 or "Swordsman" in stage.live_units:
         raise AssertionError("original Stage01 Swordsman was not killed and removed")
@@ -333,14 +393,15 @@ class OriginalStage01CombatReplayTests(unittest.TestCase):
         self.assertEqual(replay_state.units["Huben Draknir"].cell_position, Position(13, 16))
         self.assertEqual(replay_state.units["Huben Draknir"].current_energy, 138)
         self.assertEqual(replay_state.pilots["Luke"].will_power, 127)
-        self.assertTrue(replay_state.stage.did_attack)
+        # Defender's next native turn resets the per-turn didAttack flag.
+        self.assertFalse(replay_state.stage.did_attack)
         self.assertTrue(replay_state.stage.turn_finished_condition_signaled)
         self.assertTrue(replay_state.stage.turn_presentation_completed)
         self.assertFalse(replay_state.stage.is_game_over)
         self.assertIsNone(replay_state.stage.next_scenario_name)
 
         records = [json.loads(line) for line in replay_log.splitlines()]
-        self.assertEqual(records[0]["step_count"], 7)
+        self.assertEqual(records[0]["step_count"], 8)
         self.assertEqual(
             [record["label"] for record in records[1:]],
             [
@@ -351,6 +412,7 @@ class OriginalStage01CombatReplayTests(unittest.TestCase):
                 "stage01-player-turn-2-move",
                 "stage01-second-native-npc-response-cycle",
                 "stage01-player-battle-swordsman-through-kill-event",
+                "stage01-first-npc-response-after-swordsman-kill",
             ],
         )
         self.assertTrue(all(record["error"] is None for record in records[1:]))
@@ -364,15 +426,23 @@ class OriginalStage01CombatReplayTests(unittest.TestCase):
             second_npc_cycle["npc_turns"],
             ["Swordsman", "Defender", "Scout-2", "Scout-3", "PyroKnight", "Scout-1", "Scout-4", "Swordsman"],
         )
-        battle_result = dict(records[-1]["result"]["$mapping"])
+        post_kill_npc = dict(records[8]["result"]["$mapping"])
+        self.assertEqual(post_kill_npc["active_unit"], "Defender")
+        self.assertEqual(post_kill_npc["action"], "move_as_move_pattern")
+        self.assertTrue(post_kill_npc["previous_opponent_cleared"])
+        self.assertIsNone(post_kill_npc["opponent"])
+        self.assertTrue(post_kill_npc["turn_finished"])
+        self.assertTrue(post_kill_npc["presentation_completed"])
+        self.assertTrue(post_kill_npc["old_battle_reference_retained"])
+        battle_result = dict(records[7]["result"]["$mapping"])
         battle = dict(battle_result["battle"]["$mapping"])
         setup = dict(battle_result["battle_setup"]["$mapping"])
         kill_event = dict(battle_result["kill_event"]["$mapping"])
         self.assertEqual((setup["weapon_index"], setup["counter_weapon_index"]), (0, -1))
         self.assertEqual((setup["normal_damage"], setup["hit_chance"]), (3095, 95))
         self.assertEqual(
-            (battle["hit"], battle["critical"], battle["damage"], battle["target_hp_after"]),
-            (True, False, 3095, 0),
+            (battle["hit"], battle["critical"], battle["damage"], battle["target_hp_after"], battle["did_attack"]),
+            (True, False, 3095, 0, True),
         )
         self.assertEqual(kill_event["dispatched_event_arguments"], ["2"])
         self.assertEqual(kill_event["section_2_commands"], ["if", "elseif", "endif"])
