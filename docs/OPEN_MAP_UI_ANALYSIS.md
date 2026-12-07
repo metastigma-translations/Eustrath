@@ -343,7 +343,24 @@ Thus Arch Thunder cancellation clears an additional AttackArea object; it is not
 
 `OpenMapUiController.commandUseAbility` (Thumb IMP `0x47c25`, body starts `0x47c24`) sends sound **0x1a**, hides the Tactics button, disables FieldMapScreen user interaction, obtains `GameStage.activePilot`, and calls `FieldMapScreen.showAbilityPanel:` with that Pilot.
 
-The callback stops at panel presentation. There is no `Pilot.activatePP:`, Will charge, PP-flag write, or turn-finished signal in this method. The selected ability's actual application is a later panel callback and must not be attributed to `commandUseAbility`.
+The callback stops at panel presentation. There is no `Pilot.activatePP:`, Will charge, PP-flag write, or turn-finished signal in this method. The selected ability's actual application is a later panel callback and must not be attributed to `commandUseAbility`. The OpenMap panel callback has a special PP11 dispatch, documented below: it enters Heal-target mode instead of sending index 11 through the generic immediate-activation path.
+
+### Selected-ability callback: PP11 is a separate target-selection branch
+
+The panel's selected-index callback is `OpenMapUiController.useAbility:` (Thumb IMP `0x485b9`, body `0x485b8`). It compares the selected integer argument against decimal **11** at Thumb `0x485be`.
+
+- If the index is **not 11**, it constructs the Objective-C superclass call and invokes `MapUiController.useAbility:` with the original selected index. The base implementation (Thumb `0x453c0`) makes the active Unit visible, gets `GameStage.activePilot`, calls `Pilot.activatePP:` with that index, updates the active Unit status, issues `_DLWaitTime(0x33333333)`, then resumes user interaction.
+- If the index **is 11**, OpenMap does not call the base method. It obtains `[OpenMapUiState stateSelectHealTarget]` and dispatches `changeToUiState:` on its controller (Thumb `0x485c4–0x485ea`). There is no immediate `Pilot.activatePP:11` call in this override.
+
+The target-selection state is a cached singleton. `+[OpenMapUiStateSelectHealTarget state]` (Thumb `0x49285`) allocates and initializes the state on first use, stores it in the static state slot, then returns that object. Its instance callbacks are:
+
+- `beginWithController:` (Thumb `0x49271`) → `OpenMapUiController.setHealTargetMode`.
+- `tappedCell:withController:` (Thumb `0x4925d`) → `OpenMapUiController.tryHealCell:`.
+- `cancelActionWithController:` (Thumb `0x49249`) → `OpenMapUiController.cancelHealTargetMode`.
+
+This completes the OpenMap PP11 UI chain: `commandUseAbility` opens AbilityPanel for the active Pilot → user chooses PP11 → `OpenMapUiController.useAbility:11` switches to Heal-target state → a valid allied damaged Unit cell invokes `GameStage.healUnit:` → the controller updates target status, restores input and returns to UnitMenu. Other PP indices are delegated to the generic `MapUiController.useAbility:` activation method.
+
+The OpenMap-specific PP11 branch is confirmed from the override and state IMPs, not borrowed from FocusedMap. The actual PP11 HP/Will calculation belongs to `GameStage.healUnit:` and its Unit/Pilot callees; those effects are not re-derived in this UI callback note.
 
 ### `tryHealCell:` and Heal-target mode
 
