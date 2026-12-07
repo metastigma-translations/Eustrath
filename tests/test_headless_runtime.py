@@ -106,6 +106,69 @@ class HeadlessRuntimeTests(unittest.TestCase):
             self.assertEqual(len(pilot.pp_levels), 15)
             self.assertEqual(len(pilot.pp_flags), 15)
 
+    def test_stage01_destroyed_enemy_and_timer_events_dispatch_real_section_targets(self):
+        source = """<begin 1>
+#when $unit(any-enemy) isdestroyed, go 2
+#when $time(100) timeelapsed, go 7
+<end 1>
+<begin 2>
+#if $unit(PyroKnight), $unit(Scout-1)
+#elseif $unit(PyroKnight)
+#save $flag(stage01_destroyed_branch)
+#endif
+<end 2>
+<begin 7>
+#save $flag(stage01_time_branch)
+<end 7>
+"""
+        document = parse_scenario(source, "stage01-event-lifecycle-fixture.txt")
+        runtime = HeadlessScenarioRuntime()
+
+        # Reproduce the Stage01 start predicates: a living allied Luke,
+        # live PyroKnight and a live enemy Scout-1. The Scout is deliberately
+        # unpiloted here, which follows native Unit.isEnemyUnit:nil behavior.
+        luke_pilot = runtime.state.pilot("Luke")
+        resolve_pilot_info(luke_pilot)
+        luke_pilot.pilot_id = 1
+        luke_pilot.faction = 0
+        luke = runtime.state.unit("Huben Draknir")
+        luke.pilot_name = luke_pilot.name
+        luke_pilot.unit_name = luke.name
+
+        for unit_name in ("PyroKnight", "Scout-1", "Huben Draknir"):
+            unit = runtime.state.unit(unit_name)
+            runtime.state.stage.live_units.append(unit_name)
+        runtime.state.stage.active_unit = "Huben Draknir"
+
+        registered = runtime.execute_section(document, "1")
+        self.assertTrue(registered.completed, registered.diagnostics)
+        self.assertEqual(len(runtime.state.stage.event_set), 2)
+        self.assertEqual(luke_pilot.faction, 0)
+        self.assertFalse(runtime.state.stage.is_game_over)
+
+        runtime.killed_unit("Scout-1")
+        first_flush = runtime.flush_scene_events(document)
+        self.assertTrue(first_flush.completed, first_flush.diagnostics)
+        self.assertEqual(len(first_flush.dispatched_events), 1)
+        self.assertEqual(first_flush.dispatched_events[0]["argument"], "2")
+        self.assertEqual(len(first_flush.target_reports), 1)
+        self.assertIn("stage01_destroyed_branch", runtime.state.flags)
+        self.assertNotIn("stage01_time_branch", runtime.state.flags)
+        self.assertFalse(runtime.state.stage.is_game_over)
+        self.assertEqual(runtime.state.stage.destroyed_units, ["Scout-1"])
+        self.assertNotIn("Scout-1", runtime.state.stage.live_units)
+        self.assertIn("Huben Draknir", runtime.state.stage.live_units)
+
+        runtime.collect_timeelapsed_events(100)
+        timer_flush = runtime.flush_scene_events(document)
+        self.assertTrue(timer_flush.completed, timer_flush.diagnostics)
+        self.assertEqual(len(timer_flush.dispatched_events), 1)
+        self.assertEqual(timer_flush.dispatched_events[0]["argument"], "7")
+        self.assertEqual(len(timer_flush.target_reports), 1)
+        self.assertIn("stage01_time_branch", runtime.state.flags)
+        self.assertFalse(runtime.state.stage.is_game_over)
+
+
     def test_external_stage01_recovery_bundle_uses_original_map_for_starting_unit_mobility(self):
         bundle_value = os.environ.get("EUSTRATH_RECOVERY_BUNDLE")
         if not bundle_value:
