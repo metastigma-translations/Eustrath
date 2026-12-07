@@ -621,7 +621,9 @@ class FocusedPlayerActionCallbackTests(unittest.TestCase):
         state.stage.active_unit = attacker.name
         state.stage.live_units[:] = [attacker.name, *(unit.name for unit in targets)]
         state.stage.active_weapon = None
+        state.stage.did_move = False
         state.stage.did_attack = False
+        state.stage.did_repair = False
         state.stage.turn_finished_condition_signaled = False
         state.stage.is_game_over = False
 
