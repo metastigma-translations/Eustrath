@@ -439,11 +439,10 @@ class PlayerBattleSetupCallbackTests(unittest.TestCase):
             for event in state.scene_events
         ))
         scheduled = next(
-            event for reversed_events in [state.scene_events]
-            for event in reversed(reversed_events)
+            event for event in reversed(state.scene_events)
             if event.get("type") == "native_player_battle_engage_scheduled"
         )
-        self.assertEqual(scheduled["delay_seconds"] if "delay_seconds" in scheduled else scheduled["psychic_delay_seconds"], 0.0)
+        self.assertEqual(scheduled["psychic_delay_seconds"], 0.0)
         self.assertFalse(any(
             event.get("type") == "battle_initialized"
             for event in state.scene_events
