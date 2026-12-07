@@ -7,7 +7,7 @@ from tools.battle_finish import pilot_will_delta
 from tools.combat_calculation import AttackCalculation, calculate_attack_with_weapon
 from tools.pilot_info import pilot_cancel_temp_act_pp, pilot_temp_act_pp
 from tools.runtime_state import RuntimeState
-from tools.unit_movement_stats import active_pp_level
+from tools.unit_movement_stats import active_pp_level, calculate_max_hp
 from tools.validate_maps import FieldTypeGrid
 from tools.weapon_info import native_weapon_table_for_unit
 
@@ -475,4 +475,318 @@ def evaluate_native_ai_use_strengthen_against_unit(
             None if attack_type in (1, 2, 3)
             else "unsupported attackType declines natively"
         ),
+    )
+
+
+@dataclass(frozen=True)
+class NativeAIAimReport:
+    """Native decision score and PP0 temporary-activation lifecycle."""
+
+    unit_name: str
+    opponent_unit_name: str
+    pilot_name: str | None
+    weapon_index: int
+    pp0_level: int
+    is_first: bool
+    doom_pilot: bool | None
+    baseline_calculation: AttackCalculation | None
+    candidate_calculation: AttackCalculation | None
+    baseline_hit_chance: int | None
+    candidate_hit_chance: int | None
+    opponent_hp: int | None
+    opponent_max_hp: int | None
+    attack_type: int | None
+    hit_gate_passed: bool | None
+    hit_delta: int | None
+    will_delta: int | None
+    trigger5_delta: int | None
+    trigger5_multiplier: int
+    damaged_target_penalty: int
+    native_score: int | None
+    score_threshold: int
+    probe_attempted: bool
+    probe_succeeded: bool
+    probe_cancelled: bool
+    selection_passed: bool
+    final_temporary_activation_succeeded: bool
+    native_return_value: bool
+    skip_reason: str | None = None
+
+
+def _signed_int32(value: int) -> int:
+    value &= 0xFFFFFFFF
+    return value - 0x100000000 if value & 0x80000000 else value
+
+
+def evaluate_native_ai_use_aim_against_unit(
+    state: RuntimeState,
+    unit_name: str,
+    opponent_unit_name: str,
+    weapon_index: int,
+    field_grid: FieldTypeGrid,
+    *,
+    is_first: bool,
+) -> NativeAIAimReport:
+    """Mirror Unit(Battle).aiUseAimAgainstUnit:withWeapon:isFirst: (Thumb 0x28640).
+
+    The selector probes PP0, compares the baseline and temporary-PP0
+    WeaponInfo calculations, and always cancels the probe before its policy.
+    Doom Pilots select PP0 solely when candidate hit chance is greater.
+
+    For other Pilots, attackType 1/2 impose baseline/candidate hit gates;
+    type 3 imposes a baseline hit ceiling; other types proceed directly to the
+    native score. The score is:
+        candidateHit * (baselineHit - candidateHit) * willDelta
+    where willDelta is trigger1-trigger0 when the baseline is nonlethal, or
+    trigger7+3-trigger0 when baseline damage is lethal. On first use, a
+    negative trigger5 delta is subtracted with multiplier 60 for attackType 1,
+    20 for attackType 2, otherwise 0. If opponent HP is below max HP, subtract
+    20000. Only a final score strictly greater than 20000 selects PP0.
+
+    A successful decision calls tempActPP:0 again. This leaves PP0 temporary
+    for the later common activateTempActPPs / consumeTempActPPsCost sequence;
+    it is not Pilot.activatePP: and does not immediately charge Will.
+    """
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    if not isinstance(unit_name, str) or not unit_name:
+        raise ValueError("unit_name must be a non-empty Unit name")
+    if not isinstance(opponent_unit_name, str) or not opponent_unit_name:
+        raise ValueError("opponent_unit_name must be a non-empty Unit name")
+    if isinstance(weapon_index, bool) or not isinstance(weapon_index, int):
+        raise ValueError("weapon_index must be an integer")
+    if type(is_first) is not bool:
+        raise ValueError("is_first must be a native BOOL")
+    if not isinstance(field_grid, FieldTypeGrid):
+        raise ValueError("field_grid must be the original FieldTypeGrid")
+
+    unit = state.units.get(unit_name)
+    opponent = state.units.get(opponent_unit_name)
+    if unit is None:
+        raise ValueError(f"Unit {unit_name!r} is not loaded")
+    if opponent is None:
+        raise ValueError(f"opponent Unit {opponent_unit_name!r} is not loaded")
+    pilot_name = unit.pilot_name
+    if pilot_name is None:
+        return NativeAIAimReport(
+            unit_name, opponent_unit_name, None, weapon_index, 0, is_first,
+            None, None, None, None, None, None, None, None, None, None,
+            None, None, None, 0, 0, None, 20000,
+            False, False, False, False, False, False,
+            "active Unit has no Pilot",
+        )
+    pilot = state.pilots.get(pilot_name)
+    if pilot is None:
+        raise ValueError(f"Unit {unit_name!r} references unloaded Pilot {pilot_name!r}")
+    levels = pilot.pp_levels
+    if levels is None or len(levels) != 15:
+        raise ValueError(f"Pilot {pilot_name!r} needs a decoded 15-entry PP level array")
+    pp0 = levels[0]
+    if isinstance(pp0, bool) or not isinstance(pp0, int) or not -128 <= pp0 <= 127:
+        raise ValueError(f"Pilot {pilot_name!r} ppLevel[0] is not a signed byte")
+    if pp0 <= 0:
+        state.scene_events.append({
+            "type": "ai_aim_skipped",
+            "method": "Unit.aiUseAimAgainstUnit:withWeapon:isFirst:",
+            "unit": unit_name,
+            "opponent": opponent_unit_name,
+            "weapon_index": weapon_index,
+            "is_first": is_first,
+            "reason": "base ppLevel[0] is not positive",
+        })
+        return NativeAIAimReport(
+            unit_name, opponent_unit_name, pilot_name, weapon_index, pp0, is_first,
+            pilot.is_doom_pilot, None, None, None, None, None, None,
+            unit.attack_type, None, None, None, None, 0, 0, None, 20000,
+            False, False, False, False, False, False,
+            "base ppLevel[0] is not positive",
+        )
+    if type(pilot.is_doom_pilot) is not bool:
+        raise ValueError(f"Pilot {pilot_name!r}.isDoomPilot is unresolved")
+
+    baseline = calculate_attack_with_weapon(
+        state, unit_name, opponent_unit_name, weapon_index, field_grid
+    )
+    probe_succeeded = pilot_temp_act_pp(state, pilot_name, 0)
+    candidate: AttackCalculation | None = None
+    probe_cancelled = False
+    try:
+        # The native routine recalculates even if tempActPP: could not activate.
+        candidate = calculate_attack_with_weapon(
+            state, unit_name, opponent_unit_name, weapon_index, field_grid
+        )
+    finally:
+        probe_cancelled = pilot_cancel_temp_act_pp(pilot, 0)
+        state.scene_events.append({
+            "type": "ai_aim_probe_cancelled",
+            "method": "Pilot.cancelTempActPP:",
+            "pilot": pilot_name,
+            "ability_index": 0,
+            "cancelled": probe_cancelled,
+        })
+    if candidate is None:
+        raise AssertionError("Aim candidate calculation did not complete")
+    if probe_succeeded and not probe_cancelled:
+        raise AssertionError(
+            "Pilot.tempActPP: succeeded but cancelTempActPP: did not clear PP0"
+        )
+
+    baseline_hit = baseline.hit_chance
+    candidate_hit = candidate.hit_chance
+    if pilot.is_doom_pilot:
+        selected = candidate_hit > baseline_hit
+        final_activation = (
+            pilot_temp_act_pp(state, pilot_name, 0) if selected else False
+        )
+        state.scene_events.append({
+            "type": "ai_aim_evaluated",
+            "method": "Unit.aiUseAimAgainstUnit:withWeapon:isFirst:",
+            "unit": unit_name,
+            "opponent": opponent_unit_name,
+            "weapon_index": weapon_index,
+            "branch": "doom_pilot",
+            "baseline_hit_chance": baseline_hit,
+            "candidate_hit_chance": candidate_hit,
+            "selection_passed": selected,
+            "final_temporary_activation_succeeded": final_activation,
+        })
+        return NativeAIAimReport(
+            unit_name=unit_name,
+            opponent_unit_name=opponent_unit_name,
+            pilot_name=pilot_name,
+            weapon_index=weapon_index,
+            pp0_level=pp0,
+            is_first=is_first,
+            doom_pilot=True,
+            baseline_calculation=baseline,
+            candidate_calculation=candidate,
+            baseline_hit_chance=baseline_hit,
+            candidate_hit_chance=candidate_hit,
+            opponent_hp=opponent.current_hp,
+            opponent_max_hp=None,
+            attack_type=unit.attack_type,
+            hit_gate_passed=None,
+            hit_delta=_signed_int32(baseline_hit - candidate_hit),
+            will_delta=None,
+            trigger5_delta=None,
+            trigger5_multiplier=0,
+            damaged_target_penalty=0,
+            native_score=None,
+            score_threshold=20000,
+            probe_attempted=True,
+            probe_succeeded=probe_succeeded,
+            probe_cancelled=probe_cancelled,
+            selection_passed=selected,
+            final_temporary_activation_succeeded=final_activation,
+            native_return_value=selected,
+        )
+
+    attack_type = unit.attack_type
+    if isinstance(attack_type, bool) or not isinstance(attack_type, int):
+        raise ValueError(f"Unit {unit_name!r}.attackType is unresolved")
+    hit_gate_passed = True
+    if attack_type == 3:
+        hit_gate_passed = baseline_hit <= 50
+    elif attack_type == 2:
+        hit_gate_passed = baseline_hit <= 79 and candidate_hit > 59
+    elif attack_type == 1:
+        hit_gate_passed = baseline_hit <= 89 and candidate_hit > 49
+
+    hit_delta = _signed_int32(baseline_hit - candidate_hit)
+    opponent_hp = opponent.current_hp
+    if (
+        isinstance(opponent_hp, bool)
+        or not isinstance(opponent_hp, int)
+        or not 0 <= opponent_hp <= 0x7FFFFFFF
+    ):
+        raise ValueError(f"opponent Unit {opponent_unit_name!r}.hp is unresolved")
+
+    trigger5_delta: int | None = None
+    trigger5_multiplier = 0
+    if candidate is not None:
+        if baseline.normal_damage < opponent_hp:
+            will_delta = _signed_int32(
+                pilot_will_delta(pilot, 1) - pilot_will_delta(pilot, 0)
+            )
+        else:
+            will_delta = _signed_int32(
+                pilot_will_delta(pilot, 7) + 3 - pilot_will_delta(pilot, 0)
+            )
+            if is_first:
+                trigger5_delta = pilot_will_delta(pilot, 5)
+                if trigger5_delta < 0:
+                    trigger5_multiplier = (
+                        60 if attack_type == 1 else 20 if attack_type == 2 else 0
+                    )
+                    will_delta = _signed_int32(
+                        will_delta - _signed_int32(trigger5_multiplier * trigger5_delta)
+                    )
+
+    opponent_max_hp = calculate_max_hp(state, opponent_unit_name)
+    damaged_penalty = 20000 if opponent_hp < opponent_max_hp else 0
+    score = _signed_int32(candidate_hit * hit_delta)
+    score = _signed_int32(score * will_delta)
+    score = _signed_int32(score - damaged_penalty)
+    selected = hit_gate_passed and score > 20000
+    final_activation = (
+        pilot_temp_act_pp(state, pilot_name, 0) if selected else False
+    )
+    state.scene_events.append({
+        "type": "ai_aim_evaluated",
+        "method": "Unit.aiUseAimAgainstUnit:withWeapon:isFirst:",
+        "unit": unit_name,
+        "opponent": opponent_unit_name,
+        "pilot": pilot_name,
+        "weapon_index": weapon_index,
+        "is_first": is_first,
+        "baseline_hit_chance": baseline_hit,
+        "candidate_hit_chance": candidate_hit,
+        "baseline_damage": baseline.normal_damage,
+        "candidate_damage": candidate.normal_damage,
+        "opponent_hp": opponent_hp,
+        "opponent_max_hp": opponent_max_hp,
+        "attack_type": attack_type,
+        "hit_gate_passed": hit_gate_passed,
+        "hit_delta": hit_delta,
+        "will_delta": will_delta,
+        "trigger5_delta": trigger5_delta,
+        "trigger5_multiplier": trigger5_multiplier,
+        "damaged_target_penalty": damaged_penalty,
+        "native_score": score,
+        "score_threshold": 20000,
+        "probe_succeeded": probe_succeeded,
+        "probe_cancelled": probe_cancelled,
+        "selection_passed": selected,
+        "final_temporary_activation_succeeded": final_activation,
+    })
+    return NativeAIAimReport(
+        unit_name=unit_name,
+        opponent_unit_name=opponent_unit_name,
+        pilot_name=pilot_name,
+        weapon_index=weapon_index,
+        pp0_level=pp0,
+        is_first=is_first,
+        doom_pilot=False,
+        baseline_calculation=baseline,
+        candidate_calculation=candidate,
+        baseline_hit_chance=baseline_hit,
+        candidate_hit_chance=candidate_hit,
+        opponent_hp=opponent_hp,
+        opponent_max_hp=opponent_max_hp,
+        attack_type=attack_type,
+        hit_gate_passed=hit_gate_passed,
+        hit_delta=hit_delta,
+        will_delta=will_delta,
+        trigger5_delta=trigger5_delta,
+        trigger5_multiplier=trigger5_multiplier,
+        damaged_target_penalty=damaged_penalty,
+        native_score=score,
+        score_threshold=20000,
+        probe_attempted=True,
+        probe_succeeded=probe_succeeded,
+        probe_cancelled=probe_cancelled,
+        selection_passed=selected,
+        final_temporary_activation_succeeded=final_activation,
+        native_return_value=selected,
+        skip_reason=None if attack_type in (1, 2, 3) else "no attackType hit gate; score decides",
     )
