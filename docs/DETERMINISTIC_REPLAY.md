@@ -139,14 +139,21 @@ non-player turn start through the final turn-presentation handoff:
 7. Explicitly signal the external user-touch condition in the test harness.
 8. Run the final result-panel / music / scene-event presentation callback.
 
-The fixture uses Legnus / Tiana against Inishiard and a fixed primary hit /
-critical input. The selected `NativeMapBattleExpectationReport` is injected
-as an explicit deterministic input: this replay verifies the policy and
-callback chain after the selected target/weapon handoff; it does **not** claim
-to recompute the native map candidate ranking in this test. The NPC has no
-counter-weapon selection in this fixture, so only the primary attack runs.
-The Objective-C worker/main thread, rendered UI, blocking waits and real user
-input remain external; the test explicitly steps their callback boundaries.
+The fixture uses Legnus / Tiana against Inishiard and fixed primary
+hit/critical inputs. It calls the real `evaluate_native_map_battle_expectation`
+through the default NPC runtime path; no `NativeMapBattleExpectationReport`
+is injected. The replay builds the mobility map, scans the reachable candidate
+positions, evaluates live enemy Units in native list order, runs the native
+per-weapon selectors (including the incoming counter-weapon scan used for
+defensive scoring), combines the attack/counter scores using attackType, and
+keeps the strict best candidate. It records the count of evaluated positions,
+selected cell, opponent, own weapon and incoming defensive weapon index.
+After the NPC policy returns, `GameStage.opponentWeapon` remains `-1` as
+required by the recovered `runNonPlayerTurn` caller; defensive evaluation's
+incoming weapon is not promoted into a Battle counter slot. The ordinary NPC
+Battle in this fixture therefore has no reverse attack. The Objective-C
+worker/main thread, rendered UI, blocking waits and real user input remain
+external; the test explicitly steps their callback boundaries.
 
 Two independent runs must produce byte-identical JSONL and identical final
 complete RuntimeState hashes. The fixture is synthetic and separate from the
@@ -246,3 +253,36 @@ CI push [#47828974980](https://github.com/metastigma-translations/Eustrath/actio
 and PR validation [#47828984550](https://github.com/metastigma-translations/Eustrath/actions/runs/47828984550)
 both passed **737 tests** with one expected external-archive skip and
 `python -m compileall -q tools tests`.
+
+
+## Sixth regression slice — native NPC Map expectation and target ranking
+
+The previous single-target replay used an injected Map report to isolate the
+post-selection callback chain. That shortcut has now been removed from
+`run_npc_single_target_battle_replay()`. The scenario calls the actual
+`evaluate_native_map_battle_expectation()` through
+`execute_non_player_turn_area_then_defensive_pp_fallback()`.
+
+The fixed fixture initializes Legnus / Tiana, Inishiard / Luke, a 21×21
+field grid and the real native map/live-unit order. The scorer calculates
+movement stats, builds the mobility map and occupancy bitmaps, traverses
+reachable candidate cells, evaluates the enemy list at each cell, selects
+available ordinary weapons for both sides, scores attack expectation and
+incoming counter expectation, applies the attackType combination, and
+retains the first strict best target/cell. The replay records and asserts a
+non-empty candidate sweep, the selected enemy, the selected own weapon, the
+map score's canonical float encoding and the selected cell structure.
+
+The NPC caller's post-score behavior remains distinct: it sets
+`GameStage.opponentWeapon=-1` before `maybeDoBattle`, even though the
+per-enemy report contains the incoming weapon used to estimate defensive risk.
+The scenario then continues through provoking, ordinary Battle primary
+resolution and finishTurn presentation. This is now a synthetic but real
+native-scoring integration slice, not an injected target handoff. It still
+does not load the original encrypted `Stage01.isn` or prove full mission
+execution.
+
+CI push [#47829631257](https://github.com/metastigma-translations/Eustrath/actions/runs/47829631257)
+passed **737 tests**, one expected external-archive skip, and
+`python -m compileall -q tools tests`. No weighted functional-progress
+increase is claimed for replay instrumentation.

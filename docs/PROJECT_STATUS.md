@@ -90,7 +90,7 @@ These are explicit engineering estimates, not measured percentages emitted by th
 - Post-merge CI on `main`: push [#1184](https://github.com/metastigma-translations/Eustrath/actions/runs/47659397053) successful with **549 tests** and `python -m compileall -q tools tests`.
 - Latest added regression: a non-player Pilot fixture now exercises the non-event generic active-turn area caller, confirms `savePlayerPilot:` precedes the area-screen request, and runs target fan-out through the shared post-signal `finishAreaAttack` consumer. Its code commit is `3455c698ec16fc2e8b40dd3b57fe11e0dd986fc3`.
 - Implemented headless scope includes native event collection/dispatch, movement/pathfinding, Unit/Pilot transitions, ordinary Optimus scripted `#attack` weapons 0–4, generic scripted event-area `#attack` IDs 1–6, active-turn area attack IDs 0–6, common area-result finalization, turn scheduler/start/finish prefixes, the initial non-player PP activation prefix, and the full isolated `Map.repairByAI:` operation (target selection, conditional backpointer movement and `GameStage.repairUnit:` effects). Exact evidence and boundaries are in [HEADLESS_RUNTIME.md](HEADLESS_RUNTIME.md).
-- **`runNonPlayerTurn` + battle/turn lifecycle:** `HeadlessScenarioRuntime.execute_non_player_turn_area_then_defensive_pp_fallback(...)` composes the recovered AI decisions through `maybeDoBattle`. The integrated regression begins with `prepare_active_unit_turn` (the `playATurn` prefix), then runs the AI composer, `process_provoking`, `continue_after_finished_provoking`, the real primary Battle/result/resource leaves, `finish_battle_scene`, `finish_turn_before_user_touch`, user-touch signaling and `finish_turn_presentation`. The end-to-end fixture injects a controlled Map-expectation report for one selected opponent; native Map scoring and each callback component retain independent tests. `processProvoking` and `finishedProvoking` are stepped explicitly in headless mode, not scheduled on real worker/main threads. The player ordinary-attack callback chain now runs headlessly through Battle-scene completion by explicitly stepping worker/main-thread handoffs. Actual app-process Objective-C execution, real worker/main-thread scheduling, rendered UI/animation/audio and blocking waits remain unimplemented. Player generic MassAttack IDs1–6 and Arch Thunder ID0 now both run through final result presentation in deterministic headless mode. The ID0 path reads `GameStage.fieldScreen.focusCell`; `GameStage` has no separate `focusCell` ivar. A complete early-mission win/lose replay is still unimplemented.
+- **`runNonPlayerTurn` + battle/turn lifecycle:** `HeadlessScenarioRuntime.execute_non_player_turn_area_then_defensive_pp_fallback(...)` composes the recovered AI decisions through `maybeDoBattle`. The single-target deterministic replay now calls the native `evaluate_native_map_battle_expectation(...)` scorer rather than injecting a selected-target report: it builds mobility/occupancy maps, scans candidate cells and live enemy Units, selects ordinary weapons with the native selector, combines attack/counter expectations by attackType and carries the selected cell/opponent/weapon into the post-PP callback. The same replay then runs `process_provoking`, `continue_after_finished_provoking`, the real primary Battle/result/resource leaves, `finish_battle_scene`, `finish_turn_before_user_touch`, user-touch signaling and `finish_turn_presentation`. The NPC `runNonPlayerTurn` caller still deliberately sets `GameStage.opponentWeapon=-1` after defensive-risk scoring; this incoming weapon estimate is not a Battle counter slot. `processProvoking` and `finishedProvoking` are stepped explicitly in headless mode, not scheduled on real worker/main threads. The player ordinary-attack callback chain and player BattleSetup counter selector also run headlessly through Battle-scene completion by explicitly stepping callback handoffs. Actual app-process Objective-C execution, real worker/main-thread scheduling, rendered UI/animation/audio and blocking waits remain unimplemented. Player generic MassAttack IDs1–6 and Arch Thunder ID0 now both run through final result presentation in deterministic headless mode. The ID0 path reads `GameStage.fieldScreen.focusCell`; `GameStage` has no separate `focusCell` ivar. A complete early-mission win/lose replay is still unimplemented.
 - Other explicit limitations: Hecatomb area ID7 has no native shape; UI/animation/audio and blocking waits are not executed; broader victory/defeat rules and a complete playable mission remain outstanding.
 
 **Weighted project progress:** **37.2% overall (37% rounded)** — Stage 0 **86%**, Stage 1 **75%**, Stage 2 **63.60%**, Stage 3 **0%**, Stage 4 **0%**. Stage weights and calculation remain in the table above. This percentage is not the Stage 2 checklist ratio.
@@ -672,13 +672,17 @@ continuation to a selected ordinary-weapon target and `maybeDoBattle`;
 result and resource handling; `finishTurn`; an explicit user-touch signal;
 and final turn presentation.
 
-The fixture uses Legnus / Tiana and Inishiard. It injects a fixed
-`NativeMapBattleExpectationReport` containing the selected target and
-weapon, so this test validates the downstream selected-target policy and
-callback composition, not the native map-scoring algorithm itself. The battle
-fixture has no selected counter weapon and therefore covers the primary
-attack branch only. OS thread scheduling, rendered UI, real blocking waits
-and physical user input are represented by explicit callback handoffs.
+The fixture uses Legnus / Tiana and Inishiard. It now executes the
+real `evaluate_native_map_battle_expectation()` path: mobility-map setup,
+candidate-cell traversal, native enemy scan, both ordinary weapon selectors,
+attackType score combination and strict best-candidate retention. The replay
+records the evaluated-cell count, selected cell, opponent, own weapon and
+incoming defensive weapon index. It does not inject a Map report. The native
+NPC caller still stores `GameStage.opponentWeapon=-1` before
+`maybeDoBattle`; the incoming weapon used for defensive-risk scoring is not
+a counter slot for the ensuing Battle. OS thread scheduling, rendered UI,
+real blocking waits and physical user input remain explicit callback
+handoffs.
 
 Two independently constructed runs must produce byte-identical JSONL and
 identical final RuntimeState hashes. The fixture remains synthetic and is not
@@ -737,3 +741,33 @@ passed **737 tests**, one expected external-archive skip, and
 `python -m compileall -q tools tests`. Weighted progress remains
 **37.2% overall / Stage 2 63.60%**; replay coverage does not add functional
 completion.
+
+
+## 2026-12-07 — NPC single-target replay now runs native Map scoring
+
+Removed the injected `NativeMapBattleExpectationReport` from
+`run_npc_single_target_battle_replay()`. The integrated NPC turn now invokes
+the real `evaluate_native_map_battle_expectation()` path through the default
+headless runtime. It builds mobility and occupancy maps, traverses candidate
+positions, evaluates the live enemy list, invokes native ordinary-weapon
+selection for attacker and defender, calculates and combines attack/counter
+expectations by attackType, and preserves the strict best cell/target result.
+
+The replay asserts that candidate positions were evaluated, the selected
+opponent is Inishiard, the own weapon is valid, the score is present in the
+recorder's canonical `$float` format, and the selected position is a native
+two-coordinate value. It then verifies the existing callback chain through
+`maybeDoBattle`, provoking, Battle primary result, and turn presentation.
+The NPC caller still sets `GameStage.opponentWeapon=-1`; its incoming
+counter-weapon selection is used for defensive-risk scoring and is not
+transferred to Battle as a reverse-fire slot.
+
+This supersedes the earlier injected-report version of this regression.
+The test still uses a synthetic in-memory map/Unit/Pilot fixture, not the
+original encrypted `Stage01.isn`; full early-mission execution remains open.
+
+CI [#47829631257](https://github.com/metastigma-translations/Eustrath/actions/runs/47829631257)
+passed **737 tests**, one expected external-archive skip and
+`python -m compileall -q tools tests`. Weighted progress remains
+**37.2% overall / Stage 2 63.60%**; replay instrumentation does not add
+functional completion.

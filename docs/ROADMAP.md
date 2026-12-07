@@ -439,3 +439,14 @@ At this earlier player-attack checkpoint, the remaining blockers were selected `
 - Distinction retained: NPC `runNonPlayerTurn` still writes `GameStage.opponentWeapon=-1` after its own target/defensive-PP selection. The new selector replay is the player BattleSetup context against an NPC defender; it does not rewrite the NPC AI callback.
 - CI push [#47828974980](https://github.com/metastigma-translations/Eustrath/actions/runs/47828974980) and PR validation [#47828984550](https://github.com/metastigma-translations/Eustrath/actions/runs/47828984550) passed **737 tests**, one expected external-archive skip and `python -m compileall -q tools tests`.
 - No weighted score change: **37.2% overall / Stage 2 63.60%**; full early-mission replay remains open.
+
+
+### 2026-12-07 checkpoint — native NPC Map expectation in full replay
+
+- Replaced the fixed/injected `NativeMapBattleExpectationReport` in `run_npc_single_target_battle_replay()` with the actual `evaluate_native_map_battle_expectation()` scorer called by the default `runNonPlayerTurn` headless composition.
+- The synthetic fixture now exercises mobility/occupancy map creation, reachable-cell traversal, live enemy ordering, ordinary weapon selection for both sides, attackType-dependent attacker/counter expectation combination and strict best-cell/target retention.
+- Replay assertions cover a non-empty candidate sweep, selected Inishiard opponent, valid own weapon slot, canonical map-score float representation, selected cell structure and the final handoff into the ordinary Battle / finishTurn chain.
+- Important distinction: the selected enemy's incoming counter weapon is used to score defensive risk. Native NPC `runNonPlayerTurn` still writes `GameStage.opponentWeapon=-1` before `maybeDoBattle`; it does not initiate a reverse attack from that estimate.
+- This supersedes the previous injected-map-report version of the single-target replay. It remains a synthetic in-memory Stage01-shaped fixture and does not load the original encrypted `Stage01.isn` or complete a full mission.
+- CI [#47829631257](https://github.com/metastigma-translations/Eustrath/actions/runs/47829631257) passed **737 tests**, one expected external-archive skip and `python -m compileall -q tools tests`.
+- No weighted score change: **37.2% overall / Stage 2 63.60%**; full early-mission replay remains open.
