@@ -766,6 +766,17 @@ class NativeAIEludeFortifyTests(AIPsychicsTestCase):
 
 
 
+    def test_elude_fortify_noop_does_not_require_counter_weapon_when_no_pp_learned(self):
+        state, active, opponent, pilot, _other = self.make_state()
+        pilot.pp_levels = (0,) * 15
+        with patch("tools.ai_psychics.calculate_attack_with_weapon") as calculate:
+            report = evaluate_native_ai_use_elude_and_fortify_against_unit(
+                state, active.name, opponent.name, -1, self.field_grid()
+            )
+        calculate.assert_not_called()
+        self.assertEqual(report.opponent_weapon_index, -1)
+        self.assertEqual(report.branch, "no_elude_or_fortify")
+        self.assertEqual(report.selected_pp_indices, ())
 
 
 if __name__ == "__main__":
