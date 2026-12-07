@@ -1114,3 +1114,25 @@ external-data skips and compileall.
 
 Weighted progress remains 37.2% overall / Stage 2 63.60%. The complete
 uninterrupted original-data mission exit condition remains open.
+
+## 2026-12-07 — complete #set attribute audit across the recovery bundle
+
+Scanned all 57 decoded scenario files in the supplied recovery bundle:
+1,461 active #set directives, 21 unique Unit attribute names. Twenty
+names have verified native handling in tools/unit_attributes.py. The only
+unimplemented name is equipable, used exactly twice in Stage38 as
+equipable=false for Zeeyown / Wiveather depending on the sys_Stage34 branch.
+
+Rechecked the retained original ARMv7 executable string table. It contains
+showEquipablePane / ItemListViewController.showEquipablePane, Item.isEquipment,
+and Unit.equipItem:, but no matching Unit equipable setter or attribute
+string. No Unit field or boolean semantics are invented. The runtime keeps
+the raw value, records it in unsupported_attributes and marks #set partial.
+Added test_stage38_equipable_is_kept_raw_without_inventing_a_unit_setter.
+
+The ROADMAP #set audit item is now complete. This means the scan and
+native-setter comparison are complete; it does not mean the Stage38
+equipability/UI behavior has been reconstructed.
+
+Validation to follow on this code/test head: the focused test and both CI
+triggers. Weighted progress remains 37.2% overall / Stage 2 63.60%.
