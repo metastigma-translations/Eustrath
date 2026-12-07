@@ -620,7 +620,7 @@ void renderMenu(
             statusText, 1, 218, 164, 132);
     } else {
         drawCenteredText(renderer, logicalWidth * 0.5F, logicalHeight - 28.0F,
-            U"ENTER \u2014 \u0412\u042b\u0411\u0420\u0410\u0422\u042c    ESC \u2014 \u041d\u0410\u0417\u0410\u0414", 1, 128, 155, 159);
+            (screen == Screen::Title ? U"ENTER - \u0412\u042b\u0411\u0420\u0410\u0422\u042c    ESC - \u0412\u042b\u0425\u041e\u0414" : U"ENTER - BACK    ESC - BACK"), 1, 128, 155, 159);
     }
     SDL_RenderPresent(renderer);
 }
