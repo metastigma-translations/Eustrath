@@ -24,6 +24,19 @@ class Region:
     height: int
 
 
+@dataclass(frozen=True)
+class AttackAreaState:
+    """Headless value-object copied from the selected MapEffectView AttackArea."""
+
+    attacker_unit_name: str
+    weapon_index: int
+    area_weapon_id: int
+    area_class_name: str
+    attack_position: Position
+    aim_point: Position
+    reach: int
+
+
 @dataclass
 class PilotAbility:
     offense_power: int | None = None
@@ -234,7 +247,7 @@ class GameStageState:
     active_weapon: int | None = None
     opponent_unit: str | None = None
     opponent_weapon: int | None = None
-    attack_area: Region | None = None
+    attack_area: AttackAreaState | Region | None = None
     # Native GameStage.areaAttackResults: Unit + copied 0x30-byte AttackResult.
     area_attack_results: list[AreaAttackResultRecord] = field(default_factory=list)
     # One-shot evidence for GameStage.areaAttack -> Unit.usedWeapon:.
@@ -267,6 +280,8 @@ class RuntimeState:
     pilots: dict[str, PilotState] = field(default_factory=dict)
     flags: set[str] = field(default_factory=set)
     scene_events: list[dict[str, object]] = field(default_factory=list)
+    # MapEffectView.massAttackArea is UI-owned and is distinct from GameStage.attackArea.
+    map_effect_mass_attack_area: AttackAreaState | None = None
 
     def unit(self, name: str) -> UnitState:
         """Return/create a named unit record without imposing game defaults."""
