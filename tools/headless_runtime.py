@@ -201,6 +201,43 @@ class FinishTurnBeforeUserTouchReport:
     unsupported_reason: str | None = None
 
 
+@dataclass(frozen=True)
+class ProcessProvokingReport:
+    """Background processProvoking worker and its main-thread handoff."""
+
+    active_unit_name: str
+    opponent_unit_name: str
+    matched_event_lines: tuple[int | None, ...]
+    event_flush: EventFlushReport
+    main_thread_callback_requested: bool
+    completed: bool
+
+
+@dataclass(frozen=True)
+class EnterBattleReport:
+    """Battle object creation and Battle.showBattleScene request from enterBattle."""
+
+    active_unit_name: str
+    opponent_unit_name: str
+    active_weapon_index: int
+    opponent_weapon_index: int
+    battle_created: bool
+    battle_scene_requested: bool
+
+
+@dataclass(frozen=True)
+class FinishedProvokingReport:
+    """Main-thread finishedProvoking branch after processProvoking has flushed."""
+
+    active_unit_name: str
+    opponent_unit_name: str
+    disagreed_flag_present: bool
+    dispatch_selector: str
+    turn_finished_condition_signaled: bool
+    battle_entry: EnterBattleReport | None
+
+
+
 
 @dataclass
 class EventFlushReport:
@@ -5921,6 +5958,229 @@ class HeadlessScenarioRuntime:
             battle_screen_cleared=True,
             battle_music_stop_requested=True,
             event_flush=flush_report,
+        )
+
+    def process_provoking(
+        self,
+        document: ScenarioDocument,
+        *,
+        max_dispatch_cycles: int = 256,
+    ) -> ProcessProvokingReport:
+        """Execute the worker portion of GameStage.processProvoking (ARMv7 0x16729).
+
+        The worker collects the native provokedwith pair using
+        GameStage.collectProvokedWithSubject:object:, flushes scene events,
+        then schedules finishedProvoking on the main thread without waiting.
+        The OS thread and autorelease pool are not created in headless mode;
+        the event and state transitions are still executed in native order.
+        """
+        stage = self.state.stage
+        active_name = stage.active_unit
+        opponent_name = stage.opponent_unit
+        if not isinstance(active_name, str) or not active_name:
+            raise ValueError("processProvoking requires a resolved GameStage.activeUnit")
+        if not isinstance(opponent_name, str) or not opponent_name:
+            raise ValueError("processProvoking requires a resolved GameStage.opponentUnit")
+        if active_name not in self.state.units:
+            raise ValueError(f"processProvoking active Unit {active_name!r} is not loaded")
+        if opponent_name not in self.state.units:
+            raise ValueError(f"processProvoking opponent Unit {opponent_name!r} is not loaded")
+        if stage.battle is not None:
+            raise ValueError("processProvoking cannot replace an existing Battle")
+
+        matched = collect_pair_events(
+            self.state,
+            "provokedwith",
+            active_name,
+            opponent_name,
+        )
+        self.state.scene_events.append({
+            "type": "provoked_events_collected",
+            "method": "GameStage.collectProvokedWithSubject:object:",
+            "active_unit": active_name,
+            "opponent_unit": opponent_name,
+            "matched_event_lines": [event.get("source_line") for event in matched],
+        })
+
+        flush = self.flush_scene_events(
+            document,
+            max_dispatch_cycles=max_dispatch_cycles,
+        )
+        completed = flush.completed
+        self.state.scene_events.append({
+            "type": "provoking_scene_events_flushed",
+            "method": "GameStage.flushSceneEvents",
+            "active_unit": active_name,
+            "opponent_unit": opponent_name,
+            "dispatched_event_count": len(flush.dispatched_events),
+            "completed": completed,
+            "stopped_reason": flush.stopped_reason,
+        })
+
+        callback_requested = False
+        if completed:
+            # processProvoking calls performSelectorOnMainThread:
+            # withObject:waitUntilDone: for finishedProvoking, with nil and NO.
+            callback_requested = True
+            self.state.scene_events.append({
+                "type": "native_main_thread_selector_requested",
+                "method": "performSelectorOnMainThread:withObject:waitUntilDone:",
+                "selector": "finishedProvoking",
+                "object": None,
+                "wait_until_done": False,
+                "source": "GameStage.processProvoking",
+                "thread_handoff_simulated": False,
+            })
+        else:
+            self.state.scene_events.append({
+                "type": "process_provoking_stopped",
+                "reason": flush.stopped_reason or "scene event dispatch did not complete",
+            })
+
+        return ProcessProvokingReport(
+            active_unit_name=active_name,
+            opponent_unit_name=opponent_name,
+            matched_event_lines=tuple(event.get("source_line") for event in matched),
+            event_flush=flush,
+            main_thread_callback_requested=callback_requested,
+            completed=completed and callback_requested,
+        )
+
+    def enter_battle(self) -> EnterBattleReport:
+        """Mirror GameStage.enterBattle object setup and scene request (ARMv7 0x18071).
+
+        Native order dismisses the active and opponent formations, allocates
+        Battle, initializes it with activeUnit/activeWeapon/opponentUnit/
+        opponentWeapon, stores GameStage.battle, then calls showBattleScene.
+        Attack-result generation, random rolls and Unit.usedWeapon resources
+        remain in the existing explicit battle-resolution leaves.
+        """
+        stage = self.state.stage
+        active_name = stage.active_unit
+        opponent_name = stage.opponent_unit
+        active_weapon = stage.active_weapon
+        opponent_weapon = stage.opponent_weapon
+        if not isinstance(active_name, str) or not active_name:
+            raise ValueError("enterBattle requires a resolved GameStage.activeUnit")
+        if not isinstance(opponent_name, str) or not opponent_name:
+            raise ValueError("enterBattle requires a resolved GameStage.opponentUnit")
+        if active_name == opponent_name:
+            raise ValueError("enterBattle attacker and opponent must be different Units")
+        if active_name not in self.state.units or opponent_name not in self.state.units:
+            raise ValueError("enterBattle requires both UnitState records to be loaded")
+        if isinstance(active_weapon, bool) or not isinstance(active_weapon, int):
+            raise ValueError("enterBattle requires a resolved GameStage.activeWeapon")
+        if isinstance(opponent_weapon, bool) or not isinstance(opponent_weapon, int):
+            raise ValueError("enterBattle requires a resolved GameStage.opponentWeapon")
+        if stage.battle is not None:
+            raise ValueError("GameStage.enterBattle cannot replace an existing Battle")
+
+        # Preflight completes before the native object graph is mutated.
+        battle = BattleState(
+            attack_unit=active_name,
+            attack_weapon=active_weapon,
+            opponent_unit=opponent_name,
+            counter_weapon=opponent_weapon,
+            is_event=False,
+        )
+
+        self.state.scene_events.append({
+            "type": "unit_formation_dismiss_requested",
+            "method": "GameStage.dismissFormationOfUnit:",
+            "unit": active_name,
+            "rendered": False,
+        })
+        self.state.scene_events.append({
+            "type": "unit_formation_dismiss_requested",
+            "method": "GameStage.dismissFormationOfUnit:",
+            "unit": opponent_name,
+            "rendered": False,
+        })
+        stage.battle = battle
+        self.state.scene_events.append({
+            "type": "battle_initialized",
+            "method": "Battle.initWithUnit:weapon:againstUnit:counterWeapon:",
+            "attacker": active_name,
+            "opponent": opponent_name,
+            "weapon_index": active_weapon,
+            "counter_weapon": opponent_weapon,
+            "is_event": False,
+        })
+        self.state.scene_events.append({
+            "type": "battle_scene_requested",
+            "method": "Battle.showBattleScene",
+            "attacker": active_name,
+            "opponent": opponent_name,
+            "primary_attack_result_simulated": False,
+            "weapon_resources_consumed": False,
+            "rendered": False,
+        })
+        return EnterBattleReport(
+            active_unit_name=active_name,
+            opponent_unit_name=opponent_name,
+            active_weapon_index=active_weapon,
+            opponent_weapon_index=opponent_weapon,
+            battle_created=True,
+            battle_scene_requested=True,
+        )
+
+    def finished_provoking(
+        self,
+        process_report: ProcessProvokingReport,
+    ) -> FinishedProvokingReport:
+        """Mirror the main-thread GameStage.finishedProvoking branch (ARMv7 0x18205).
+
+        If the provokedwith event flow re-added sys_battledisagreed, the native
+        method signals turnFinishedCondition and skips battle creation.
+        Otherwise it calls enterBattle. The event flush and main-thread
+        handoff must have completed before this method can run.
+        """
+        if not isinstance(process_report, ProcessProvokingReport):
+            raise ValueError("finishedProvoking requires its processProvoking worker report")
+        if not process_report.completed or not process_report.main_thread_callback_requested:
+            raise ValueError("finishedProvoking cannot run before processProvoking completes")
+        stage = self.state.stage
+        if (
+            stage.active_unit != process_report.active_unit_name
+            or stage.opponent_unit != process_report.opponent_unit_name
+        ):
+            raise ValueError("processProvoking report no longer matches active/opponent Unit")
+
+        disagreed = "sys_battledisagreed" in self.state.flags
+        if disagreed:
+            if type(stage.turn_finished_condition_signaled) is not bool:
+                raise ValueError("turnFinishedCondition predicate is unresolved")
+            if stage.turn_finished_condition_signaled:
+                raise ValueError("finishedProvoking cannot signal an already-finished turn")
+            stage.turn_finished_condition_signaled = True
+            self.state.scene_events.append({
+                "type": "native_condition_signaled",
+                "method": "signalTurnFinished",
+                "condition": "turnFinishedCondition",
+                "predicate": True,
+                "source": "GameStage.finishedProvoking",
+            })
+            selector = "signalTurnFinished"
+            battle_entry = None
+        else:
+            battle_entry = self.enter_battle()
+            selector = "enterBattle"
+
+        self.state.scene_events.append({
+            "type": "finished_provoking_branch_selected",
+            "method": "GameStage.finishedProvoking",
+            "active_unit": process_report.active_unit_name,
+            "opponent_unit": process_report.opponent_unit_name,
+            "disagreed_flag_present": disagreed,
+            "selector": selector,
+        })
+        return FinishedProvokingReport(
+            active_unit_name=process_report.active_unit_name,
+            opponent_unit_name=process_report.opponent_unit_name,
+            disagreed_flag_present=disagreed,
+            dispatch_selector=selector,
+            turn_finished_condition_signaled=stage.turn_finished_condition_signaled,
+            battle_entry=battle_entry,
         )
 
     def finish_battle_scene(self) -> BattleSceneFinishReport:
