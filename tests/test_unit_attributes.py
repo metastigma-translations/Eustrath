@@ -229,9 +229,9 @@ class UnitAttributeTests(unittest.TestCase):
     def test_stage38_equipable_is_kept_raw_without_inventing_a_unit_setter(self):
         runtime = HeadlessScenarioRuntime()
         document = parse_scenario(
-            "<begin 1>\\n"
-            "#set $unit(Zeeyown) $attr(equipable=false)\\n"
-            "<end 1>\\n",
+            "<begin 1>\n"
+            "#set $unit(Zeeyown) $attr(equipable=false)\n"
+            "<end 1>\n",
             "Stage38-equipable-audit.txt",
         )
 
