@@ -1,4 +1,5 @@
 #include "eustrath/field_map.hpp"
+#include "eustrath/mobility.hpp"
 #include "eustrath/scenario.hpp"
 #include "eustrath/stage_setup.hpp"
 
@@ -89,10 +90,12 @@ std::optional<std::pair<int, int>> pointToCell(
 
 void updateWindowTitle(
     SDL_Window* window,
-    const std::string& scenarioName,
     const eustrath::ScenarioSummary& scenario,
     const eustrath::FieldMap& map,
     const eustrath::OpeningStage& stage,
+    const eustrath::NativeMobilityMap* mobility,
+    const std::string& activePlayerUnit,
+    const std::string& movementStatus,
     const View& view) {
     std::string title = "Eustrath | " + stage.title +
         " | " + std::to_string(scenario.sectionCount) + " sections" +
@@ -117,6 +120,21 @@ void updateWindowTitle(
             }
         }
     }
+    if (mobility && view.selectedX >= 0 && view.selectedY >= 0) {
+        const eustrath::CellPosition selected{view.selectedX, view.selectedY};
+        if (mobility->canReach(selected) &&
+            eustrath::findUnitAt(stage, selected.x, selected.y) == nullptr) {
+            title += " | move points left " + std::to_string(mobility->remainingAt(selected) - 1);
+        }
+    }
+    if (!activePlayerUnit.empty() && !stage.playerDidMove) {
+        title += " | left-click highlighted cell to move " + activePlayerUnit;
+    }
+    if (stage.playerDidMove) {
+        title += " | moved " + stage.lastMovedUnit +
+            " (" + std::to_string(stage.lastMovementPath.size()) + " steps)";
+    }
+    if (!movementStatus.empty()) title += " | " + movementStatus;
     title += " | wheel/+/- zoom, arrows pan, Esc quit";
     SDL_SetWindowTitle(window, title.c_str());
 }
@@ -127,6 +145,7 @@ void renderMap(
     int width,
     int height,
     const eustrath::OpeningStage& stage,
+    const eustrath::NativeMobilityMap* mobility,
     const View& view) {
     SDL_SetRenderDrawColor(renderer, 20, 22, 26, 255);
     SDL_RenderClear(renderer);
@@ -159,6 +178,13 @@ void renderMap(
                     geometry.cellSize,
                     geometry.cellSize
                 };
+                const bool reachable = mobility && !stage.playerDidMove &&
+                    mobility->canReach({x, y}) &&
+                    eustrath::findUnitAt(stage, x, y) == nullptr;
+                if (reachable) {
+                    SDL_SetRenderDrawColor(renderer, 29, 66, 59, 255);
+                    SDL_RenderFillRect(renderer, &cell);
+                }
                 if (x == view.selectedX && y == view.selectedY) {
                     SDL_SetRenderDrawColor(renderer, 65, 92, 116, 255);
                     SDL_RenderFillRect(renderer, &cell);
@@ -192,14 +218,23 @@ void renderMap(
             SDL_RenderRect(renderer, &marker);
         }
     }
+    for (const auto& cellPosition : stage.lastMovementPath) {
+        SDL_FRect routeCell{
+            geometry.left + static_cast<float>(cellPosition.x) * geometry.cellSize,
+            geometry.top + static_cast<float>(cellPosition.y) * geometry.cellSize,
+            geometry.cellSize,
+            geometry.cellSize
+        };
+        SDL_SetRenderDrawColor(renderer, 237, 211, 133, 255);
+        SDL_RenderRect(renderer, &routeCell);
+    }
     SDL_RenderPresent(renderer);
 }
 
 int runApplication(
-    const Options& options,
     const eustrath::FieldMap& map,
     const eustrath::ScenarioSummary& scenario,
-    const eustrath::OpeningStage& stage) {
+    eustrath::OpeningStage& stage) {
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         throw std::runtime_error(std::string("SDL_Init failed: ") + SDL_GetError());
     }
@@ -237,7 +272,23 @@ int runApplication(
               << " event descriptors\n";
 
     View view;
-    updateWindowTitle(window, options.scenarioPath, scenario, map, stage, view);
+    std::string movementStatus;
+    const auto activePlayerUnit = eustrath::firstPlayerControlledUnit(stage);
+    std::optional<eustrath::NativeMobilityMap> mobility;
+    if (!activePlayerUnit.empty()) {
+        mobility = eustrath::buildUnitMobilityMap(stage, map, activePlayerUnit);
+        const auto reachable = std::count_if(
+            mobility->cellMobility.begin(), mobility->cellMobility.end(),
+            [](std::int32_t value) { return value > 0; });
+        std::cout << "Player movement: " << activePlayerUnit
+                  << ", mobility " << eustrath::calculateNativeUnitMobility(stage, activePlayerUnit)
+                  << ", movement type " << eustrath::calculateNativeMovementType(stage, activePlayerUnit)
+                  << ", reachable cells " << reachable << "\n";
+    } else {
+        std::cout << "No player-controlled Unit is present in the opening Map.unitList.\n";
+    }
+    updateWindowTitle(window, scenario, map, stage,
+                      mobility ? &*mobility : nullptr, activePlayerUnit, movementStatus, view);
     bool running = true;
     while (running) {
         SDL_Event event;
@@ -282,6 +333,20 @@ int runApplication(
                     if (point) {
                         view.selectedX = point->first;
                         view.selectedY = point->second;
+                        const bool leftClick = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
+                            event.button.button == SDL_BUTTON_LEFT;
+                        if (leftClick && mobility && !activePlayerUnit.empty()) {
+                            try {
+                                const auto route = eustrath::executeNativePlayerMove(
+                                    stage, activePlayerUnit, *mobility,
+                                    {point->first, point->second});
+                                movementStatus = "movement completed, " +
+                                    std::to_string(route.size()) + " steps";
+                                mobility.reset();
+                            } catch (const std::exception& exception) {
+                                movementStatus = exception.what();
+                            }
+                        }
                     } else {
                         view.selectedX = -1;
                         view.selectedY = -1;
@@ -296,8 +361,11 @@ int runApplication(
         int width = 0;
         int height = 0;
         SDL_GetWindowSize(window, &width, &height);
-        renderMap(renderer, map, width, height, stage, view);
-        updateWindowTitle(window, options.scenarioPath, scenario, map, stage, view);
+        renderMap(renderer, map, width, height, stage,
+                  mobility ? &*mobility : nullptr, view);
+        updateWindowTitle(window, scenario, map, stage,
+                          mobility ? &*mobility : nullptr, activePlayerUnit,
+                          movementStatus, view);
         SDL_Delay(16);
     }
 
@@ -317,7 +385,7 @@ int main(int argc, char** argv) {
         const auto stage = eustrath::loadOpeningStage(scenarioText);
         const auto mapText = eustrath::readTextFile(options.mapPath);
         const auto map = eustrath::parseFieldMap(mapText);
-        return runApplication(options, map, scenario, stage);
+        return runApplication(map, scenario, stage);
     } catch (const std::exception& exception) {
         std::cerr << "Eustrath: " << exception.what() << "\n";
         return 1;
