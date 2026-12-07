@@ -4,7 +4,7 @@ The repository contains a native C++17 desktop executable named Eustrath. Python
 
 ## Build
 
-CMake 3.21+ and a C++17 compiler are required. When compatible packages are not already installed, CMake fetches pinned SDL3 3.4.0, SDL3_image 3.2.4 and SDL3_mixer 3.2.0.
+CMake 3.21+ and a C++17 compiler are required. When compatible packages are not already installed, CMake fetches pinned SDL3 3.4.0 and SDL3_image 3.2.4. Windows uses the system Media Foundation AAC decoder. Linux requires FFmpeg development packages (`libavformat`, `libavcodec`, `libavutil`, `libswresample`) for AAC-in-M4A decoding.
 
     cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
     cmake --build build --config Release
@@ -46,7 +46,7 @@ Continue and Test Battle are visibly disabled in the title menu because save/loa
 
 The supplied archive contains TitleScreen.nib, OpeningScreen.nib, AboutPanel.nib, the Russian Opening.txt and About.html. The client now loads Opening.txt and About.html automatically when they are extracted beside Eustrath or into Resources, Assets, Data or GameData. The original title PNG payloads are not in the archive; the client now looks for the exact TitleScreen.nib names: Title_Background.png, Title_Start_Normal.png, Title_Start_Highlighted.png, Title_Continue_Normal.png, Title_Continue_Highlighted.png, Title_Option_Normal.png, Title_Option_Highlighted.png, Title_About_Normal.png and Title_About_Highlighted.png. When present, the background and four button image pairs are rendered, with the localized button captions drawn over the button images. Missing PNGs keep the SDL fallback menu and do not block startup.
 
-Optional background music is loaded from Music, BGM, Audio or their lowercase variants (also under GameData/Data). Use Title.ogg (or Title.mp3, Title.flac, Title.wav, Title.aiff) for the title/menu/opening screens and Stage01.ogg (or the same supported extensions) for the field map. Tracks loop and switch when entering/leaving gameplay. The supplied Eustrath archive contains no soundtrack files, so playback activates only when those external tracks are supplied. M4A/AAC and Opus are not enabled in this build.
+Background music follows the original Mach-O resource lookup: the scenario header `#bgm: N` supplies the identifier, and the original SoundManager requests `Music_N.m4a` (prefix `Music_`, extension `.m4a`). The native client uses that exact identifier from the loaded scenario and looks for the exact M4A resource beside the executable or in Resources, Assets, Data, GameData, Music, BGM or Audio. Stage01's recovered original header is `#bgm: 08`, so its requested file is `Music_08.m4a`. Windows decodes AAC with Media Foundation; Linux decodes it with FFmpeg. The soundtrack itself is absent from the supplied archive, so actual playback cannot be exercised until the original M4A is supplied. No invented menu music filename is used.
 
 ## Implemented Stage01 map slice
 
