@@ -382,7 +382,7 @@ int main(int argc, char** argv) {
         const auto options = parseArguments(argc, argv);
         const auto scenarioText = eustrath::loadScenarioText(options.scenarioPath);
         const auto scenario = eustrath::inspectScenarioStructure(scenarioText);
-        const auto stage = eustrath::loadOpeningStage(scenarioText);
+        auto stage = eustrath::loadOpeningStage(scenarioText);
         const auto mapText = eustrath::readTextFile(options.mapPath);
         const auto map = eustrath::parseFieldMap(mapText);
         return runApplication(map, scenario, stage);

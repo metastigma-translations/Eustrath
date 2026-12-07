@@ -7,7 +7,17 @@
 
 namespace eustrath {
 
-struct CellPosition { int x = 0; int y = 0; };
+struct CellPosition {
+    int x = 0;
+    int y = 0;
+
+    friend bool operator==(const CellPosition& left, const CellPosition& right) noexcept {
+        return left.x == right.x && left.y == right.y;
+    }
+    friend bool operator!=(const CellPosition& left, const CellPosition& right) noexcept {
+        return !(left == right);
+    }
+};
 
 struct PilotInstance {
     std::string name;
