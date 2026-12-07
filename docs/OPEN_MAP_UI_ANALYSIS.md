@@ -1,0 +1,120 @@
+# OpenMap UI — reverse-engineering analysis
+
+## Scope and evidence
+
+This note records the non-focused `OpenMapUiController` input path from the retained original iOS executable. It is an analysis handoff only: no OpenMap gameplay adapter or state-transition implementation is added here.
+
+- Original executable: `Eustrath HD`, 32-bit little-endian ARMv7 Mach-O.
+- SHA-256: `495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148`.
+- Addresses below are Thumb IMP / instruction addresses. Even addresses are used for disassembly; Objective-C metadata IMPs may show the corresponding odd Thumb pointer.
+
+## Input is interpreted by the active UI state
+
+`OpenMapUiController.tappedCell:` forwards the tapped point to its current `uiState` using `tappedCell:withController:`. It does not own one universal tap action. The active state decides what the same cell tap means.
+
+| State | Tap handler | Verified action |
+|---|---:|---|
+| Default | `0x495bc` | Calls the controller's base tap/focus handling, resolves `selectedUnit`, then chooses UnitMenu when that Unit is `activeUnit`; otherwise chooses UnitInfo. The active-unit path plays sound `0x21`. |
+| UnitMenu | `0x49390` | Delegates to `tryActionOnCell:`. |
+| UnitMoved | `0x4932c` | Delegates only to `tryAttackOrRepairOnCell:`. It does not call `cancelMove` on tap. |
+| UnitInfo | `0x4941c` | Cancels the current UnitInfo state, then forwards the new point to the controller's base tap handler. |
+| AttackSetup | `0x492c4` | Delegates to `tryChangeAttackTargetCell:`; it changes the opponent while remaining in target-selection mode. |
+| MassAttackAim | `0x4954c` | Performs base tap/focus handling, then refreshes the MassAttack area/menu. |
+| ArchThunderAim | `0x49584` | Performs base tap/focus handling, then refreshes the Arch Thunder aim/menu. |
+
+The Default state's `beginWithController:` (`0x4949c`) hides UnitMenu and the action area, then shows the Tactics button. UnitMenu's `beginWithController:` (`0x493cc`) selects the active Unit, shows its action area, and builds the basic UnitMenu. UnitInfo's `beginWithController:` (`0x4945c`) shows the action area for the selected Unit.
+
+## UnitMenu action priority
+
+`OpenMapUiController.tryActionOnCell:` (Thumb `0x4815c`) short-circuits in this exact order:
+
+1. `tryMoveToCell:` (`0x48360`)
+2. `tryAttackOnCell:` (`0x482b4`)
+3. `tryRepairOnCell:` (`0x481a4`)
+
+A successful earlier action prevents later checks. This is not an attack-first or repair-first selector.
+
+### Move branch
+
+`tryMoveToCell:` first calls `canMoveToCell:`. On success, the method disables interaction, sends `Map.moveUnit:toCell:` for `GameStage.activeUnit` and the selected point, sets `GameStage.didMove = YES`, re-enables interaction, and changes to `OpenMapUiStateUnitMoved`. It does not itself call `signalTurnFinished`.
+
+### Attack branch
+
+`tryAttackOnCell:` requires `canAttackCell:`. On success it focuses the active Unit, obtains the Unit at the tapped cell, sets `GameStage.opponentUnit`, and changes to `OpenMapUiStateAttackSetup`. This opens the target/weapon setup boundary; it is not the attack-confirmation callback and does not itself create or resolve a Battle.
+
+### Repair branch
+
+`tryRepairOnCell:` requires `canRepairCell:`. On success its order is:
+
+1. Focus the active Unit.
+2. `GameStage.endUserTurn`.
+3. Resolve the Unit at the tapped cell through `Map.unitAtCell:`.
+4. `GameStage.repairUnit:` for that Unit.
+5. `GameStage.signalTurnFinished`.
+
+This is a real repair action, not merely a panel-opening request.
+
+## Cell eligibility is represented by MapEffectView.cellState bits
+
+`MapUiController` composes high-level map ownership checks with per-cell flags:
+
+| Controller gate | First predicate | Second predicate |
+|---|---|---|
+| `canMoveToCell:` (`0x4513c`) | — | `MapEffectView.canMoveToCell:` |
+| `canAttackCell:` (`0x450cc`) | `Map.isEnemyCell:` | `MapEffectView.canAttackCell:` |
+| `canRepairCell:` (`0x4505c`) | `Map.isAllyCell:` | `MapEffectView.canRepairCell:` |
+
+The per-cell `cellState` byte uses at least these independently tested bits:
+
+- Bit 0 (`0x01`): movement permission. `MapEffectView.canMoveToCell:` reads `cellState[y * width + x] & 1`.
+- Bit 2 (`0x04`): repair permission. `MapEffectView.canRepairCell:` reads `(cellState[y * width + x] >> 2) & 1`.
+
+`MapEffectView.setMovableArea:` sets/clears bit 0 from the supplied movable-area data. `setRepairArea:` sets/clears bit 2. `clearRepairArea` clears only bit 2, preserving other flags.
+
+Repair-highlight generation is more specific than merely being adjacent to an ally:
+
+- `setRepairAreaAroundCell:` (Thumb `0x12990`) checks the four orthogonal neighbours of the supplied point (left/right/up/down), respecting map bounds.
+- Each neighbour is passed to `maybeSetRepairCell:` (Thumb `0x12198`).
+- `maybeSetRepairCell:` resolves the occupant with `Map.unitAtCell:`, requires `Unit.isAllyUnit == YES`, and requires `Unit.isMaxHP == NO` before setting bit 2.
+
+Thus empty cells, enemy Units, and full-HP allies do not receive the repair flag from this helper.
+
+Attack eligibility uses a different representation. `MapEffectView.canAttackCell:` (Thumb `0x11bb4`) chooses its normal `attackArea` when present, otherwise `massAttackArea`, then calls that area's `canAttackCell:`. Combined with `Map.isEnemyCell:`, an attack tap must target an enemy cell covered by the current attack-area object.
+
+## The post-move state is a restricted action state
+
+`OpenMapUiStateUnitMoved.beginWithController:` (Thumb `0x49340`) runs two distinct controller methods:
+
+1. `showActionAreaAfterMove` (Thumb `0x48eb4`).
+2. `showAfterMoveUnitMenu` (Thumb `0x480e8`).
+
+`showActionAreaAfterMove` recomputes the normal attack overlay using the controller's current focus point and the active Unit's `attackRangeAfterMove:` result; it clears old repair flags and, when `canRepair` passes, marks the active Unit's repair neighbours. It then enables display option 3 and disables display option 2 (numeric option IDs; their enum names are not asserted here).
+
+`showAfterMoveUnitMenu` hides the Tactics button, hides Wait, shows Done, hides Use Ability and Area Attack, clears Area Attack selection, and shows UnitMenu. The UnitMoved tap handler itself only tries attack and then repair; another move is not attempted from that state. Its separate `cancelActionWithController:` handler calls `cancelMove`.
+
+The exact post-move input policy is therefore distinct from the ordinary UnitMenu policy:
+
+- Before moving: Move → Attack → Repair.
+- After moving: Attack → Repair.
+
+## AttackSetup target changes recalculate setup, not combat
+
+`tryChangeAttackTargetCell:` (Thumb `0x48250`) first applies `canAttackCell:`. If the cell is eligible, it resolves the Unit with `Map.unitAtCell:` and calls `FieldMapScreen.changeOpponentUnit:`.
+
+The verified screen-level sequence in `FieldMapScreen.changeOpponentUnit:` (Thumb `0x308e0`) is:
+
+1. Set `GameStage.opponentUnit` to the new target.
+2. Resolve `GameStage.activeUnit.cellPosition` and `GameStage.opponentUnit.cellPosition`.
+3. Send `MapEffectView.showAimingFromCell:toCell:` to refresh the target line.
+4. Send `changeOpponentUnit:` to the BattleSetup controller.
+
+`BattleSetupController.changeOpponentUnit:` (Thumb `0x512fc`) stores the new enemy Unit and calls `selectWeapons`. The latter clears the per-weapon usability bytes, re-evaluates the active Unit's weapon against the new opponent and the opponent's counter weapon against the active Unit, updates the selected weapon indices, and refreshes the status presentation. No damage calculation, resource consumption, Battle creation, or turn-finished signal occurs in this target-change callback.
+
+The OpenMap attack-setup state is cancelled separately through `cancelAttackSetupMode`, which changes UI state. Entering AttackSetup uses `setAttackSetupMode`: hide Tactics, hide UnitMenu, then request `FieldMapScreen.showAttackPanel:NO`.
+
+## Important boundaries / still not claimed
+
+- This analysis reconstructs tap routing, eligibility gates, and target-selection transitions from the original ARMv7 code.
+- It does not claim that every OpenMap menu button is implemented in the native desktop client.
+- It does not connect OpenMap to the current headless FocusedMap adapters; the two controller families must remain separate until their selectors and state ownership are independently mapped.
+- The next useful binary-analysis targets are the remaining OpenMap cancel/tactics/ability callbacks and the exact caller that constructs/selects OpenMap versus FocusedMap controllers. No behavior should be borrowed from FocusedMap solely because selector names match.
