@@ -24,6 +24,7 @@ from tools.runtime_state import AttackResult, BattleState, Position, Region
 from tools.validate_maps import FieldTypeGrid
 from tools.runtime_state import RuntimeState, UnitState
 from tools.scenario_parser import parse_scenario
+from tools.player_action_callbacks import prepare_focused_player_battle_setup
 
 
 STAGE01_EVENT_SLICE = """<begin 1>
@@ -450,7 +451,7 @@ def run_npc_defensive_pp_replay() -> tuple[str, RuntimeState]:
 
 
 def run_npc_reverse_counter_replay() -> tuple[str, RuntimeState]:
-    """Replay ordinary Battle.showBattleScene with an NPC reverse counter."""
+    """Replay native BattleSetup counter selection and ordinary reverse attack."""
     runtime = HeadlessScenarioRuntime()
     attacker = runtime.state.unit("Tianerx Optimus")
     attacker.unit_info_name = "Tianerx Optimus"
@@ -471,6 +472,7 @@ def run_npc_reverse_counter_replay() -> tuple[str, RuntimeState]:
     attacker_pilot.will_power_change = 0
     attacker_pilot.unit_name = attacker.name
     attacker_pilot.player_controlled = True
+    attacker_pilot.faction = 0
     attacker.pilot_name = attacker_pilot.name
 
     defender = runtime.state.unit("Inishiard")
@@ -492,29 +494,22 @@ def run_npc_reverse_counter_replay() -> tuple[str, RuntimeState]:
     defender_pilot.will_power_change = 0
     defender_pilot.unit_name = defender.name
     defender_pilot.player_controlled = False
+    defender_pilot.faction = 1
     defender.pilot_name = defender_pilot.name
 
     stage = runtime.state.stage
     stage.active_unit = attacker.name
-    stage.active_weapon = 0
     stage.opponent_unit = defender.name
-    stage.opponent_weapon = 0
-    stage.did_attack = True
+    stage.did_attack = False
     stage.did_move = False
     stage.did_repair = False
     stage.turn_finished_condition_signaled = False
-    stage.battle = BattleState(
-        attack_unit=attacker.name,
-        attack_weapon=0,
-        opponent_unit=defender.name,
-        counter_weapon=0,
-        attack_result=AttackResult(),
-        counter_result=AttackResult(damage=-1),
-        is_event=False,
-    )
+    stage.battle = None
+    stage.map_units[:] = [attacker.name, defender.name]
+    stage.live_units[:] = [attacker.name, defender.name]
 
     grid = FieldTypeGrid(
-        path="<npc-reverse-counter-replay>",
+        path="<native-counter-choice-replay>",
         width=2,
         height=1,
         field_types=(1, 1),
@@ -522,11 +517,38 @@ def run_npc_reverse_counter_replay() -> tuple[str, RuntimeState]:
     recorder = DeterministicReplayRecorder(
         runtime.state,
         metadata={
-            "scenario": "ordinary Battle with NPC reverse counter",
-            "fixture": "synthetic fixed-state Battle callback",
-            "counter_choice": "explicit GameStage.opponentWeapon slot 0",
+            "scenario": "native BattleSetup NPC counter selection and reverse attack",
+            "fixture": "synthetic fixed-state ordinary Battle",
+            "counter_choice": "native Unit.weaponForAttackAgainst:hasMoved:isCounter: via BattleSetupController.selectWeapons",
             "random_policy": "fixed primary/counter hit=0 and critical=99",
         },
+    )
+
+    def select_counter_and_enter_battle() -> dict[str, object]:
+        setup = prepare_focused_player_battle_setup(runtime.state, grid)
+        entered = runtime.enter_battle()
+        if setup.opponent_weapon_index != entered.opponent_weapon_index:
+            raise AssertionError("BattleSetup counter selection did not reach enterBattle")
+        return {
+            "selected_primary_weapon": setup.active_weapon_index,
+            "selected_counter_weapon": setup.opponent_weapon_index,
+            "counter_selection_moved": False,
+            "counter_selection_is_counter": True,
+            "battle_counter_weapon": entered.opponent_weapon_index,
+            "battle_created": entered.battle_created,
+        }
+
+    recorder.record_step(
+        "native-battle-setup-select-counter-and-enter-battle",
+        {
+            "active_unit": attacker.name,
+            "opponent_unit": defender.name,
+            "active_position": [0, 0],
+            "opponent_position": [1, 0],
+            "did_move": False,
+            "weapon_scan_order": "ascending native slot index",
+        },
+        select_counter_and_enter_battle,
     )
 
     def show_battle_scene() -> dict[str, object]:
@@ -541,26 +563,24 @@ def run_npc_reverse_counter_replay() -> tuple[str, RuntimeState]:
         if battle is None:
             raise AssertionError("ordinary Battle state disappeared during showBattleScene")
         if report.counter_attack is None:
-            raise AssertionError("NPC reverse counter was not built")
+            raise AssertionError("native counter selection did not produce a reverse attack")
         return {
+            "primary_weapon": battle.attack_weapon,
+            "counter_weapon": battle.counter_weapon,
             "primary_hit": report.primary_attack.result.hit,
             "counter_hit": report.counter_attack.result.hit,
             "primary_damage": report.primary_attack.result.damage,
             "counter_damage": report.counter_attack.result.damage,
-            "primary_ammo_after": attacker.ammo[0],
-            "counter_ammo_after": defender.ammo[0],
+            "primary_ammo_after": attacker.ammo[battle.attack_weapon],
+            "counter_ammo_after": defender.ammo[battle.counter_weapon],
             "primary_resources_consumed": battle.primary_weapon_resources_consumed,
             "counter_resources_consumed": battle.counter_weapon_resources_consumed,
             "animation_requested": report.animation_requested,
         }
 
     recorder.record_step(
-        "ordinary-battle-build-primary-and-npc-counter",
+        "ordinary-battle-build-primary-and-selected-npc-counter",
         {
-            "attack_unit": attacker.name,
-            "opponent_unit": defender.name,
-            "primary_weapon": 0,
-            "counter_weapon": 0,
             "primary_dice": [0, 99],
             "counter_dice": [0, 99],
         },
@@ -569,16 +589,21 @@ def run_npc_reverse_counter_replay() -> tuple[str, RuntimeState]:
 
     def finish_scene() -> dict[str, object]:
         report = runtime.finish_battle_scene()
+        battle = stage.battle
+        if battle is None:
+            raise AssertionError("Battle state unexpectedly disappeared at finish callback")
         return {
             "opponent_countered": report.results.opponent_countered,
             "counter_result_applied": report.results.counter_application is not None,
+            "selected_counter_weapon": battle.counter_weapon,
+            "counter_result_damage": battle.counter_result.damage,
             "primary_hp_after": defender.current_hp,
             "counter_hp_after": attacker.current_hp,
             "did_attack": stage.did_attack,
             "turn_finished": stage.turn_finished_condition_signaled,
             "primary_counter_resource_guards": [
-                stage.battle.primary_weapon_resources_consumed,
-                stage.battle.counter_weapon_resources_consumed,
+                battle.primary_weapon_resources_consumed,
+                battle.counter_weapon_resources_consumed,
             ],
         }
 
@@ -588,6 +613,7 @@ def run_npc_reverse_counter_replay() -> tuple[str, RuntimeState]:
         finish_scene,
     )
     return recorder.to_jsonl(), runtime.state
+
 
 
 def run_npc_single_target_battle_replay() -> tuple[str, RuntimeState]:
@@ -983,9 +1009,14 @@ class DeterministicReplayTests(unittest.TestCase):
         self.assertGreaterEqual(battle.counter_result.damage, 0)
 
         records = [json.loads(line) for line in first_log.splitlines()]
-        self.assertEqual(records[0]["step_count"], 2)
-        scene_result = dict(records[1]["result"]["$mapping"])
-        finish_result = dict(records[2]["result"]["$mapping"])
+        self.assertEqual(records[0]["step_count"], 3)
+        selection_result = dict(records[1]["result"]["$mapping"])
+        scene_result = dict(records[2]["result"]["$mapping"])
+        finish_result = dict(records[3]["result"]["$mapping"])
+        self.assertGreaterEqual(selection_result["selected_counter_weapon"], 0)
+        self.assertEqual(selection_result["counter_selection_moved"], False)
+        self.assertEqual(selection_result["counter_selection_is_counter"], True)
+        self.assertEqual(selection_result["selected_counter_weapon"], selection_result["battle_counter_weapon"])
         self.assertTrue(scene_result["primary_hit"])
         self.assertTrue(scene_result["counter_hit"])
         self.assertTrue(scene_result["primary_resources_consumed"])
