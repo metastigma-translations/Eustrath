@@ -6421,9 +6421,9 @@ class HeadlessScenarioRuntime:
     def continue_after_finished_provoking(
         self,
         process_report: ProcessProvokingReport,
-        field_grid: object,
+        field_grid: object | None = None,
         *,
-        primary_hit_die_roll: int,
+        primary_hit_die_roll: int | None = None,
         primary_critical_die_roll: int | None = None,
         counter_hit_die_roll: int | None = None,
         counter_critical_die_roll: int | None = None,
@@ -6458,6 +6458,16 @@ class HeadlessScenarioRuntime:
         if finished.battle_entry is None or not finished.battle_entry.battle_created:
             raise RuntimeError("finishedProvoking selected enterBattle without a Battle object")
 
+        if field_grid is None:
+            raise ValueError("field_grid is required when finishedProvoking enters battle")
+        if (
+            isinstance(primary_hit_die_roll, bool)
+            or not isinstance(primary_hit_die_roll, int)
+            or not 0 <= primary_hit_die_roll < 100
+        ):
+            raise ValueError(
+                "primary_hit_die_roll in 0..99 is required when finishedProvoking enters battle"
+            )
         scene = self.execute_battle_show_battle_scene(
             field_grid,
             primary_hit_die_roll=primary_hit_die_roll,
