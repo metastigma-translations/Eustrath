@@ -503,9 +503,18 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
                 return_value=strengthen_stub,
             ) as strengthen_call,
             patch(
-                "tools.headless_runtime.calculate_attack_with_weapon",
-                return_value=SimpleNamespace(normal_damage=100, hit_chance=50),
-            ) as own_attack_call,
+                "tools.headless_runtime.attack_expectation_with_weapon",
+                return_value=SimpleNamespace(
+                    calculation=SimpleNamespace(normal_damage=100, hit_chance=50),
+                    defender_hp=1000,
+                    lethal=False,
+                    is_counter=False,
+                    expectation_damage_value=100,
+                    expectation_hit_chance=50,
+                    accuracy_multiplier=1.2,
+                    score=6000.0,
+                ),
+            ) as own_expectation_call,
             patch(
                 "tools.headless_runtime.evaluate_native_ai_use_elude_and_fortify_against_unit",
                 return_value=SimpleNamespace(
@@ -525,9 +534,11 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
         strengthen_call.assert_called_once_with(
             runtime.state, "Legnus", "Enemy", 2, grid
         )
-        own_attack_call.assert_called_once_with(
-            runtime.state, "Legnus", "Enemy", 2, grid
+        own_expectation_call.assert_called_once_with(
+            runtime.state, "Legnus", "Enemy", 2, grid, is_counter=False
         )
+        self.assertIsNotNone(report.ai_use_elude_fortify_expectation)
+        self.assertEqual(report.ai_use_elude_fortify_expectation.score, 6000.0)
         elude_call.assert_called_once_with(
             runtime.state, "Legnus", "Enemy", 1, grid
         )
@@ -597,6 +608,16 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
         self.assertTrue(psychic["strengthen_leaf_simulated"])
         self.assertTrue(psychic["elude_fortify_leaf_simulated"])
         self.assertEqual(psychic["elude_fortify_gate"], "own_attack_nonlethal")
+        gate_event = next(
+            event for event in events
+            if event["type"] == "unit_ai_elude_fortify_gate_evaluated"
+        )
+        self.assertEqual(
+            gate_event["method"],
+            "Unit.attackExpectationWithWeapon:againstUnit:isCounter:",
+        )
+        self.assertFalse(gate_event["is_counter"])
+        self.assertEqual(gate_event["expectation_score"], 6000.0)
         self.assertFalse(runtime.state.stage.did_attack)
         self.assertNotIn("sys_battledisagreed", runtime.state.flags)
         self.assertFalse(runtime.state.stage.turn_finished_condition_signaled)

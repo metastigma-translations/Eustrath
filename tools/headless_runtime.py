@@ -48,7 +48,7 @@ try:
     )
     from tools.combat_calculation import (
         ArchThunderTargetSelection, select_arch_thunder_targets, area_weapon_range,
-        calculate_attack_with_weapon,
+        AttackExpectation, attack_expectation_with_weapon, calculate_attack_with_weapon,
     )
     from tools.attack_area_geometry import (
         EventAreaTargetSelection, NativeAIAreaAimSelection,
@@ -116,7 +116,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     )
     from combat_calculation import (
         ArchThunderTargetSelection, select_arch_thunder_targets, area_weapon_range,
-        calculate_attack_with_weapon,
+        AttackExpectation, attack_expectation_with_weapon, calculate_attack_with_weapon,
     )
     from attack_area_geometry import (
         EventAreaTargetSelection, NativeAIAreaAimSelection,
@@ -713,6 +713,7 @@ class NonPlayerTurnPostPPActionReport:
     ai_use_aim_report: NativeAIAimReport | None = None
     ai_use_strengthen_report: NativeAIStrengthenReport | None = None
     ai_use_elude_fortify_report: NativeAIEludeFortifyReport | None = None
+    ai_use_elude_fortify_expectation: AttackExpectation | None = None
 
 
 @dataclass(frozen=True)
@@ -5247,6 +5248,7 @@ class HeadlessScenarioRuntime:
         aim_report: NativeAIAimReport | None = None
         strengthen_report: NativeAIStrengthenReport | None = None
         elude_fortify_report: NativeAIEludeFortifyReport | None = None
+        elude_fortify_expectation: AttackExpectation | None = None
         elude_fortify_gate: str | None = None
         panel_requested = False
         pattern_move_requested = False
@@ -5411,28 +5413,23 @@ class HeadlessScenarioRuntime:
                     "skip_reason": strengthen_report.skip_reason,
                 })
 
-            # The outer selector invokes Elude/Fortify only when an opponent
-            # weapon slot exists and the active Unit's own attack is nonlethal,
-            # or its lethal hit chance is at/below the attackType threshold.
+            # The outer selector uses the native per-weapon expectation leaf
+            # for the active Unit's outgoing weapon. Its nested calculation
+            # supplies the raw damage/hit words used by the conditional
+            # Elude/Fortify branch; the expectation also preserves the native
+            # lethal reward, accuracy band and binary64 score for diagnostics.
             if psychics_field_grid is not None and selected.opponent_weapon_index >= 0:
-                own_attack = calculate_attack_with_weapon(
+                elude_fortify_expectation = attack_expectation_with_weapon(
                     self.state,
                     active_name,
                     opponent_name,
                     selected.selected_weapon_index,
                     psychics_field_grid,
+                    is_counter=False,
                 )
-                target_hp = self.state.units[opponent_name].current_hp
-                if (
-                    isinstance(target_hp, bool)
-                    or not isinstance(target_hp, int)
-                    or target_hp < 0
-                ):
-                    raise ValueError(
-                        f"opponent Unit {opponent_name!r}.currentHP is unresolved "
-                        "for the Elude/Fortify caller gate"
-                    )
-                if own_attack.normal_damage < target_hp:
+                own_attack = elude_fortify_expectation.calculation
+                target_hp = elude_fortify_expectation.defender_hp
+                if not elude_fortify_expectation.lethal:
                     elude_fortify_gate = "own_attack_nonlethal"
                 else:
                     attack_type = active.attack_type
@@ -5443,13 +5440,19 @@ class HeadlessScenarioRuntime:
                         elude_fortify_gate = "lethal_attack_declined"
                 self.state.scene_events.append({
                     "type": "unit_ai_elude_fortify_gate_evaluated",
-                    "method": "Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon:",
+                    "method": "Unit.attackExpectationWithWeapon:againstUnit:isCounter:",
                     "unit": active_name,
                     "opponent_unit": opponent_name,
                     "own_weapon_index": selected.selected_weapon_index,
                     "opponent_weapon_index": selected.opponent_weapon_index,
-                    "own_attack_damage": own_attack.normal_damage,
-                    "own_attack_hit_chance": own_attack.hit_chance,
+                    "is_counter": elude_fortify_expectation.is_counter,
+                    "normal_damage": own_attack.normal_damage,
+                    "raw_hit_chance": own_attack.hit_chance,
+                    "expectation_damage_value": elude_fortify_expectation.expectation_damage_value,
+                    "expectation_hit_chance": elude_fortify_expectation.expectation_hit_chance,
+                    "accuracy_multiplier": elude_fortify_expectation.accuracy_multiplier,
+                    "expectation_score": elude_fortify_expectation.score,
+                    "lethal": elude_fortify_expectation.lethal,
                     "opponent_hp": target_hp,
                     "gate": elude_fortify_gate,
                 })
@@ -5734,6 +5737,7 @@ class HeadlessScenarioRuntime:
             ai_use_aim_report=aim_report,
             ai_use_strengthen_report=strengthen_report,
             ai_use_elude_fortify_report=elude_fortify_report,
+            ai_use_elude_fortify_expectation=elude_fortify_expectation,
         )
 
     def execute_non_player_turn_area_then_defensive_pp_fallback(
