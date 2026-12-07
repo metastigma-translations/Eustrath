@@ -1,6 +1,6 @@
 # Eustrath — project status and cross-chat handoff
 
-**Status snapshot:** 2026-12-07  
+**Status snapshot:** 2026-12-08  
 **Overall port completion:** **37.5% (weighted estimate; 38% rounded)**  
 **Current development target:** native C++17/SDL3 Windows/Linux executable slice, alongside headless-core completion  
 **Canonical roadmap:** [ROADMAP.md](ROADMAP.md)  
@@ -45,6 +45,9 @@ The Stage 2 estimate uses these functional work areas:
 These are explicit engineering estimates, not measured percentages emitted by the software. Raise them only when behavior is implemented and supported by original-binary evidence, focused tests, and integrated scenario validation. Do not count a parser or helper as a finished subsystem when its native caller, required branches, or end-to-end integration are still missing.
 
 ### Progress change record
+
+- **2026-12-08 — native renderer selection and proprietary-asset-free packaging; no weighted progress re-score.** The desktop executable now defaults explicitly to SDL Vulkan and accepts an explicit `--renderer opengl` or `--renderer direct3d` selection; Direct3D tries 12, 11, then 9. SDL's fetched build enables Vulkan/OpenGL on Linux and Windows, and Direct3D 9/11/12 on Windows. The application does not silently swap renderer APIs when the selected backend fails. CMake install now ships only the executable and never copies proprietary game media. The Vulkan startup smoke test stops after creating the hidden SDL window and renderer, before asset loading. CI has been extended to smoke-test OpenGL on Linux and Direct3D on Windows, in addition to the existing Vulkan test on Linux; the new expanded CI run is pending at this snapshot. Project remains **37.5% weighted (38% rounded)**: Stage 0 **86%**, Stage 1 **75%**, Stage 2 **63.60%**, Stage 3 **1%**, Stage 4 **0%**. The renderer and packaging improvements do not by themselves make another playable mission or finish the native desktop gameplay slice, so the conservative Stage 3 score remains unchanged.
+
 
 - **2026-12-07 — initial Windows/Linux desktop map-and-movement slice added.** Added `tools/desktop_prototype.py` and `docs/DESKTOP_PROTOTYPE.md`. The app takes the original encrypted Stage01 scenario and original `.fd` map as external inputs, executes the opening section, selects the first player-controlled Unit through the runtime scheduler, renders the 30×30 terrain grid and Unit markers, displays Unit/Pilot/HP/EN state, highlights the existing mobility map, and calls the existing player `commandMove` and move-only finish-turn/presentation callbacks. Terrain uses a temporary readable palette because the supplied data archive lacks the referenced art payloads. Added parser/palette tests and an opt-in original-archive integration test that checks Huben's first native move to (11,16). GitHub Actions push run [#47893964469](https://github.com/metastigma-translations/Eustrath/actions/runs/47893964469) on the current desktop code HEAD passed **769 tests**, six expected external-archive skips, and `python -m compileall -q tools tests`. The opt-in original-archive integration test was skipped in CI because commercial game data is not committed; an actual Windows/Linux GUI smoke test remains pending. Stage 3 is conservatively scored at **1%** for the initial desktop shell only; AI phase, battle UI, dialogue/menus, art/audio, save/load, packaging, and actual Windows/Linux GUI validation remain open. The complete Stage01 mission integration area remains 0%. Weighted project estimate: **37.54% → 37.5%**.
 
