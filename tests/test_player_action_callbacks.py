@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from tools.headless_runtime import HeadlessScenarioRuntime
 from tools.pilot_info import resolve_pilot_info
@@ -13,6 +15,11 @@ from tools.player_action_callbacks import (
     execute_focused_command_use_ability,
     execute_map_ui_use_ability,
     begin_focused_area_attack_aim,
+    prepare_focused_player_battle_setup,
+    select_focused_battle_weapon,
+    execute_battle_setup_command_engage,
+    execute_battle_setup_engage_battle,
+    execute_player_maybe_do_battle,
 )
 from tools.runtime_state import (
     PilotState,
@@ -20,6 +27,9 @@ from tools.runtime_state import (
     RuntimeState,
     UnitState,
 )
+from tools.unit_movement_stats import resolve_unit_info
+from tools.validate_maps import FieldTypeGrid
+from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
 
 
 class FocusedPlayerActionCallbackTests(unittest.TestCase):
@@ -261,6 +271,238 @@ class FocusedPlayerActionCallbackTests(unittest.TestCase):
         mass = begin_focused_area_attack_aim(state, 4)
         self.assertEqual(mass.next_state, UI_STATE_MASS_ATTACK_AIM)
         self.assertFalse(state.stage.turn_finished_condition_signaled)
+
+
+class PlayerBattleSetupCallbackTests(unittest.TestCase):
+    @staticmethod
+    def make_state():
+        state = RuntimeState()
+        active = UnitState(
+            name="Tianerx",
+            unit_info_name="Tianerx Optimus",
+            pilot_name="Tiana",
+            current_hp=1200,
+            min_hp=0,
+            current_energy=1000,
+            cell_position=Position(0, 0),
+            attack_type=3,
+        )
+        opponent = UnitState(
+            name="Defender",
+            unit_info_name="Tianerx Optimus",
+            pilot_name="Luke",
+            current_hp=1000,
+            min_hp=0,
+            current_energy=1000,
+            cell_position=Position(1, 0),
+            attack_type=1,
+        )
+        for unit in (active, opponent):
+            resolve_unit_info(unit)
+            unit.weapon_info_set = "tianerx_optimus"
+            unit.num_weapons = len(OPTIMUS_TIANERX_WEAPONS)
+            unit.ammo = (5,) * unit.num_weapons
+        tiana = PilotState(
+            name="Tiana",
+            level=20,
+            experience=0,
+            will_power=160,
+            faction=0,
+            unit_name=active.name,
+            pp_levels=(0,) * 15,
+            pp_flags=(0,) * 15,
+            temp_pp_flags=(0,) * 15,
+        )
+        luke = PilotState(
+            name="Luke",
+            level=20,
+            experience=0,
+            will_power=120,
+            faction=1,
+            unit_name=opponent.name,
+            pp_levels=(0,) * 15,
+            pp_flags=(0,) * 15,
+            temp_pp_flags=(0,) * 15,
+        )
+        resolve_pilot_info(tiana)
+        resolve_pilot_info(luke)
+        tiana.faction = 0
+        luke.faction = 1
+        tiana.pp_levels = (0,) * 15
+        luke.pp_levels = (0,) * 15
+        tiana.pp_flags = (0,) * 15
+        luke.pp_flags = (0,) * 15
+        tiana.temp_pp_flags = (0,) * 15
+        luke.temp_pp_flags = (0,) * 15
+        state.units[active.name] = active
+        state.units[opponent.name] = opponent
+        state.pilots[tiana.name] = tiana
+        state.pilots[luke.name] = luke
+        state.stage.active_unit = active.name
+        state.stage.opponent_unit = opponent.name
+        state.stage.did_move = False
+        state.stage.did_attack = True
+        state.stage.did_repair = False
+        state.stage.turn_finished_condition_signaled = False
+        state.stage.map_units[:] = [active.name, opponent.name]
+        return state, tiana, luke
+
+    @staticmethod
+    def field_grid():
+        return FieldTypeGrid("<battle-setup>", 3, 1, (1, 1, 1))
+
+    @staticmethod
+    def weapon_choice(index, distance=1):
+        return SimpleNamespace(
+            weapon_index=index,
+            distance=distance,
+            normal_damage=120,
+            hit_chance=85,
+            energy_consumption=40,
+        )
+
+    def prepare(self, state):
+        with (
+            patch(
+                "tools.player_action_callbacks.native_weapon_for_attack",
+                side_effect=(self.weapon_choice(0), self.weapon_choice(-1)),
+            ),
+            patch(
+                "tools.player_action_callbacks.unit_is_weapon_available",
+                return_value=True,
+            ),
+            patch(
+                "tools.player_action_callbacks.unit_is_area_weapon",
+                return_value=SimpleNamespace(is_area_weapon=False),
+            ),
+        ):
+            return prepare_focused_player_battle_setup(state, self.field_grid())
+
+    def test_setup_selects_native_default_weapons_and_assigns_ally_enemy_sides(self):
+        state, _tiana, _luke = self.make_state()
+
+        report = self.prepare(state)
+
+        self.assertEqual(report.attacker_type, 0)
+        self.assertEqual(report.ally_unit, "Tianerx")
+        self.assertEqual(report.enemy_unit, "Defender")
+        self.assertEqual(report.active_weapon_index, 0)
+        self.assertEqual(report.opponent_weapon_index, -1)
+        self.assertEqual(state.stage.active_weapon, 0)
+        self.assertEqual(state.stage.opponent_weapon, -1)
+        self.assertEqual(len(report.weapon_usable), len(OPTIMUS_TIANERX_WEAPONS))
+        self.assertFalse(any(
+            event.get("type") == "battle_initialized"
+            for event in state.scene_events
+        ))
+
+    def test_select_weapon_updates_active_weapon_retained_for_engage(self):
+        state, _tiana, _luke = self.make_state()
+        report = self.prepare(state)
+        self.assertTrue(report.weapon_usable[1])
+
+        with (
+            patch(
+                "tools.player_action_callbacks.unit_is_weapon_available",
+                return_value=True,
+            ),
+            patch(
+                "tools.player_action_callbacks.unit_is_area_weapon",
+                return_value=SimpleNamespace(is_area_weapon=False),
+            ),
+        ):
+            selected = select_focused_battle_weapon(state, 1)
+
+        self.assertTrue(selected.weapon_usable)
+        self.assertEqual(state.stage.active_weapon, 1)
+        setup_event = next(
+            event for event in reversed(state.scene_events)
+            if event.get("type") == "native_player_battle_setup_completed"
+        )
+        self.assertEqual(setup_event["ally_weapon_index"], 1)
+        self.assertEqual(setup_event["active_weapon_index"], 1)
+
+    def test_engage_runs_counter_psychic_chain_then_delays_battle_setup_finish(self):
+        state, tiana, _luke = self.make_state()
+        self.prepare(state)
+        self.assertEqual(tiana.pp_flags, (0,) * 15)
+
+        report = execute_battle_setup_command_engage(state, self.field_grid())
+
+        self.assertFalse(report.battle_pp_active)
+        self.assertEqual(report.active_battle_pp_indices, ())
+        self.assertEqual(report.psychic_delay_seconds, 0.0)
+        self.assertEqual(len(report.psychic_reports), 4)
+        self.assertEqual(tiana.will_power, 160)
+        self.assertFalse(any(
+            event.get("type") == "pilot_pp_activated"
+            for event in state.scene_events
+        ))
+        scheduled = next(
+            event for reversed_events in [state.scene_events]
+            for event in reversed(reversed_events)
+            if event.get("type") == "native_player_battle_engage_scheduled"
+        )
+        self.assertEqual(scheduled["delay_seconds"] if "delay_seconds" in scheduled else scheduled["psychic_delay_seconds"], 0.0)
+        self.assertFalse(any(
+            event.get("type") == "battle_initialized"
+            for event in state.scene_events
+        ))
+
+    def test_temporary_battle_pp_adds_native_one_second_engage_delay(self):
+        state, tiana, _luke = self.make_state()
+        self.prepare(state)
+
+        def select_pp4(*_args):
+            tiana.pp_flags = (0, 0, 0, 0, 1) + (0,) * 10
+            tiana.temp_pp_flags = (0, 0, 0, 0, 1) + (0,) * 10
+            return SimpleNamespace(native_return_value=True)
+
+        with patch(
+            "tools.player_action_callbacks.evaluate_native_ai_use_veto_against_unit",
+            side_effect=select_pp4,
+        ):
+            report = execute_battle_setup_command_engage(state, self.field_grid())
+
+        self.assertTrue(report.battle_pp_active)
+        self.assertEqual(report.active_battle_pp_indices, (4,))
+        self.assertEqual(report.psychic_delay_seconds, 1.0)
+        self.assertTrue(any(
+            event.get("type") == "native_battle_ability_notification"
+            and event.get("sound_id") == 0x27
+            and event.get("wait_argument") == 0
+            for event in state.scene_events
+        ))
+        enable = next(
+            event for event in state.scene_events
+            if event.get("type") == "native_delayed_selector_requested"
+            and event.get("selector") == "enableUserInteraction"
+        )
+        self.assertEqual(enable["delay_seconds"], 1.0)
+
+    def test_engage_battle_then_maybe_do_battle_schedules_provoking_worker(self):
+        state, _tiana, _luke = self.make_state()
+        self.prepare(state)
+        execute_battle_setup_command_engage(state, self.field_grid())
+
+        continuation = execute_battle_setup_engage_battle(state)
+        self.assertEqual(continuation.maybe_do_battle_delay_seconds, 0.2)
+        self.assertIsNone(state.stage.battle)
+
+        state.flags.add("sys_battledisagreed")
+        maybe = execute_player_maybe_do_battle(state)
+
+        self.assertFalse(state.stage.did_attack)
+        self.assertFalse(state.stage.turn_finished_condition_signaled)
+        self.assertNotIn("sys_battledisagreed", state.flags)
+        self.assertTrue(maybe.process_provoking_scheduled)
+        self.assertTrue(any(
+            event.get("type") == "native_background_selector_requested"
+            and event.get("selector") == "processProvoking"
+            for event in state.scene_events
+        ))
+        with self.assertRaisesRegex(ValueError, "already executed"):
+            execute_player_maybe_do_battle(state)
 
 
 if __name__ == "__main__":
