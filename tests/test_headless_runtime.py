@@ -1863,6 +1863,171 @@ class HeadlessRuntimeTests(unittest.TestCase):
 
 
 
+class StageTransitionCommandTests(unittest.TestCase):
+    @staticmethod
+    def execute(source: str):
+        runtime = HeadlessScenarioRuntime()
+        document = parse_scenario(source, "stage-transition-command-tests.txt")
+        report = runtime.execute_section(document, "1")
+        return runtime, report
+
+    def test_gostage_regular_name_sets_next_scenario_only(self):
+        runtime, report = self.execute(
+            "<begin 1>\n#gostage Stage02\n<end 1>\n"
+        )
+
+        self.assertTrue(report.completed, report.diagnostics)
+        stage = runtime.state.stage
+        self.assertEqual(stage.next_scenario_name, "Stage02")
+        self.assertIsNone(stage.ending_name)
+        self.assertIsNone(stage.is_final_stage)
+
+        transition = next(
+            event for event in runtime.state.scene_events
+            if event["type"] == "stage_transition_requested"
+        )
+        self.assertEqual(transition["method"], "GameStage.goStage:")
+        self.assertEqual(transition["transition_kind"], "next_scenario")
+        self.assertEqual(transition["stage_name"], "Stage02")
+        self.assertFalse(transition["scenario_loaded"])
+        self.assertTrue(runtime._is_stage_over())
+
+    def test_gostage_ending_prefix_sets_ending_name(self):
+        runtime, report = self.execute(
+            "<begin 1>\n#gostage EndingVictory\n<end 1>\n"
+        )
+
+        self.assertTrue(report.completed, report.diagnostics)
+        stage = runtime.state.stage
+        self.assertEqual(stage.ending_name, "EndingVictory")
+        self.assertIsNone(stage.next_scenario_name)
+        self.assertIsNone(stage.is_final_stage)
+        self.assertTrue(runtime._is_stage_over())
+
+        transition = next(
+            event for event in runtime.state.scene_events
+            if event["type"] == "stage_transition_requested"
+        )
+        self.assertEqual(transition["transition_kind"], "ending")
+
+    def test_gostage_end_prefix_sets_is_final_stage_without_next_stage(self):
+        runtime, report = self.execute(
+            "<begin 1>\n#gostage end\n<end 1>\n"
+        )
+
+        self.assertTrue(report.completed, report.diagnostics)
+        stage = runtime.state.stage
+        self.assertTrue(stage.is_final_stage)
+        self.assertIsNone(stage.next_scenario_name)
+        self.assertIsNone(stage.ending_name)
+
+        # Native isStageOver checks endingName / nextScenarioName / gameOver /
+        # isGameStopped. isFinalStage is a separate flag and is not in this getter.
+        self.assertFalse(runtime._is_stage_over())
+        transition = next(
+            event for event in runtime.state.scene_events
+            if event["type"] == "stage_transition_requested"
+        )
+        self.assertEqual(transition["transition_kind"], "final_stage")
+
+    def test_addvis_and_subvis_record_external_presentation_requests(self):
+        runtime, report = self.execute(
+            "<begin 1>\n"
+            "#addvis Scene_Luke_Meet_Tia.png ;$pos(3 25)\n"
+            "#subvis\n"
+            "<end 1>\n"
+        )
+
+        self.assertTrue(report.completed, report.diagnostics)
+        add = next(
+            event for event in runtime.state.scene_events
+            if event["type"] == "scene_visual_add_requested"
+        )
+        remove = next(
+            event for event in runtime.state.scene_events
+            if event["type"] == "scene_visual_remove_requested"
+        )
+        self.assertEqual(add["method"], "GameStage.addVisual:")
+        self.assertEqual(add["asset"], "Scene_Luke_Meet_Tia.png")
+        self.assertFalse(add["rendered"])
+        self.assertEqual(remove["method"], "GameStage.removeVisual")
+        self.assertFalse(remove["rendered"])
+        statuses = [record.status for record in report.executed]
+        self.assertEqual(statuses, ["partial", "partial"])
+
+    def test_all_enemies_destroyed_dispatches_stage100_and_requests_stage02(self):
+        source = """<begin 1>
+#when $unit(all-enemies) isdestroyed, go 100
+<end 1>
+<begin 100>
+#board $unit(Huben Draknir) $pilot(Tiana)
+#addvis Scene_Luke_Meet_Tia.png ;$pos(3 25)
+#subvis
+#gostage Stage02
+<end 100>
+"""
+        document = parse_scenario(source, "stage01-final-transition-fixture.txt")
+        runtime = HeadlessScenarioRuntime()
+
+        hero = runtime.state.unit("Huben Draknir")
+        hero_pilot = runtime.state.pilot("Luke")
+        hero_pilot.faction = 0
+        hero_pilot.player_controlled = True
+        hero_pilot.pilot_id = 1
+        hero_pilot.unit_name = hero.name
+        hero.pilot_name = hero_pilot.name
+
+        enemy = runtime.state.unit("Scout-1")
+        enemy_pilot = runtime.state.pilot("Scout")
+        enemy_pilot.faction = 1
+        enemy_pilot.player_controlled = False
+        enemy_pilot.pilot_id = 10
+        enemy_pilot.unit_name = enemy.name
+        enemy.pilot_name = enemy_pilot.name
+
+        passenger = runtime.state.pilot("Tiana")
+        passenger.faction = 0
+        passenger.player_controlled = True
+        passenger.pilot_id = 2
+
+        stage = runtime.state.stage
+        stage.live_units[:] = [hero.name, enemy.name]
+        stage.map_units[:] = [hero.name, enemy.name]
+        stage.ally_pilots[:] = [hero_pilot.name]
+        stage.ally_units[:] = [hero.name]
+        stage.is_game_over = False
+
+        registered = runtime.execute_section(document, "1")
+        self.assertTrue(registered.completed, registered.diagnostics)
+        self.assertEqual(len(stage.event_set), 1)
+
+        runtime.killed_unit(enemy.name)
+        flushed = runtime.flush_scene_events(document)
+
+        self.assertTrue(flushed.completed, flushed.diagnostics)
+        self.assertEqual(len(flushed.dispatched_events), 1)
+        self.assertEqual(flushed.dispatched_events[0]["argument"], "100")
+        self.assertEqual(len(flushed.target_reports), 1)
+        target = flushed.target_reports[0]
+        self.assertTrue(target.completed, target.diagnostics)
+
+        self.assertEqual(stage.live_units, [hero.name])
+        self.assertEqual(stage.next_scenario_name, "Stage02")
+        self.assertIsNone(stage.ending_name)
+        self.assertFalse(stage.is_game_over)
+        self.assertEqual(hero.passenger_name, "Tiana")
+        self.assertEqual(passenger.unit_name, hero.name)
+        self.assertIn("Tiana", stage.ally_pilots)
+
+        event_types = [event["type"] for event in runtime.state.scene_events]
+        self.assertIn("scene_visual_add_requested", event_types)
+        self.assertIn("scene_visual_remove_requested", event_types)
+        self.assertIn("stage_transition_requested", event_types)
+        self.assertEqual(stage.event_set, [])
+        self.assertEqual(stage.scene_event_queue, [])
+
+
+
 class BattleFinishEventDispatchTests(unittest.TestCase):
     EVENT_SOURCE = """<begin 1>
 #when $unit(Enemy) killing $unit(Hero), save $flag(main_killing)
