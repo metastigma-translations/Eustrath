@@ -49,11 +49,11 @@ The current branch now has headless adapters in `tools/player_action_callbacks.p
 
 ## Current boundary
 
-This document records the reverse-engineered callbacks and the current adapters. Move, ordinary repair, PP11 Heal and direct finish-turn execute their supported logical state transitions; the ordinary attack path now continues from panel setup through weapon selection, counter-psychic PP evaluation, delayed `engageBattle`, `maybeDoBattle`, the `processProvoking` / `finishedProvoking` handoff and `Battle.showBattleScene`. The async worker/main-thread callbacks are stepped explicitly by the headless host; no OS thread, UI animation or blocking wait is simulated. Ability-panel opening and PP activation remain separate callbacks; area attack stops after entering aim mode. Selected player area confirmation, Arch Thunder focus transfer and full `finishTurn` result presentation remain outstanding.
+This document records the reverse-engineered callbacks and the current adapters. Move, ordinary repair, PP11 Heal and direct finish-turn execute their supported logical state transitions; the ordinary attack path now continues from panel setup through weapon selection, counter-psychic PP evaluation, delayed `engageBattle`, `maybeDoBattle`, the `processProvoking` / `finishedProvoking` handoff and `Battle.showBattleScene`. The async worker/main-thread callbacks are stepped explicitly by the headless host; no OS thread, UI animation or blocking wait is simulated. Ability-panel opening and PP activation remain separate callbacks; area attack stops after entering aim mode. Selected player area confirmation and Arch Thunder focus transfer remain outstanding; the supported direct wait/end-turn route is now composed through final result presentation, but not every attack/area branch or a complete player mission is integrated.
 
 The expanded `tests/test_player_action_callbacks.py` covers movement reachability, repair/signal ordering, PP11 Heal restoration/Will cost and failed-preflight atomicity, the direct finish-turn callback and duplicate-signal guard, attack-panel separation, PP-panel/application separation, both aim states, BattleSetup weapon choice, temporary battle PP delay, `engageBattle` / `maybeDoBattle` order, and one controlled end-to-end ordinary attack through `finish_battle_scene`. The end-to-end fixture injects deterministic weapon-selection outcomes; native weapon scoring and availability have their own tests.
 
-The current weighted project status remains **36.8% overall (37% rounded)** (Stage 2: **62.6%**); this small callback milestone does not by itself change the estimate. This research note does not by itself change the weighted completion estimate.
+The current weighted project status is **36.9% overall (37% rounded)** (Stage 2: **62.85%, 62.9% rounded**). The later direct player finish-turn composition milestone accounts for the small score increase; this Heal callback was recorded separately and was not itself awarded additional weighted points.
 
 
 ## Adapter validation — 2026-12-07
@@ -102,4 +102,11 @@ The player Heal route is now implemented in `execute_focused_command_heal(...)`.
 
 Two focused tests cover the computed-MaxHP restore and Will change without ending the turn, plus a failed Will preflight that leaves HP and the event queue untouched. GitHub Actions push run [#47810228503](https://github.com/metastigma-translations/Eustrath/actions/runs/47810228503) succeeded: **719 tests, 1 expected external-archive skip**, plus Python compile.
 
-No weighted-progress increase is claimed. Overall remains **36.8% (37% rounded)**; Stage 2 remains **62.6%**. The later `finishTurn` accounting/result UI, selected area attack confirmation and full mission replay remain outstanding.
+The Heal callback itself did not trigger a score increase. The later direct player finish-turn composition is now counted separately: **36.9% overall (37% rounded)** and **62.85% Stage 2 (62.9% rounded)**. Selected area attack confirmation, Arch Thunder focus transfer and full mission replay remain outstanding.
+
+
+### 2026-12-07 — direct player finish-turn end-to-end composition
+
+The direct `commandFinishTurn` adapter now has an integration regression that starts at the UnitMenu button, signals `turnFinishedCondition`, then calls the existing `HeadlessScenarioRuntime.finish_turn_before_user_touch(...)` path. It verifies active-Unit action-gauge accounting, `userTouchCondition` preparation, turn-result display/wait, the explicit user-touch signal, result-panel hide, battle-music stop request and final scene-event flush. The fixture covers the supported move-only/no-combat branch; it does not claim every combat/area branch or a complete mission is playable.
+
+GitHub Actions [#47810904489](https://github.com/metastigma-translations/Eustrath/actions/runs/47810904489) passed **720 tests with one expected external-archive skip** and Python compileall. This end-to-end connection is the basis for the current functional score of **36.9% overall / Stage 2 62.85%**; the PP11 Heal callback remains a separately documented addition without its own score increment.
