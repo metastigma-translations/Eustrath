@@ -3109,5 +3109,170 @@ class ProvokingBattleHandoffTests(unittest.TestCase):
 
 
 
+
+class BattleShowSceneCompositionTests(unittest.TestCase):
+    def make_runtime(self, *, counter_weapon: int):
+        helper = PrimaryBattleAttackCompositionTests()
+        runtime, attacker, defender, pilot = helper.make_runtime()
+        runtime.state.stage.opponent_unit = defender.name
+        runtime.state.stage.opponent_weapon = counter_weapon
+        runtime.state.stage.battle.counter_weapon = counter_weapon
+        pilot.player_controlled = True
+        return runtime, attacker, defender, pilot
+
+    def test_show_battle_scene_orders_player_save_primary_resources_and_animation(self):
+        runtime, attacker, defender, pilot = self.make_runtime(counter_weapon=-1)
+        field_grid = FieldTypeGrid("<show-battle-no-counter>", 2, 1, (1, 1))
+        ammo_before = attacker.ammo[0]
+        energy_before = attacker.current_energy
+
+        report = runtime.execute_battle_show_battle_scene(
+            field_grid,
+            primary_hit_die_roll=0,
+            primary_critical_die_roll=99,
+        )
+
+        self.assertTrue(report.player_pilot_save_requested)
+        self.assertTrue(report.primary_attack.result.hit)
+        self.assertIs(report.primary_attack.result, runtime.state.stage.battle.attack_result)
+        self.assertIsNone(report.counter_attack)
+        self.assertEqual(report.counter_skipped_reason, "no_opponent_weapon_selected")
+        self.assertEqual(runtime.state.stage.battle.counter_result.damage, -1)
+        self.assertEqual(attacker.ammo[0], ammo_before - 1)
+        self.assertLess(attacker.current_energy, energy_before)
+        self.assertTrue(runtime.state.stage.battle.primary_weapon_resources_consumed)
+        self.assertFalse(runtime.state.stage.battle.counter_weapon_resources_consumed)
+        self.assertTrue(report.animation_requested)
+        self.assertTrue(report.awaiting_battle_scene_finish)
+
+        events = runtime.state.scene_events
+        event_types = [event["type"] for event in events]
+        ordered = [
+            "battle_show_battle_scene_started",
+            "battle_save_player_status_called",
+            "field_screen_player_pilot_save_requested",
+            "battle_primary_attack_result_built",
+            "battle_primary_weapon_resources_consumed",
+            "battle_counter_skipped",
+            "battle_animation_requested",
+        ]
+        positions = [event_types.index(kind) for kind in ordered]
+        self.assertEqual(positions, sorted(positions))
+        save = events[positions[2]]
+        self.assertEqual(save["method"], "FieldScreen.savePlayerPilot:")
+        self.assertEqual(save["pilot"], pilot.name)
+        self.assertFalse(save["persisted"])
+        animation = events[positions[-1]]
+        self.assertEqual(animation["method"], "Battle.showBattleAnimation")
+        self.assertFalse(animation["rendered"])
+        self.assertFalse(animation["battle_scene_finished"])
+        self.assertEqual(defender.current_hp, 2500)
+
+    def test_show_battle_scene_builds_counter_after_primary_resource_use(self):
+        runtime, attacker, defender, _pilot = self.make_runtime(counter_weapon=0)
+        defender.unit_info_name = "Tianerx Optimus"
+        resolve_unit_info(defender)
+        defender.weapon_info_set = "tianerx_optimus"
+        defender.num_weapons = 6
+        defender.attack_adjust = 11
+        defender.ammo = (4, 4, 4, 4, 4, -1)
+        defender.current_energy = 300
+        field_grid = FieldTypeGrid("<show-battle-counter>", 2, 1, (1, 1))
+        attacker_ammo_before = attacker.ammo[0]
+        defender_ammo_before = defender.ammo[0]
+
+        report = runtime.execute_battle_show_battle_scene(
+            field_grid,
+            primary_hit_die_roll=0,
+            primary_critical_die_roll=99,
+            counter_hit_die_roll=0,
+            counter_critical_die_roll=99,
+        )
+
+        self.assertIsNotNone(report.counter_attack)
+        assert report.counter_attack is not None
+        self.assertEqual(report.counter_attack.attacker_unit, defender.name)
+        self.assertEqual(report.counter_attack.opponent_unit, attacker.name)
+        self.assertIs(
+            report.counter_attack.result,
+            runtime.state.stage.battle.counter_result,
+        )
+        self.assertEqual(attacker.ammo[0], attacker_ammo_before - 1)
+        self.assertEqual(defender.ammo[0], defender_ammo_before - 1)
+        self.assertTrue(runtime.state.stage.battle.primary_weapon_resources_consumed)
+        self.assertTrue(runtime.state.stage.battle.counter_weapon_resources_consumed)
+        self.assertIsNone(report.counter_skipped_reason)
+
+        event_types = [event["type"] for event in runtime.state.scene_events]
+        ordered = [
+            "battle_primary_attack_result_built",
+            "battle_primary_weapon_resources_consumed",
+            "battle_counter_attack_result_built",
+            "battle_counter_weapon_resources_consumed",
+            "battle_animation_requested",
+        ]
+        positions = [event_types.index(kind) for kind in ordered]
+        self.assertEqual(positions, sorted(positions))
+
+    def test_show_battle_scene_preflight_rejects_counter_without_roll_without_mutation(self):
+        runtime, attacker, defender, _pilot = self.make_runtime(counter_weapon=0)
+        defender.unit_info_name = "Tianerx Optimus"
+        resolve_unit_info(defender)
+        defender.weapon_info_set = "tianerx_optimus"
+        defender.num_weapons = 6
+        defender.attack_adjust = 11
+        defender.ammo = (4, 4, 4, 4, 4, -1)
+        defender.current_energy = 300
+        battle = runtime.state.stage.battle
+        before = (
+            battle.attack_result,
+            battle.counter_result,
+            attacker.ammo,
+            attacker.current_energy,
+            defender.ammo,
+            defender.current_energy,
+            list(runtime.state.scene_events),
+        )
+
+        with self.assertRaisesRegex(ValueError, "counter_hit_die_roll"):
+            runtime.execute_battle_show_battle_scene(
+                FieldTypeGrid("<show-battle-no-counter-roll>", 2, 1, (1, 1)),
+                primary_hit_die_roll=0,
+                primary_critical_die_roll=99,
+            )
+
+        self.assertIs(battle.attack_result, before[0])
+        self.assertIs(battle.counter_result, before[1])
+        self.assertEqual(
+            (
+                attacker.ammo,
+                attacker.current_energy,
+                defender.ammo,
+                defender.current_energy,
+                runtime.state.scene_events,
+            ),
+            before[2:],
+        )
+
+    def test_show_battle_scene_skips_player_pilot_save_for_ai_pilot(self):
+        runtime, _attacker, _defender, pilot = self.make_runtime(counter_weapon=-1)
+        pilot.player_controlled = False
+
+        report = runtime.execute_battle_show_battle_scene(
+            FieldTypeGrid("<show-battle-ai>", 2, 1, (1, 1)),
+            primary_hit_die_roll=0,
+            primary_critical_die_roll=99,
+        )
+
+        self.assertFalse(report.player_pilot_save_requested)
+        self.assertFalse(
+            any(
+                event["type"] == "field_screen_player_pilot_save_requested"
+                for event in runtime.state.scene_events
+            )
+        )
+
+
+
 if __name__ == "__main__":
     unittest.main()
