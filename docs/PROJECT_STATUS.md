@@ -979,3 +979,47 @@ Weighted progress remains **37.2% overall / Stage 2 63.60%**. The first
 original-data player turn extends integration evidence but does not satisfy
 the complete early-mission Stage 2 exit condition. Full original Stage01
 combat and verified win/loss remain outstanding.
+
+
+## 2026-12-07 — native minHP default and first original Stage01 Battle
+
+Reconstructed the original ARMv7 \`Unit.initWithIndex:\` initialization:
+IMP \`0x1013d\` explicitly writes zero to the \`minHP\` ivar at offset
+\`0x30\`. Added that native default to \`resolve_unit_info()\`; explicit
+scenario \`#attr minhp\` values remain authoritative. The regression covers
+both default-zero behavior and preservation of a scripted override.
+
+This closes the blocker found when the first ordinary Stage01 Battle attempted
+to apply HP damage to Swordsman: the original scenario did not assign a
+nonzero \`minhp\`, but native Unit initialization had already set it to zero.
+With the fix, the original-data Huben Draknir vs Swordsman Battle completes:
+weapon slot 0, no defender counter, 95% hit chance, 3095 damage against
+2100 HP, weapon resource consumption, Swordsman removal, ordinary
+\`finishTurn\` presentation and dispatch of original Section 2.
+
+Added opt-in \`tests/test_original_stage01_combat_replay.py\`. It decrypts
+original \`Stage01.isn\`, parses original \`Stage01.fd\`, executes the original
+opening, follows the native scheduler / NPC response cycles between two
+explicit Huben movement inputs, then runs the first real Battle and kill-event
+dispatch. The explicit inputs are moves to (11,16) and (13,16), then attack
+Swordsman; deterministic attack rolls are hit=0 / critical=99. This is a
+single original-data pass, not a byte-identical repeated replay or a complete
+Stage01 win/loss mission.
+
+Original file hashes:
+- \`Stage01.isn\`: \`df90a125f56fac07a5d4d028edd51895c0cf6649c3647356c5f56c641808c130\`
+- \`Stage01.fd\`: \`42bbd0bfe17421c2fcd41da76e5adcf676b36a61db8aeb8fbe75753f91eaced4\`
+
+Validation:
+- Local complete suite with \`EUSTRATH_ORIGINAL_ARCHIVE_ROOT\` configured:
+  **755 tests passed, zero skips**; compileall passed.
+- Push CI [#47870903593](https://github.com/metastigma-translations/Eustrath/actions/runs/47870903593):
+  **755 tests**, three expected external-archive skips; compileall passed.
+- PR CI [#47870917294](https://github.com/metastigma-translations/Eustrath/actions/runs/47870917294):
+  same result.
+
+Functional weighted score remains **37.2% overall / Stage 2 63.60%**.
+The first original-data player Battle advances the evidence for Stage01,
+but full original-mission execution through a verified win or loss, remaining
+NPC/player action coverage, and subsequent Stage01 sections remain
+outstanding.
