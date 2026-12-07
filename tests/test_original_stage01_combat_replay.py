@@ -380,6 +380,40 @@ def run_original_stage01_first_battle_replay(archive_root: Path):
 
 
 class OriginalStage01CombatReplayTests(unittest.TestCase):
+    def test_original_stage01_section4_accepts_multiword_specificunit_target(self):
+        archive_value = os.environ.get("EUSTRATH_ORIGINAL_ARCHIVE_ROOT")
+        if not archive_value:
+            self.skipTest(
+                "set EUSTRATH_ORIGINAL_ARCHIVE_ROOT to a directory containing original Stage01.isn and Stage01.fd"
+            )
+
+        archive_root = Path(archive_value)
+        scenario_path = archive_root / "Stage01.isn"
+        map_path = archive_root / "Stage01.fd"
+        self.assertTrue(scenario_path.is_file(), scenario_path)
+        self.assertTrue(map_path.is_file(), map_path)
+
+        scenario_text = decrypt_scenario_bytes(scenario_path.read_bytes()).decode(
+            "utf-8", errors="strict"
+        )
+        document = parse_scenario(scenario_text, str(scenario_path))
+        runtime = HeadlessScenarioRuntime(map_directory=archive_root)
+
+        opening = runtime.execute_section(document, "1")
+        self.assertIsNone(opening.stopped_at, opening.stopped_at)
+        self.assertEqual(opening.diagnostics, [])
+        self.assertIn("Defender", runtime.state.units)
+        self.assertIn("Huben Draknir", runtime.state.units)
+
+        section = runtime.execute_section(document, "4")
+        self.assertIsNone(section.stopped_at, section.stopped_at)
+        self.assertEqual(section.diagnostics, [])
+        defender = runtime.state.units["Defender"]
+        self.assertEqual(defender.attack_preference, 2)
+        self.assertEqual(defender.move_pattern, 2)
+        self.assertEqual(defender.target.kind, "unit")
+        self.assertEqual(defender.target.unit_name, "Huben Draknir")
+
     def test_original_stage01_first_player_battle_applies_native_kill_and_finish_turn(self):
         archive_value = os.environ.get("EUSTRATH_ORIGINAL_ARCHIVE_ROOT")
         if not archive_value:
