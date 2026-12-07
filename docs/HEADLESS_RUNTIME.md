@@ -1535,3 +1535,83 @@ Public CI on code/test HEAD
 032975639087d6865f9fcb3a97a5c4b593a4bf05:
 - Push #47885475322: 760 tests, five expected external-data skips, compileall passed.
 - PR #47885492151: same result.
+
+
+## 2026-12-07 — complete #when predicate and wildcard Unit-noun audit
+
+Scanned every active #when directive in the 57 decoded scenario files:
+**317 directives**, **37 distinct $unit(...) values**, and the following
+predicate distribution:
+
+| Predicate spelling | Count |
+|---|---:|
+| provokedwith | 132 |
+| isdestroyed | 68 |
+| killing | 47 |
+| timeelapsed | 29 |
+| foughtwith | 26 |
+| attacked | 11 |
+| moved | 2 |
+| foughtwithdb | 1 |
+| isdestoryed | 1 |
+
+The original executable string table contains all nine native condition
+spellings and these collector selectors:
+collectMovedWithUnit:toCell:,
+collectEventKilledWithSubject:object:,
+collectKilledWithSubject:object:,
+collectKillingWithSubject:object:,
+collectAttackedWithSubject:object:,
+collectMissedWithSubject:object:,
+collectFoughtWithSubject:object:,
+collectProvokedWithSubject:object:,
+and collectDestroyed, plus timeElapsed. The EVENT_CONDITION_IDS table
+already carried IDs for missed (3) and killed (6), and
+collect_pair_events(...) already accepted both IDs; the semantic
+EVENT_RUNTIME_HANDLERS table was the missing link. It now maps missed to
+GameStage.collectMissedWithSubject:object: and killed to
+GameStage.collectKilledWithSubject:object:. Neither predicate occurs in
+the 57 scenario files, but both are native supported condition types.
+
+Two one-off spellings in source data are not native aliases:
+- Stage09 line 123: foughtwithdb; the executable contains foughtwith,
+  but no foughtwithdb token or collector.
+- Stage61 line 176: isdestoryed; the executable contains isdestroyed,
+  but no isdestoryed token or collector.
+
+They are retained literally with condition_id=None and
+runtime_handler=None; no normalization or automatic correction occurs.
+The event descriptor remains partial/inert in headless mode. The Stage61
+line 622 occurrence is only a semicolon comment on a section opener and is
+not an active directive.
+
+The six wildcard Unit values actually used in the active scenarios are:
+any-enemy (51), any-ally (94), any-allies (1), any-Sniper (2),
+all-enemies (44), and all-allies (5). They are all handled by the
+existing native-derived matching paths:
+- any-enemy / any-ally (and plural aliases) use mounted-Pilot faction
+  comparisons through Unit.isEnemyUnit:; an unpiloted Unit follows native
+  nil-Pilot enemy behavior.
+- any-<model> uses case-sensitive Unit.isSameModel: matching.
+- all-enemies / all-allies do not match one Unit in Noun.matchesUnit:;
+  the all-destroyed collector evaluates the remaining live faction as a
+  separate group condition.
+- No active scenario uses an all-* moved subject.
+
+Added regressions for missed / killed semantic handler mapping, their
+generic pair collectors, the plural any-allies alias, and preservation of
+the Stage09 / Stage61 unsupported spellings without native IDs or handlers.
+
+Focused local validation:
+- python -m unittest tests.test_scenario_semantics tests.test_event_dispatch tests.test_headless_runtime -q:
+  **176 tests passed, one expected external-archive skip**.
+- python -m compileall -q tools tests: passed.
+
+Public CI on code/test HEAD 7fc5550bcf6a9df8d5ab42ddb7e6852bc4b0ce46:
+- Push #47888955372: **765 tests**, five expected external-data skips, compileall passed.
+- PR #47888966977: same result.
+
+Wildcard #when matching and event-predicate metadata are now audited and
+covered. Attribute-qualified #if predicates and the two source-data
+misspellings remain separate unresolved boundaries. Weighted progress remains
+**37.2% overall / Stage 2 63.60%**.
