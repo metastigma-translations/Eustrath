@@ -1028,6 +1028,77 @@ class HeadlessScenarioRuntime:
             )
         return detail
 
+    def _apply_go_stage(self, directive: Directive) -> str:
+        """Mirror ScriptInterpreter.goStageCommand -> GameStage.goStage:.
+
+        Native ARMv7 GameStage.goStage: tests the exact string prefixes
+        "Ending" and "end" before choosing endingName, isFinalStage, or
+        nextScenarioName. This is a state transition request only; loading the
+        next scenario / ending is performed later by the stage runner.
+        """
+        values = [
+            token.value[1:-1] if token.kind == "STRING" else token.value
+            for token in directive.tokens
+            if token.kind in {"ATOM", "STRING"}
+        ]
+        if len(values) != 1 or not values[0]:
+            raise ValueError("#gostage requires exactly one non-empty stage name")
+        stage_name = values[0]
+        stage = self.state.stage
+
+        if stage_name.startswith("Ending"):
+            stage.ending_name = stage_name
+            transition_kind = "ending"
+            detail = f"GameStage.endingName set to {stage_name!r}"
+        elif stage_name.startswith("end"):
+            stage.is_final_stage = True
+            transition_kind = "final_stage"
+            detail = "GameStage.isFinalStage set to YES"
+        else:
+            stage.next_scenario_name = stage_name
+            transition_kind = "next_scenario"
+            detail = f"GameStage.nextScenarioName set to {stage_name!r}"
+
+        self.state.scene_events.append({
+            "type": "stage_transition_requested",
+            "method": "GameStage.goStage:",
+            "stage_name": stage_name,
+            "transition_kind": transition_kind,
+            "next_scenario_name": stage.next_scenario_name,
+            "ending_name": stage.ending_name,
+            "is_final_stage": stage.is_final_stage,
+            "scenario_loaded": False,
+        })
+        return detail + "; scenario loading remains the stage-runner responsibility"
+
+    def _apply_add_visual(self, directive: Directive) -> str:
+        """Record GameStage.addVisual: as an external presentation request."""
+        asset = directive.payload.strip()
+        if not asset:
+            raise ValueError("#addvis requires a visual asset name")
+        if len(directive.tokens) != 1 or directive.tokens[0].kind not in {"ATOM", "STRING"}:
+            raise ValueError("#addvis currently supports one plain visual asset name")
+        if directive.tokens[0].kind == "STRING":
+            asset = directive.tokens[0].value[1:-1]
+        self.state.scene_events.append({
+            "type": "scene_visual_add_requested",
+            "method": "GameStage.addVisual:",
+            "asset": asset,
+            "rendered": False,
+        })
+        return f"GameStage.addVisual: requested for {asset!r}; visual rendering is external"
+
+    def _apply_remove_visual(self, directive: Directive) -> str:
+        """Record GameStage.removeVisual as an external presentation request."""
+        if directive.payload.strip():
+            raise ValueError("#subvis takes no arguments")
+        self.state.scene_events.append({
+            "type": "scene_visual_remove_requested",
+            "method": "GameStage.removeVisual",
+            "rendered": False,
+        })
+        return "GameStage.removeVisual requested; visual rendering is external"
+
     def _apply_earn(self, directive: Directive) -> str:
         """Mirror ScriptInterpreter.earnCommand and GameStage.addItems:/addItem:.
 
@@ -7319,6 +7390,12 @@ class HeadlessScenarioRuntime:
                         "flag": flag_name,
                     })
                     detail = "GameStage.flagSet updated"
+                elif name == "gostage":
+                    detail = self._apply_go_stage(node)
+                elif name == "addvis":
+                    detail = self._apply_add_visual(node)
+                elif name == "subvis":
+                    detail = self._apply_remove_visual(node)
                 elif name == "when":
                     detail = self._register_when(node, section_label, document.source)
                 elif name == "endchat":
@@ -7339,7 +7416,7 @@ class HeadlessScenarioRuntime:
                     status = "partial"  # Native state mutation is modeled; sprite/weapon presentation is not rendered.
                 if name in {"appear", "disappear"}:
                     status = "partial"  # Map membership changes are mirrored; animations are not rendered.
-                if name in {"ignite", "when", "move", "place", "outburst", "bluewing", "movebluewing", "attack"}:
+                if name in {"ignite", "when", "move", "place", "outburst", "bluewing", "movebluewing", "attack", "addvis", "subvis"}:
                     status = "partial"  # Effects, battle UI/animations, and the event user-touch wait are not rendered.
                 report.executed.append(ExecutionRecord(section_label, node.line, name, status, detail))
             except (ValueError, KeyError) as exc:
