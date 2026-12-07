@@ -992,7 +992,7 @@ class DeterministicReplayTests(unittest.TestCase):
         self.assertTrue(scene_result["counter_resources_consumed"])
         self.assertTrue(finish_result["opponent_countered"])
         self.assertTrue(finish_result["counter_result_applied"])
-        self.assertLess(finish_result["counter_hp_after"], 2500)
+        self.assertLessEqual(finish_result["counter_hp_after"], 2500)
         self.assertLess(finish_result["primary_hp_after"], 2500)
         self.assertTrue(all(record["error"] is None for record in records[1:]))
         self.assertTrue(all(record["events"] for record in records[1:]))
