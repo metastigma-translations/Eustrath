@@ -510,7 +510,7 @@ class FocusedPlayerActionCallbackTests(unittest.TestCase):
         self.assertEqual(prepared.focus_cell, Position(12, 12))
         self.assertEqual(state.map_controller_focus_cell, Position(12, 12))
         self.assertIs(state.map_effect_mass_attack_area, prepared.attack_area)
-        self.assertIsNone(state.stage.focus_cell)
+        self.assertEqual(state.field_screen_focus_cell, Position(12, 12))
         self.assertIsNone(state.stage.attack_area)
 
         moved = update_focused_mass_attack_aim(state, Position(13, 12))
@@ -543,44 +543,195 @@ class FocusedPlayerActionCallbackTests(unittest.TestCase):
             before,
         )
 
-    def test_mass_attack_confirmation_rejects_arch_thunder_focus_transfer(self):
+    def make_arch_thunder_state(self):
         state = RuntimeState()
         active = UnitState(
             name="Tianerx",
             unit_info_name="Tianerx Optimus",
-            cell_position=Position(10, 10),
             pilot_name="Player Pilot",
+            cell_position=Position(10, 10),
+            current_energy=1000,
+            min_hp=0,
         )
         resolve_unit_info(active)
-        state.units[active.name] = active
-        state.pilots["Player Pilot"] = PilotState(
+        active.current_hp = calculate_max_hp(state, active.name)
+        active.current_energy = 1000
+        active.ammo = tuple(-1 for _ in range(active.num_weapons or 0))
+        pilot = PilotState(
             name="Player Pilot",
-            ability=PilotAbility(),
+            ability=PilotAbility(
+                offense_power=50,
+                defense_power=50,
+                accuracy=50,
+                dexterity=50,
+                agility=50,
+                wave_power=50,
+                initial_will_power=100,
+            ),
             player_controlled=True,
             faction=0,
             level=10,
             will_power=100,
+            will_power_change=0,
             pp_levels=(0,) * 15,
             pp_flags=(0,) * 15,
+            unit_name=active.name,
         )
+        state.units[active.name] = active
+        state.pilots[pilot.name] = pilot
+
+        targets = []
+        for name, position in (
+            ("Legnus", Position(12, 10)),
+            ("PyroKnight", Position(13, 10)),
+            ("HydroKnight", Position(14, 10)),
+            ("Inishiard", Position(16, 10)),
+        ):
+            unit = UnitState(
+                name=name,
+                unit_info_name=name,
+                cell_position=position,
+                current_hp=1000,
+                min_hp=0,
+                current_energy=500,
+            )
+            resolve_unit_info(unit)
+            unit.current_hp = calculate_max_hp(state, name)
+            unit.current_energy = calculate_max_energy(state, name)
+            unit.min_hp = 0
+            targets.append(unit)
+            state.units[name] = unit
+
         state.stage.active_unit = active.name
-        area = AttackAreaState(
-            attacker_unit_name=active.name,
-            weapon_index=5,
-            area_weapon_id=0,
-            area_class_name="CircularAttackArea",
-            attack_position=Position(10, 10),
-            aim_point=Position(11, 10),
-            reach=5,
+        state.stage.live_units[:] = [active.name, *(unit.name for unit in targets)]
+        state.stage.map_units[:] = [active.name, *(unit.name for unit in targets)]
+        state.stage.active_weapon = None
+        state.stage.did_move = False
+        state.stage.did_attack = False
+        state.stage.did_repair = False
+        state.stage.turn_finished_condition_signaled = False
+        state.stage.is_game_over = False
+        return state, active, targets
+
+    def test_arch_thunder_aim_reads_and_updates_field_screen_focus(self):
+        state, active, _targets = self.make_arch_thunder_state()
+
+        prepared = prepare_focused_arch_thunder_aim_mode(state, Position(12, 10))
+
+        self.assertEqual(prepared.weapon_index, 5)
+        self.assertEqual(prepared.aim_range, 5)
+        self.assertEqual(prepared.attack_range, 2)
+        self.assertTrue(prepared.aim_cell_valid)
+        self.assertTrue(prepared.area_attack_button_enabled)
+        self.assertEqual(state.field_screen_focus_cell, Position(12, 10))
+        self.assertEqual(state.map_controller_focus_cell, Position(12, 10))
+        self.assertEqual(state.map_effect_arch_thunder_aim.focus_cell, Position(12, 10))
+        self.assertIsNone(state.map_effect_mass_attack_area)
+        self.assertIsNone(state.stage.attack_area)
+
+        moved = update_focused_arch_thunder_aim(state, Position(13, 10))
+
+        self.assertEqual(moved.focus_cell, Position(13, 10))
+        self.assertTrue(moved.aim_cell_valid)
+        self.assertEqual(state.field_screen_focus_cell, Position(13, 10))
+        self.assertEqual(state.map_controller_focus_cell, Position(13, 10))
+        self.assertEqual(state.map_effect_arch_thunder_aim.focus_cell, Position(13, 10))
+        focus_events = [
+            event["method"]
+            for event in state.scene_events
+            if event.get("type") == "native_focused_player_command_step"
+            and event.get("command") == "moveArchThunderFocus"
+        ]
+        self.assertEqual(
+            focus_events,
+            [
+                "-[FocusedMapUiStateArchThunderAim moveFocusToCell:withController:]",
+                "-[FocusedMapUiController moveFocusToCell:]",
+                "-[FieldMapScreen setFocusOnCell:]",
+                "-[MapEffectView setFocusCell:]",
+                "-[FieldMapScreen updateFocusedCellInfo]",
+            ],
         )
-        state.map_effect_mass_attack_area = area
-        state.map_controller_focus_cell = area.aim_point
-        grid = FieldTypeGrid("<arch-thunder>", 30, 30, (1,) * 900)
-        before = tuple(state.scene_events)
-        with self.assertRaisesRegex(ValueError, "Arch Thunder focus-cell transfer"):
-            execute_focused_command_area_attack(state, grid, {})
-        self.assertEqual(tuple(state.scene_events), before)
-        self.assertFalse(state.stage.turn_finished_condition_signaled)
+
+        outside = update_focused_arch_thunder_aim(state, Position(16, 10))
+        self.assertFalse(outside.aim_cell_valid)
+        self.assertFalse(outside.area_attack_button_enabled)
+
+    def test_player_arch_thunder_confirmation_runs_native_area_and_finish_path(self):
+        state, attacker, targets = self.make_arch_thunder_state()
+        aim = prepare_focused_arch_thunder_aim_mode(state, Position(12, 10))
+        self.assertTrue(aim.area_attack_button_enabled)
+        aim = update_focused_arch_thunder_aim(state, Position(13, 10))
+        self.assertTrue(aim.area_attack_button_enabled)
+
+        grid = FieldTypeGrid(
+            path="<player-arch-thunder>",
+            width=21,
+            height=21,
+            field_types=(1,) * (21 * 21),
+        )
+        selected_targets = targets[:3]
+        rolls = {unit.name: (0, 99) for unit in selected_targets}
+        energy_before = attacker.current_energy
+
+        report = execute_focused_command_area_attack(state, grid, rolls)
+
+        self.assertEqual(report.area_weapon_id, 0)
+        self.assertEqual(report.weapon_index, 5)
+        self.assertEqual(report.focus_cell, Position(13, 10))
+        self.assertEqual(report.area_turn.producer.aim_point, Position(13, 10))
+        self.assertEqual(report.area_turn.producer.attack_range, 2)
+        self.assertEqual(
+            tuple(item.unit_name for item in report.area_turn.producer.targets),
+            tuple(unit.name for unit in selected_targets),
+        )
+        self.assertEqual(state.arch_thunder_aim_point, Position(13, 10))
+        self.assertEqual(state.field_screen_focus_cell, Position(13, 10))
+        self.assertEqual(state.map_controller_focus_cell, Position(13, 10))
+        self.assertEqual(state.stage.area_attack_resource_weapon, 5)
+        self.assertEqual(state.stage.area_attack_resource_unit, attacker.name)
+        self.assertEqual(report.area_turn.resources.energy_before, energy_before)
+        self.assertEqual(report.area_turn.resources.energy_after, attacker.current_energy)
+        self.assertEqual(attacker.current_energy, energy_before - 150)
+        self.assertEqual(len(state.stage.area_attack_results), 3)
+        self.assertTrue(state.stage.did_attack)
+        self.assertIsNone(state.stage.attack_area)
+        self.assertTrue(state.stage.area_attack_resources_consumed)
+        self.assertTrue(state.stage.turn_finished_condition_signaled)
+
+        started = next(
+            event for event in state.scene_events
+            if event.get("type") == "arch_thunder_attack_started"
+        )
+        self.assertEqual(started["aim_source"], "GameStage.fieldScreen.focusCell")
+        completed = next(
+            event for event in state.scene_events
+            if event.get("type") == "native_player_arch_thunder_command_completed"
+        )
+        self.assertEqual(
+            completed["target_order"],
+            [unit.name for unit in selected_targets],
+        )
+
+        document = parse_scenario("<begin 1>\n<end 1>\n", "player-arch-thunder")
+        finish_runtime = HeadlessScenarioRuntime(state)
+        before_touch = finish_runtime.finish_turn_before_user_touch(document)
+        self.assertIsNotNone(before_touch)
+        assert before_touch is not None
+        self.assertTrue(before_touch.completed)
+        self.assertTrue(before_touch.awaiting_user_touch)
+        self.assertTrue(state.stage.turn_results_shown)
+        self.assertFalse(state.stage.area_attack_resources_consumed)
+        self.assertEqual(state.stage.area_attack_results, [])
+        self.assertFalse(finish_runtime.wait_for_user_touch())
+
+        finish_runtime.signal_user_touch()
+        presentation = finish_runtime.finish_turn_presentation(document)
+        self.assertIsNotNone(presentation)
+        assert presentation is not None
+        self.assertTrue(presentation.event_flush.completed)
+        self.assertTrue(state.stage.turn_presentation_completed)
+
 
     def test_selected_player_mass_attack_runs_native_generic_result_and_finish_path(self):
         runtime = HeadlessScenarioRuntime()
