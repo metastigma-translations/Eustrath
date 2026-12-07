@@ -114,11 +114,31 @@ class PilotInfoTests(unittest.TestCase):
         pilot.pp_flags = tuple([1] * 15)
         pilot.level = 8
         pilot.faction = 0
+        pilot.player_controlled = True
         resolve_pilot_info(pilot)
         self.assertEqual(pilot.pp_levels, (9,) * 15)
         self.assertEqual(pilot.pp_flags, (1,) * 15)
         self.assertEqual(pilot.level, 8)
         self.assertEqual(pilot.faction, 0)
+        self.assertTrue(pilot.player_controlled)
+
+    def test_initialize_with_pilot_id_defaults_player_controlled_false(self):
+        pilot = PilotState(name="Officer A")
+        resolve_pilot_info(pilot)
+        self.assertFalse(pilot.player_controlled)
+
+        # GameStage.pilotJoin: is a separate native transition.
+        pilot.player_controlled = True
+        resolve_pilot_info(pilot)
+        self.assertTrue(pilot.player_controlled)
+
+    def test_known_pilot_id_fills_native_player_controlled_default_only_when_unknown(self):
+        pilot = PilotState(name="Luke", pilot_id=1)
+        resolve_pilot_info(pilot)
+        self.assertFalse(pilot.player_controlled)
+        pilot.player_controlled = True
+        resolve_pilot_info(pilot)
+        self.assertTrue(pilot.player_controlled)
 
     def test_invalid_ids_and_pp_indices_fail_closed(self):
         with self.assertRaisesRegex(ValueError, "0..33"):
