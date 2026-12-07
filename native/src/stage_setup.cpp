@@ -174,6 +174,7 @@ PilotInstance& createPilot(OpeningStage& stage, const std::string& templateName)
     pilot.templateName = templateName;
     pilot.pilotId = definition.id;
     pilot.initialWill = definition.initialWill;
+    pilot.currentWill = definition.initialWill;
     pilot.faction = 1;
     pilot.playerControlled = false;
     pilot.name = templateName;
@@ -229,6 +230,18 @@ void applyUnitAttribute(OpeningStage& stage, UnitInstance& unit,
         if (!pilot) throw std::runtime_error("mounted Pilot reference is missing");
         pilot->level = std::min(99, integerValue(value, attribute));
         recalculateMaxima(unit, *pilot);
+    } else if (attribute == "actcount") {
+        unit.actionGauge = integerValue(value, attribute);
+    } else if (attribute == "will" || attribute == "abwill") {
+        if (!unit.pilotName) return;
+        auto* pilot = findPilotMutable(stage, *unit.pilotName);
+        if (!pilot) throw std::runtime_error("mounted Pilot reference is missing");
+        const auto change = integerValue(value, attribute);
+        if (attribute == "abwill") {
+            pilot->currentWill = change;
+        } else if (pilot->pilotId != 9 && pilot->pilotId != 33) {
+            pilot->currentWill = std::clamp(pilot->currentWill + change, 20, 180);
+        }
     } else if (attribute == "attackpreference") {
         const auto mode = lower(value);
         if (mode == "passive") unit.attackPreference = 0;

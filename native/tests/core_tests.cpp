@@ -60,6 +60,9 @@ void testOpeningStageSetup() {
     require(huben&&huben->name=="Huben Draknir","Unit coordinates did not resolve");
     require(huben->currentHp==2300&&huben->maxHp==2380,"native HP refill/level order incorrect");
     require(huben->currentEnergy==140&&huben->maxEnergy==148,"native EN refill/level order incorrect");
+    const auto* luke=eustrath::findPilot(stage,"Luke");
+    require(luke&&luke->currentWill==125,"native #will adjustment was not applied");
+    require(huben->actionGauge==7000,"native #actcount was not applied");
     const auto* scout=eustrath::findPilot(stage,"Scout");
     const auto* scout2=eustrath::findPilot(stage,"Scout#2");
     require(scout&&scout2&&scout->pilotId==32&&scout2->pilotId==32,"Scout instances not distinct");

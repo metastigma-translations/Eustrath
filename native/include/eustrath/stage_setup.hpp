@@ -17,6 +17,7 @@ struct PilotInstance {
     bool playerControlled = false;
     int level = 0;
     int initialWill = 0;
+    int currentWill = 0;
     std::optional<std::string> unitName;
 };
 
@@ -30,6 +31,7 @@ struct UnitInstance {
     int maxEnergy = 0;
     int currentHp = 0;
     int currentEnergy = 0;
+    int actionGauge = 0;
     int faction = 1;
     int attackPreference = 0;
     int movePattern = 0;
