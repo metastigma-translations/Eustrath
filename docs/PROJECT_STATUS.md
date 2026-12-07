@@ -596,3 +596,10 @@ The native `Pilot.cancelTempActPPs` loop and battle psychic callback reuse the r
 The integration fixture injects deterministic default-weapon chooser outcomes so the test focuses on the callback composition; the chooser and availability functions remain separately exercised. Headless execution still does not create actual OS worker/main threads, render BattleSetup/Battle UI, play sounds or simulate animation/blocking waits. The selected `massAttackArea` / Arch Thunder confirmation path and the later full `finishTurn` / turn-result presentation remain open.
 
 At the time this checkpoint was first written, no increase had yet been calculated; the subsequent functional re-score on the same code head is recorded at the top of this file. Full early-mission replay remains outstanding.
+
+
+## 2026-12-07 — direct UnitMenu finish-turn callback
+
+Recovered and connected `FocusedMapUiController.commandFinishTurn` (Thumb `0x46088`) in `tools/player_action_callbacks.py`. The original sequence is SoundManager sound `0x16` → `FieldMapScreen.endUserTurn` → `GameStage.signalTurnFinished`. The new `execute_focused_command_finish_turn(...)` adapter records the exact order, signals the headless turn-finished predicate, and rejects duplicate signaling. Two focused regressions cover ordering and the duplicate guard.
+
+This is the direct UnitMenu finish/wait command, not the later `GameStage.finishTurn` unit accounting, touch wait, or result-panel presentation. The weighted estimate remains **36.8% overall / Stage 2 62.6%**; the addition is recorded without inflating the functional score. GitHub Actions push run [#47808275586](https://github.com/metastigma-translations/Eustrath/actions/runs/47808275586) succeeded, including the unit-test and compile steps.
