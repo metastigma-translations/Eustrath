@@ -18,9 +18,11 @@ from tools.ai_psychics import (
     evaluate_native_ai_use_strengthen_against_unit,
     evaluate_native_ai_use_veto_against_unit,
 )
-from tools.combat_resources import unit_is_area_weapon, unit_is_weapon_available
+from tools.combat_resources import unit_area_weapon_selection, unit_is_area_weapon, unit_is_weapon_available
 from tools.pilot_info import activate_pilot_pp, pilot_cancel_temp_act_pp
-from tools.runtime_state import Position, RuntimeState
+from tools.runtime_state import AttackAreaState, Position, RuntimeState
+from tools.combat_calculation import area_weapon_range
+from tools.attack_area_geometry import resolve_mass_attack_area_shape
 from tools.unit_movement_stats import active_pp_level, calculate_max_hp
 from tools.validate_maps import FieldTypeGrid
 
@@ -856,12 +858,326 @@ def begin_focused_area_attack_aim(
 
 
 
+def _make_focused_mass_attack_area(
+    state: RuntimeState,
+    focus_cell: Position | tuple[int, int],
+) -> AttackAreaState:
+    active_name, active = _active_unit(state)
+    if active.cell_position is None:
+        raise ValueError("active Unit cellPosition is unresolved for MassAttackAim")
+    point = _position(focus_cell, "MapUiController.focusCell")
+    selection = unit_area_weapon_selection(state, active_name)
+    if selection.weapon_index < 0:
+        raise ValueError(f"active Unit {active_name!r} has no native area weapon")
+    if selection.area_weapon_id == 0:
+        raise ValueError("Arch Thunder uses its separate focus-pointer / GameStage.focusCell path")
+    shape = resolve_mass_attack_area_shape(selection.area_weapon_id)
+    if not 1 <= selection.area_weapon_id <= 6:
+        raise ValueError(
+            f"player MassAttackAim does not support areaWeaponId {selection.area_weapon_id}"
+        )
+    reach = area_weapon_range(state, active_name)
+    if reach < 0:
+        raise ValueError("native areaWeaponRange must be non-negative")
+    return AttackAreaState(
+        attacker_unit_name=active_name,
+        weapon_index=selection.weapon_index,
+        area_weapon_id=selection.area_weapon_id,
+        area_class_name=shape.class_name,
+        attack_position=active.cell_position,
+        aim_point=point,
+        reach=reach,
+    )
+
+
+def prepare_focused_mass_attack_aim_mode(
+    state: RuntimeState,
+    focus_cell: Position | tuple[int, int],
+) -> PlayerMassAttackAimModeReport:
+    """Mirror setMassAttackAimMode after entering FocusedMapUiStateMassAttackAim.
+
+    MapUiController.focusCell is explicit input. It is intentionally not
+    borrowed from GameStage.focusCell, which belongs to Arch Thunder.
+    """
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    if state.stage.turn_finished_condition_signaled:
+        raise ValueError("cannot enter MassAttackAim after the turn-finished signal")
+    area = _make_focused_mass_attack_area(state, focus_cell)
+    active = state.units[area.attacker_unit_name]
+    selectors = [
+        "-[FocusedMapUiController hideActionArea]",
+        "-[FocusedMapUiController disableFieldMenu]",
+        "-[FocusedMapUiController showAreaAttackMenu]",
+        "-[GameStage activeUnit]",
+        "-[Unit cellPosition]",
+        "-[MapUiController focusCell]",
+        "-[Unit massAttackAreaWithAimPoint:]",
+        "-[MapUiController effectView]",
+        "-[MapEffectView setMassAttackFrom:attackArea:]",
+        "-[FocusedMapUiController setAreaAttackButtonEnabled:]",
+    ]
+    _step(state, "setMassAttackAimMode", selectors[0])
+    _step(state, "setMassAttackAimMode", selectors[1])
+    _step(state, "setMassAttackAimMode", selectors[2])
+    _step(state, "setMassAttackAimMode", selectors[3], active_unit=area.attacker_unit_name)
+    _step(
+        state, "setMassAttackAimMode", selectors[4],
+        attack_position={"x": area.attack_position.x, "y": area.attack_position.y},
+    )
+    _step(
+        state, "setMassAttackAimMode", selectors[5],
+        focus_cell={"x": area.aim_point.x, "y": area.aim_point.y},
+    )
+    _step(
+        state, "setMassAttackAimMode", selectors[6],
+        native_effect_applied=False,
+        area_weapon_id=area.area_weapon_id,
+        area_class_name=area.area_class_name,
+        reach=area.reach,
+    )
+    _step(state, "setMassAttackAimMode", selectors[7])
+    _step(
+        state, "setMassAttackAimMode", selectors[8],
+        native_effect_applied=False,
+        attack_area_created=True,
+        rendered=False,
+    )
+    _step(
+        state, "setMassAttackAimMode", selectors[9],
+        native_effect_applied=False,
+        enabled=True,
+    )
+    state.map_controller_focus_cell = area.aim_point
+    state.map_effect_mass_attack_area = area
+    state.scene_events.append({
+        "type": "native_player_mass_attack_aim_prepared",
+        "active_unit": area.attacker_unit_name,
+        "weapon_index": area.weapon_index,
+        "area_weapon_id": area.area_weapon_id,
+        "area_class_name": area.area_class_name,
+        "attack_position": {"x": area.attack_position.x, "y": area.attack_position.y},
+        "focus_cell": {"x": area.aim_point.x, "y": area.aim_point.y},
+        "reach": area.reach,
+        "area_attack_button_enabled": True,
+        "map_effect_rendered": False,
+    })
+    return PlayerMassAttackAimModeReport(
+        active_unit=area.attacker_unit_name,
+        weapon_index=area.weapon_index,
+        area_weapon_id=area.area_weapon_id,
+        focus_cell=area.aim_point,
+        attack_area=area,
+        area_attack_button_enabled=True,
+        requested_selectors=tuple(selectors),
+    )
+
+
+def update_focused_mass_attack_aim(
+    state: RuntimeState,
+    focus_cell: Position | tuple[int, int],
+) -> PlayerMassAttackAimModeReport:
+    """Mirror MassAttackAim.moveFocusToCell -> updateMassAttackAttackMenu."""
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    if state.map_effect_mass_attack_area is None:
+        raise ValueError("MassAttackAim has no prepared MapEffectView.massAttackArea")
+    area = _make_focused_mass_attack_area(state, focus_cell)
+    current = state.map_effect_mass_attack_area
+    if (
+        current.attacker_unit_name != area.attacker_unit_name
+        or current.weapon_index != area.weapon_index
+        or current.area_weapon_id != area.area_weapon_id
+    ):
+        raise ValueError("active Unit/area weapon changed while MassAttackAim was open")
+    selectors = [
+        "-[FocusedMapUiStateMassAttackAim moveFocusToCell:withController:]",
+        "-[FocusedMapUiController updateMassAttackAttackMenu]",
+        "-[GameStage activeUnit]",
+        "-[Unit cellPosition]",
+        "-[MapUiController focusCell]",
+        "-[Unit massAttackAreaWithAimPoint:]",
+        "-[MapUiController effectView]",
+        "-[MapEffectView setMassAttackFrom:attackArea:]",
+    ]
+    for selector in selectors[:2]:
+        _step(state, "updateMassAttackAttackMenu", selector)
+    _step(state, "updateMassAttackAttackMenu", selectors[2], active_unit=area.attacker_unit_name)
+    _step(
+        state, "updateMassAttackAttackMenu", selectors[3],
+        attack_position={"x": area.attack_position.x, "y": area.attack_position.y},
+    )
+    _step(
+        state, "updateMassAttackAttackMenu", selectors[4],
+        focus_cell={"x": area.aim_point.x, "y": area.aim_point.y},
+    )
+    _step(
+        state, "updateMassAttackAttackMenu", selectors[5],
+        native_effect_applied=False,
+        area_weapon_id=area.area_weapon_id,
+        area_class_name=area.area_class_name,
+    )
+    _step(state, "updateMassAttackAttackMenu", selectors[6])
+    _step(
+        state, "updateMassAttackAttackMenu", selectors[7],
+        native_effect_applied=False,
+        rendered=False,
+    )
+    state.map_controller_focus_cell = area.aim_point
+    state.map_effect_mass_attack_area = area
+    state.scene_events.append({
+        "type": "native_player_mass_attack_aim_updated",
+        "active_unit": area.attacker_unit_name,
+        "area_weapon_id": area.area_weapon_id,
+        "focus_cell": {"x": area.aim_point.x, "y": area.aim_point.y},
+        "reach": area.reach,
+        "map_effect_rendered": False,
+    })
+    return PlayerMassAttackAimModeReport(
+        active_unit=area.attacker_unit_name,
+        weapon_index=area.weapon_index,
+        area_weapon_id=area.area_weapon_id,
+        focus_cell=area.aim_point,
+        attack_area=area,
+        area_attack_button_enabled=True,
+        requested_selectors=tuple(selectors),
+    )
+
+
+def execute_focused_command_area_attack(
+    state: RuntimeState,
+    field_grid: FieldTypeGrid,
+    rolls_by_target: dict[str, tuple[int, int | None]],
+) -> PlayerMassAttackCommandReport:
+    """Execute the selected-button branch of commandAreaAttack: for IDs 1..6.
+
+    The live view-owned AttackArea is copied to GameStage.attackArea before
+    endUserTurn and GameStage.areaAttack. The whole operation is preflighted
+    on a detached RuntimeState so a missing target roll or invalid resource
+    cannot leave a partial turn/resource mutation.
+    """
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    if not isinstance(field_grid, FieldTypeGrid):
+        raise ValueError("player area confirmation requires a native FieldTypeGrid")
+    if state.stage.turn_finished_condition_signaled:
+        raise ValueError("turnFinishedCondition is already signaled")
+    active_name, active = _active_unit(state)
+    area = state.map_effect_mass_attack_area
+    if not isinstance(area, AttackAreaState):
+        raise ValueError("selected UIButton requires a prepared effectView.massAttackArea.attackArea")
+    selection = unit_area_weapon_selection(state, active_name)
+    if selection.area_weapon_id == 0:
+        raise ValueError("Arch Thunder focus-cell transfer to GameStage.focusCell is not reconstructed")
+    if (
+        area.attacker_unit_name != active_name
+        or area.weapon_index != selection.weapon_index
+        or area.area_weapon_id != selection.area_weapon_id
+        or active.cell_position != area.attack_position
+        or state.map_controller_focus_cell != area.aim_point
+    ):
+        raise ValueError("selected MassAttackArea is stale for the active Unit/focus/weapon")
+
+    from tools.headless_runtime import HeadlessScenarioRuntime
+
+    shadow = deepcopy(state)
+    selectors = list(_sound(shadow, "commandAreaAttack:", SOUND_ID_PLAYER_COMMAND))
+    selectors.extend((
+        "-[UIButton isSelected]",
+        "-[GameStage activeUnit]",
+        "-[Unit areaWeaponId]",
+        "-[MapUiController effectView]",
+        "-[MapEffectView massAttackArea]",
+        "-[MassAttackArea attackArea]",
+        "-[GameStage setAttackArea:]",
+        "-[GameStage endUserTurn]",
+        "-[GameStage areaAttack]",
+    ))
+    _step(shadow, "commandAreaAttack:", selectors[-9], selected=True)
+    _step(shadow, "commandAreaAttack:", selectors[-8], active_unit=active_name)
+    _step(
+        shadow, "commandAreaAttack:", selectors[-7],
+        area_weapon_id=area.area_weapon_id,
+    )
+    _step(shadow, "commandAreaAttack:", selectors[-6])
+    _step(
+        shadow, "commandAreaAttack:", selectors[-5],
+        area_weapon_id=area.area_weapon_id,
+        area_class_name=area.area_class_name,
+    )
+    _step(
+        shadow, "commandAreaAttack:", selectors[-4],
+        native_effect_applied=False,
+        aim_point={"x": area.aim_point.x, "y": area.aim_point.y},
+    )
+    shadow.stage.attack_area = area
+    _step(
+        shadow, "commandAreaAttack:", selectors[-3],
+        native_effect_applied=True,
+        area_weapon_id=area.area_weapon_id,
+        area_class_name=area.area_class_name,
+    )
+    _step(shadow, "commandAreaAttack:", selectors[-2])
+    _step(shadow, "commandAreaAttack:", selectors[-1])
+    area_turn = HeadlessScenarioRuntime(shadow).area_attack(
+        field_grid,
+        rolls_by_target,
+    )
+    state.arch_thunder_aim_point = shadow.arch_thunder_aim_point
+    state.stage = shadow.stage
+    state.units = shadow.units
+    state.pilots = shadow.pilots
+    state.flags = shadow.flags
+    state.scene_events = shadow.scene_events
+    state.map_effect_mass_attack_area = shadow.map_effect_mass_attack_area
+    state.map_controller_focus_cell = shadow.map_controller_focus_cell
+    state.scene_events.append({
+        "type": "native_player_mass_attack_command_completed",
+        "active_unit": active_name,
+        "weapon_index": area.weapon_index,
+        "area_weapon_id": area.area_weapon_id,
+        "target_order": [target.unit_name for target in area_turn.producer.targets],
+        "turn_finished_condition_signaled": area_turn.turn_finished_condition_signaled,
+    })
+    return PlayerMassAttackCommandReport(
+        active_unit=active_name,
+        weapon_index=area.weapon_index,
+        area_weapon_id=area.area_weapon_id,
+        focus_cell=area.aim_point,
+        area_turn=area_turn,
+        requested_selectors=tuple(selectors),
+    )
+
+
+
+
 SOUND_ID_BATTLE_ENGAGE = 0x20
 SOUND_ID_BATTLE_WEAPON_SELECT = 0x22
 SOUND_ID_BATTLE_ABILITY_USED = 0x27
 BATTLE_SETUP_ATTACKER_TYPE_PLAYER = 0
 BATTLE_SETUP_ENGAGE_DELAY_WITH_PP = 1.0
 BATTLE_SETUP_MAYBE_DO_BATTLE_DELAY = 0.2
+
+
+@dataclass(frozen=True)
+class PlayerMassAttackAimModeReport:
+    active_unit: str
+    weapon_index: int
+    area_weapon_id: int
+    focus_cell: Position
+    attack_area: AttackAreaState
+    area_attack_button_enabled: bool
+    requested_selectors: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class PlayerMassAttackCommandReport:
+    active_unit: str
+    weapon_index: int
+    area_weapon_id: int
+    focus_cell: Position
+    area_turn: Any
+    requested_selectors: tuple[str, ...]
 
 
 @dataclass(frozen=True)
