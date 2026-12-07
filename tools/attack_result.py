@@ -633,14 +633,23 @@ def attack_result_with_weapon(
     AttackResult consumer, then applies the native target-dependent EXP award
     and Pilot.levelAfterExperience: projection.
 
-    Hit and critical rolls are injected for deterministic testing. It supports
-    the five ordinary Tianerx Optimus weapons and Arch Thunder when the native
-    class-global aim point is known; Arch Thunder's dedicated wrapper always
-    uses counterWeapon -1. It does not mutate Unit HP, Unit ammo/EN, Pilot
+    Hit and critical rolls are injected for deterministic testing. The
+    counterWeapon argument is passed through as a signed native value:
+    -2/-3 apply their recovered hit/damage modifiers, -1 is the no-counter
+    sentinel, and a nonnegative value is the defender's selected weapon slot
+    (which separately enables Battle.showBattleScene's reverse attack). Other
+    values follow the native unmodified calculation branch. It supports the
+    five ordinary Tianerx Optimus weapons and Arch Thunder when the native
+    class-global aim point is known; Arch Thunder's dedicated wrapper uses -1.
+    It does not mutate Unit HP, Unit ammo/EN, Pilot
     experience/level, or stage kill-event queues.
     """
-    if counter_weapon not in (-1, -2, -3):
-        raise ValueError("only native counterWeapon values -1, -2, and -3 are reconstructed")
+    if (
+        isinstance(counter_weapon, bool)
+        or not isinstance(counter_weapon, int)
+        or not -(1 << 31) <= counter_weapon <= (1 << 31) - 1
+    ):
+        raise ValueError("counterWeapon must be a signed 32-bit native integer")
     calculation = calculate_attack_with_weapon(
         state,
         attacker_unit_name,
