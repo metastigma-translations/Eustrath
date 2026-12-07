@@ -1,3 +1,4 @@
+#include "eustrath/assets.hpp"
 #include "eustrath/field_map.hpp"
 #include "eustrath/mobility.hpp"
 #include "eustrath/scenario.hpp"
@@ -267,6 +268,8 @@ struct UiButton {
     SDL_FRect bounds;
     std::u32string_view label;
     bool enabled = true;
+    const char* imageNormal = nullptr;
+    const char* imageHighlighted = nullptr;
 };
 
 using GlyphRows = std::array<std::uint8_t, 7>;
@@ -480,14 +483,19 @@ std::vector<UiButton> makeButtons(
         const float titleWidth = 250.0F;
         const float x = (logicalWidth - titleWidth) * 0.5F;
         const float firstY = logicalHeight * 0.5F - 82.0F;
-        const auto addTitle = [&](int row, std::u32string_view label, bool enabled = true) {
+        const auto addTitle = [&](int row, std::u32string_view label, bool enabled = true,
+                                   const char* normal = nullptr, const char* highlighted = nullptr) {
             buttons.push_back({SDL_FRect{x, firstY + static_cast<float>(row) * 32.0F,
-                titleWidth, height}, label, enabled});
+                titleWidth, height}, label, enabled, normal, highlighted});
         };
-        addTitle(0, U"\u041d\u043e\u0432\u0430\u044f \u0438\u0433\u0440\u0430");
-        addTitle(1, U"\u041f\u0440\u043e\u0434\u043e\u043b\u0436\u0438\u0442\u044c", false);
-        addTitle(2, U"\u041d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438");
-        addTitle(3, U"\u041e\u0431 \u0438\u0433\u0440\u0435");
+        addTitle(0, U"\u041d\u043e\u0432\u0430\u044f \u0438\u0433\u0440\u0430", true,
+            "Title_Start_Normal.png", "Title_Start_Highlighted.png");
+        addTitle(1, U"\u041f\u0440\u043e\u0434\u043e\u043b\u0436\u0438\u0442\u044c", false,
+            "Title_Continue_Normal.png", "Title_Continue_Highlighted.png");
+        addTitle(2, U"\u041d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438", true,
+            "Title_Option_Normal.png", "Title_Option_Highlighted.png");
+        addTitle(3, U"\u041e\u0431 \u0438\u0433\u0440\u0435", true,
+            "Title_About_Normal.png", "Title_About_Highlighted.png");
         addTitle(4, U"\u0422\u0435\u0441\u0442\u043e\u0432\u044b\u0439 \u0431\u043e\u0439", false);
         addTitle(5, U"\u0412\u044b\u0445\u043e\u0434");
     } else if (screen == Screen::StageSelect) {
@@ -513,17 +521,26 @@ std::vector<UiButton> makeButtons(
 void drawButton(
     SDL_Renderer* renderer,
     const UiButton& button,
-    bool selected) {
+    bool selected,
+    const eustrath::MenuAssets& assets) {
     const auto& r = button.bounds;
-    if (!button.enabled) SDL_SetRenderDrawColor(renderer, 24, 31, 39, 255);
-    else if (selected) SDL_SetRenderDrawColor(renderer, 36, 76, 80, 255);
-    else SDL_SetRenderDrawColor(renderer, 22, 39, 48, 255);
-    SDL_RenderFillRect(renderer, &r);
+    const char* imageName = selected && button.imageHighlighted
+        ? button.imageHighlighted : button.imageNormal;
+    if (SDL_Texture* texture = assets.texture(imageName)) {
+        const SDL_FRect destination{r.x, r.y, r.w, r.h};
+        SDL_RenderTexture(renderer, texture, nullptr, &destination);
+    } else {
+        if (!button.enabled) SDL_SetRenderDrawColor(renderer, 24, 31, 39, 255);
+        else if (selected) SDL_SetRenderDrawColor(renderer, 36, 76, 80, 255);
+        else SDL_SetRenderDrawColor(renderer, 22, 39, 48, 255);
+        SDL_RenderFillRect(renderer, &r);
 
-    if (selected && button.enabled) SDL_SetRenderDrawColor(renderer, 224, 185, 112, 255);
-    else SDL_SetRenderDrawColor(renderer, button.enabled ? 94 : 55, 117, 124, 255);
-    SDL_RenderRect(renderer, &r);
+        if (selected && button.enabled) SDL_SetRenderDrawColor(renderer, 224, 185, 112, 255);
+        else SDL_SetRenderDrawColor(renderer, button.enabled ? 94 : 55, 117, 124, 255);
+        SDL_RenderRect(renderer, &r);
+    }
 
+    // UIKit button images are separate from the localized button caption.
     const float textWidth = static_cast<float>((button.label.size() * 6 - 1));
     const float textX = r.x + (r.w - textWidth) * 0.5F;
     const float textY = r.y + (r.h - 7.0F) * 0.5F;
@@ -540,23 +557,39 @@ void renderMenu(
     bool fullscreen,
     bool filesAvailable,
     int openingPage,
-    const std::string& status) {
+    const std::string& status,
+    const eustrath::MenuAssets& assets,
+    const std::vector<std::u32string>& openingText,
+    const std::vector<std::u32string>& aboutText) {
     SDL_SetRenderScale(renderer, 2.0F, 2.0F);
-    SDL_SetRenderDrawColor(renderer, 8, 15, 23, 255);
-    SDL_RenderClear(renderer);
-
     const float logicalWidth = static_cast<float>(width) * 0.5F;
     const float logicalHeight = static_cast<float>(height) * 0.5F;
-    SDL_FRect frame{12.0F, 12.0F, logicalWidth - 24.0F, logicalHeight - 24.0F};
-    SDL_SetRenderDrawColor(renderer, 43, 76, 83, 255);
-    SDL_RenderRect(renderer, &frame);
-    SDL_FRect upperLine{25.0F, 31.0F, logicalWidth - 50.0F, 2.0F};
-    SDL_SetRenderDrawColor(renderer, 171, 137, 83, 255);
-    SDL_RenderFillRect(renderer, &upperLine);
+    SDL_RenderClear(renderer);
+
+    SDL_Texture* titleBackground = screen == Screen::Title
+        ? assets.texture("Title_Background.png") : nullptr;
+    if (titleBackground) {
+        const SDL_FRect destination{0.0F, 0.0F, logicalWidth, logicalHeight};
+        SDL_RenderTexture(renderer, titleBackground, nullptr, &destination);
+    } else {
+        SDL_SetRenderDrawColor(renderer, 8, 15, 23, 255);
+        SDL_RenderClear(renderer);
+    }
+
+    if (!titleBackground) {
+        SDL_FRect frame{12.0F, 12.0F, logicalWidth - 24.0F, logicalHeight - 24.0F};
+        SDL_SetRenderDrawColor(renderer, 43, 76, 83, 255);
+        SDL_RenderRect(renderer, &frame);
+        SDL_FRect upperLine{25.0F, 31.0F, logicalWidth - 50.0F, 2.0F};
+        SDL_SetRenderDrawColor(renderer, 171, 137, 83, 255);
+        SDL_RenderFillRect(renderer, &upperLine);
+    }
 
     if (screen == Screen::Title) {
-        drawCenteredText(renderer, logicalWidth * 0.5F, 48.0F, U"\u0412\u041e\u0419\u041d\u0410 \u0415\u0412\u0421\u0422\u0420\u0410\u0422\u0410", 2, 226, 204, 153);
-        drawCenteredText(renderer, logicalWidth * 0.5F, 78.0F, U"THE WAR OF EUSTRATH", 1, 156, 190, 188);
+        if (!titleBackground) {
+            drawCenteredText(renderer, logicalWidth * 0.5F, 48.0F, U"\u0412\u041e\u0419\u041d\u0410 \u0415\u0412\u0421\u0422\u0420\u0410\u0422\u0410", 2, 226, 204, 153);
+            drawCenteredText(renderer, logicalWidth * 0.5F, 78.0F, U"THE WAR OF EUSTRATH", 1, 156, 190, 188);
+        }
     } else if (screen == Screen::StageSelect) {
         drawCenteredText(renderer, logicalWidth * 0.5F, 55.0F, U"\u0412\u042b\u0411\u041e\u0420 \u0413\u041b\u0410\u0412\u042b", 2, 226, 204, 153);
         drawCenteredText(renderer, logicalWidth * 0.5F, 104.0F, U"\u0413\u041b\u0410\u0412\u0410 01 \u2014 \u041d\u0410\u0427\u0410\u041b\u041e", 1, 192, 211, 205);
@@ -577,13 +610,16 @@ void renderMenu(
     U"\u0421\u0440\u0435\u0434\u0438 \u043d\u0438\u0445 \u0431\u044b\u043b \u043c\u043e\u043b\u043e\u0434\u043e\u0439 \u043c\u0430\u0441\u0442\u0435\u0440-\u0440\u044b\u0446\u0430\u0440\u044c \u041b\u044e\u043a \u0411\u0440\u0430\u0444\u0435\u0440\u0434 \u043f\u043e \u043f\u0440\u043e\u0437\u0432\u0438\u0449\u0443 \u00ab\u0421\u0438\u043d\u0435\u0435 \u041a\u0440\u044b\u043b\u043e\u00bb. \u0425\u043e\u0442\u044f \u0435\u0433\u043e \u041c\u0415\u0425 \u0431\u044b\u043b \u043f\u043e\u0432\u0440\u0435\u0436\u0434\u0451\u043d \u0432 \u043d\u0435\u0440\u0430\u0432\u043d\u044b\u0445 \u0441\u0440\u0430\u0436\u0435\u043d\u0438\u044f\u0445, \u041b\u044e\u043a \u0438 \u0435\u0433\u043e \u0434\u0440\u0443\u0437\u044c\u044f \u043e\u0441\u0442\u0430\u043b\u0438\u0441\u044c \u0441\u0438\u043b\u044c\u043d\u044b.",
     U"\u0421 \u044d\u0442\u043e\u0439 \u0432\u0441\u0442\u0440\u0435\u0447\u0438 \u0440\u044b\u0446\u0430\u0440\u044f \u0438 \u0434\u0435\u0440\u0435\u0432\u0435\u043d\u0441\u043a\u043e\u0439 \u0434\u0435\u0432\u0443\u0448\u043a\u0438 \u043f\u043e-\u043d\u0430\u0441\u0442\u043e\u044f\u0449\u0435\u043c\u0443 \u043d\u0430\u0447\u0438\u043d\u0430\u0435\u0442\u0441\u044f \u043d\u0430\u0448\u0430 \u0438\u0441\u0442\u043e\u0440\u0438\u044f. \u042d\u0442\u043e - \u0418\u0441\u0442\u043e\u0440\u0438\u044f \u00ab\u0421\u0438\u043b\u044b\u00bb \u0432 \u0444\u043e\u0440\u043c\u0435 \u042d\u043b\u0435\u043c\u0435\u043d\u0442\u0430\u043b\u044c\u043d\u044b\u0445 \u041c\u0415\u0425'\u043e\u0432."
         }};
-        const std::array<std::pair<std::size_t, std::size_t>, 3> pageRanges{{
-            {0, 2}, {2, 3}, {5, 2}
-        }};
-        const auto range = pageRanges[static_cast<std::size_t>(std::clamp(openingPage, 0, 2))];
+        const std::size_t paragraphCount = openingText.empty() ? paragraphs.size() : openingText.size();
+        const std::size_t page = static_cast<std::size_t>(std::clamp(openingPage, 0, 2));
+        const std::size_t firstParagraph = paragraphCount * page / 3;
+        const std::size_t endParagraph = paragraphCount * (page + 1) / 3;
         float y = 93.0F;
-        for (std::size_t i = range.first; i < range.first + range.second; ++i) {
-            y += drawWrappedText(renderer, 32.0F, y, paragraphs[i], 90, 1, 220, 224, 220);
+        for (std::size_t i = firstParagraph; i < endParagraph; ++i) {
+            const std::u32string_view paragraph = openingText.empty()
+                ? std::u32string_view(paragraphs[i])
+                : std::u32string_view(openingText[i]);
+            y += drawWrappedText(renderer, 32.0F, y, paragraph, 90, 1, 220, 224, 220);
             y += 8.0F;
         }
         drawTextLine(renderer, 32.0F, logicalHeight - 82.0F,
@@ -593,19 +629,20 @@ void renderMenu(
         drawCenteredText(renderer, logicalWidth * 0.5F, logicalHeight - 82.0F,
             pageLabel, 1, 198, 180, 138);
     } else if (screen == Screen::About) {
-        drawCenteredText(renderer, logicalWidth * 0.5F, 55.0F, U"THE WAR OF EUSTRATH", 2, 226, 204, 153);
-        drawCenteredText(renderer, logicalWidth * 0.5F, 116.0F, U"\u041e\u0420\u0418\u0413\u0418\u041d\u0410\u041b\u042c\u041d\u0410\u042f \u0418\u0413\u0420\u0410: iQubi Inc.", 1, 220, 224, 220);
-        drawCenteredText(renderer, logicalWidth * 0.5F, 140.0F, U"\u041d\u0410\u0422\u0418\u0412\u041d\u042b\u0419 \u041a\u041b\u0418\u0415\u041d\u0422: C++17 + SDL3", 1, 220, 224, 220);
-        drawCenteredText(renderer, logicalWidth * 0.5F, 164.0F, U"\u041c\u0415\u041d\u042e \u0418 \u041f\u0415\u0420\u0415\u0425\u041e\u0414\u042b \u0412\u041e\u0421\u0421\u0422\u0410\u041d\u041e\u0412\u041b\u0415\u041d\u042b \u041f\u041e NIB", 1, 177, 201, 191);
-        drawCenteredText(renderer, logicalWidth * 0.5F, 188.0F, U"\u041e\u0420\u0418\u0413\u0418\u041d\u0410\u041b\u042c\u041d\u042b\u0415 \u0424\u041e\u041d\u041e\u0412\u042b\u0415 PNG \u0412 \u0410\u0420\u0425\u0418\u0412\u0415 \u041e\u0422\u0421\u0423\u0422\u0421\u0422\u0412\u0423\u042e\u0422", 1, 220, 173, 135);
-        drawCenteredText(renderer, logicalWidth * 0.5F, 210.0F, U"\u0413\u0420\u0410\u0424\u0418\u041a\u0410 \u041f\u041e\u041a\u0410 \u0417\u0410\u041c\u0415\u041d\u0415\u041d\u0410 \u041d\u0410\u0422\u0418\u0412\u041d\u042b\u041c\u0418 \u042d\u041b\u0415\u041c\u0415\u041d\u0422\u0410\u041c\u0418 SDL", 1, 220, 173, 135);
+        drawCenteredText(renderer, logicalWidth * 0.5F, 55.0F, U"ABOUT", 2, 226, 204, 153);
+        float y = 88.0F;
+        for (const auto& paragraph : aboutText) {
+            if (y > logicalHeight - 78.0F) break;
+            y += drawWrappedText(renderer, 34.0F, y, paragraph, 88, 1, 220, 224, 220);
+            y += 3.0F;
+        }
     } else if (screen == Screen::Options) {
         drawCenteredText(renderer, logicalWidth * 0.5F, 55.0F, U"\u041d\u0410\u0421\u0422\u0420\u041e\u0419\u041a\u0418", 2, 226, 204, 153);
     }
 
     const auto buttons = makeButtons(screen, logicalWidth, logicalHeight, fullscreen);
     for (std::size_t i = 0; i < buttons.size(); ++i) {
-        drawButton(renderer, buttons[i], static_cast<int>(i) == selected);
+        drawButton(renderer, buttons[i], static_cast<int>(i) == selected, assets);
     }
 
     if (!status.empty()) {
@@ -737,6 +774,17 @@ int runApplication(const Options& options) {
     const char* rendererName = SDL_GetRendererName(renderer);
     std::cout << "Renderer: " << (rendererName ? rendererName : "unknown") << "\n";
 
+    eustrath::MenuAssets menuAssets;
+    const auto loadedMenuImages = menuAssets.load(renderer);
+    std::cout << "Title PNG assets loaded: " << loadedMenuImages << " / 9\n";
+    const auto openingText = eustrath::loadOpeningTextAsset();
+    const auto aboutText = eustrath::loadAboutTextAsset();
+    std::cout << "Opening text paragraphs loaded: " << openingText.size()
+              << (openingText.empty() ? " (using embedded fallback)" : " from Opening.txt") << "\n";
+    std::cout << "About text paragraphs loaded: " << aboutText.size() << "\n";
+    eustrath::MusicPlayer music;
+    music.initialize();
+
     const auto stagePaths = findStageFiles(options);
     if (stagePaths) {
         std::cout << "Stage01 files: " << stagePaths->scenarioPath
@@ -752,6 +800,7 @@ int runApplication(const Options& options) {
     bool fullscreen = false;
     std::string menuStatus;
     std::optional<GameSession> session;
+    music.switchTheme("Title");
 
     const auto toggleFullscreen = [&]() {
         fullscreen = !fullscreen;
@@ -996,6 +1045,8 @@ int runApplication(const Options& options) {
             }
         }
 
+        music.switchTheme(screen == Screen::Gameplay ? "Stage01" : "Title");
+
         if (screen == Screen::Gameplay && session) {
             int width = 0;
             int height = 0;
@@ -1011,12 +1062,14 @@ int runApplication(const Options& options) {
             SDL_GetWindowSize(window, &width, &height);
             const bool filesAvailable = stagePaths.has_value();
             renderMenu(renderer, screen, width, height, selected, fullscreen,
-                filesAvailable, openingPage, menuStatus);
+                filesAvailable, openingPage, menuStatus, menuAssets, openingText, aboutText);
             SDL_SetWindowTitle(window, "The War of Eustrath");
         }
         SDL_Delay(16);
     }
 
+    music.shutdown();
+    menuAssets.destroy();
     SDL_SetRenderScale(renderer, 1.0F, 1.0F);
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);

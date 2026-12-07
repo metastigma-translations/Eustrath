@@ -4,7 +4,7 @@ The repository contains a native C++17 desktop executable named Eustrath. Python
 
 ## Build
 
-CMake 3.21+ and a C++17 compiler are required. If SDL3 is not already available as a CMake package, CMake fetches the pinned SDL3 release.
+CMake 3.21+ and a C++17 compiler are required. When compatible packages are not already installed, CMake fetches pinned SDL3 3.4.0, SDL3_image 3.2.4 and SDL3_mixer 3.2.0.
 
     cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
     cmake --build build --config Release
@@ -44,7 +44,9 @@ The application now starts at a title screen rather than immediately opening the
 
 Continue and Test Battle are visibly disabled in the title menu because save/load and a separate test-battle flow have not been implemented. Options currently expose fullscreen mode only.
 
-The supplied archive contains the UIKit TitleScreen.nib and OpeningScreen.nib layout metadata and the Russian Opening.txt. The NIBs reference background and button PNG files, but those PNG resources are not present in the supplied archive. Therefore the current title, menu buttons and opening layout are a native SDL reconstruction with an embedded pixel font; they are not the original artwork and the UIKit NIB files are not loaded by SDL.
+The supplied archive contains TitleScreen.nib, OpeningScreen.nib, AboutPanel.nib, the Russian Opening.txt and About.html. The client now loads Opening.txt and About.html automatically when they are extracted beside Eustrath or into Resources, Assets, Data or GameData. The original title PNG payloads are not in the archive; the client now looks for the exact TitleScreen.nib names: Title_Background.png, Title_Start_Normal.png, Title_Start_Highlighted.png, Title_Continue_Normal.png, Title_Continue_Highlighted.png, Title_Option_Normal.png, Title_Option_Highlighted.png, Title_About_Normal.png and Title_About_Highlighted.png. When present, the background and four button image pairs are rendered, with the localized button captions drawn over the button images. Missing PNGs keep the SDL fallback menu and do not block startup.
+
+Optional background music is loaded from Music, BGM, Audio or their lowercase variants (also under GameData/Data). Use Title.ogg (or Title.mp3, Title.flac, Title.wav, Title.aiff) for the title/menu/opening screens and Stage01.ogg (or the same supported extensions) for the field map. Tracks loop and switch when entering/leaving gameplay. The supplied Eustrath archive contains no soundtrack files, so playback activates only when those external tracks are supplied. M4A/AAC and Opus are not enabled in this build.
 
 ## Implemented Stage01 map slice
 
@@ -63,6 +65,6 @@ The supplied archive contains the UIKit TitleScreen.nib and OpeningScreen.nib la
 
 The native CTest executable covers the DES known-answer vector, the unchanged short tail, field-code/cost lookup, rectangular map validation, annotated section markers, synthetic Stage01 setup, mobility scores, occupied-cell cost 36 and backpointer route order.
 
-This is not yet a playable mission. The native client still lacks the complete findNextActiveUnit turn scheduler, end-turn/NPC phase, subsequent scenario sections, player attacks and abilities, full combat/UI animation, dialogue beyond the opening story, save/load, original sprites/backgrounds/audio and stage transitions. Android and complete mission integration remain future work.
+This is not yet a playable mission. The native client still lacks the complete findNextActiveUnit turn scheduler, end-turn/NPC phase, subsequent scenario sections, player attacks and abilities, full combat/UI animation, dialogue beyond the opening story, save/load, original unit sprites, soundtrack assets and stage transitions. Android and complete mission integration remain future work.
 
 The original commercial files and extracted media are not committed. Keep them outside the repository and pass their paths at runtime when they are not stored in the standard auto-detected locations.

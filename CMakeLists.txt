@@ -10,8 +10,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(EUSTRATH_FETCH_SDL3 "Fetch SDL3 when no SDL3 package is installed" ON)
+option(EUSTRATH_FETCH_SDL3_IMAGE "Fetch SDL3_image when no package is installed" ON)
+option(EUSTRATH_FETCH_SDL3_MIXER "Fetch SDL3_mixer when no package is installed" ON)
 
-find_package(SDL3 CONFIG QUIET)
+find_package(SDL3 3.4.0 CONFIG QUIET)
 if(NOT TARGET SDL3::SDL3 AND EUSTRATH_FETCH_SDL3)
     set(SDL_SHARED OFF CACHE BOOL "" FORCE)
     set(SDL_STATIC ON CACHE BOOL "" FORCE)
@@ -22,14 +24,14 @@ if(NOT TARGET SDL3::SDL3 AND EUSTRATH_FETCH_SDL3)
     set(SDL_X11 ON CACHE BOOL "" FORCE)
     set(SDL_WAYLAND OFF CACHE BOOL "" FORCE)
     set(SDL_DBUS OFF CACHE BOOL "" FORCE)
-    set(SDL_ALSA OFF CACHE BOOL "" FORCE)
-    set(SDL_PULSEAUDIO OFF CACHE BOOL "" FORCE)
+    set(SDL_ALSA ON CACHE BOOL "" FORCE)
+    set(SDL_PULSEAUDIO ON CACHE BOOL "" FORCE)
     set(SDL_PIPEWIRE OFF CACHE BOOL "" FORCE)
     set(SDL_KMSDRM OFF CACHE BOOL "" FORCE)
     FetchContent_Declare(
         SDL3
         GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
-        GIT_TAG release-3.2.10
+        GIT_TAG release-3.4.0
         GIT_SHALLOW TRUE
     )
     FetchContent_MakeAvailable(SDL3)
@@ -37,6 +39,63 @@ endif()
 
 if(NOT TARGET SDL3::SDL3)
     message(FATAL_ERROR "SDL3 was not found and could not be fetched")
+endif()
+
+find_package(SDL3_image CONFIG QUIET)
+if(NOT TARGET SDL3_image::SDL3_image AND EUSTRATH_FETCH_SDL3_IMAGE)
+    set(SDLIMAGE_VENDORED OFF CACHE BOOL "" FORCE)
+    set(SDLIMAGE_BACKEND_STB ON CACHE BOOL "" FORCE)
+    set(SDLIMAGE_PNG ON CACHE BOOL "" FORCE)
+    set(SDLIMAGE_JPG OFF CACHE BOOL "" FORCE)
+    set(SDLIMAGE_AVIF OFF CACHE BOOL "" FORCE)
+    set(SDLIMAGE_JXL OFF CACHE BOOL "" FORCE)
+    set(SDLIMAGE_WEBP OFF CACHE BOOL "" FORCE)
+    set(SDLIMAGE_SAMPLES OFF CACHE BOOL "" FORCE)
+    set(SDLIMAGE_TESTS OFF CACHE BOOL "" FORCE)
+    set(SDLIMAGE_INSTALL OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(
+        SDL3_image
+        GIT_REPOSITORY https://github.com/libsdl-org/SDL_image.git
+        GIT_TAG release-3.2.4
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(SDL3_image)
+endif()
+if(NOT TARGET SDL3_image::SDL3_image)
+    message(FATAL_ERROR "SDL3_image was not found and could not be fetched")
+endif()
+
+find_package(SDL3_mixer CONFIG QUIET)
+if(NOT TARGET SDL3_mixer::SDL3_mixer AND EUSTRATH_FETCH_SDL3_MIXER)
+    set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+    set(SDLMIXER_VENDORED OFF CACHE BOOL "" FORCE)
+    set(SDLMIXER_INSTALL OFF CACHE BOOL "" FORCE)
+    set(SDLMIXER_TESTS OFF CACHE BOOL "" FORCE)
+    set(SDLMIXER_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(SDLMIXER_GME OFF CACHE BOOL "" FORCE)
+    set(SDLMIXER_MOD OFF CACHE BOOL "" FORCE)
+    set(SDLMIXER_MIDI OFF CACHE BOOL "" FORCE)
+    set(SDLMIXER_OPUS OFF CACHE BOOL "" FORCE)
+    set(SDLMIXER_WAVPACK OFF CACHE BOOL "" FORCE)
+    set(SDLMIXER_MP3 ON CACHE BOOL "" FORCE)
+    set(SDLMIXER_MP3_DRMP3 ON CACHE BOOL "" FORCE)
+    set(SDLMIXER_MP3_MPG123 OFF CACHE BOOL "" FORCE)
+    set(SDLMIXER_FLAC ON CACHE BOOL "" FORCE)
+    set(SDLMIXER_FLAC_DRFLAC ON CACHE BOOL "" FORCE)
+    set(SDLMIXER_FLAC_LIBFLAC OFF CACHE BOOL "" FORCE)
+    set(SDLMIXER_VORBIS_STB ON CACHE BOOL "" FORCE)
+    set(SDLMIXER_VORBIS_VORBISFILE OFF CACHE BOOL "" FORCE)
+    set(SDLMIXER_VORBIS_TREMOR OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(
+        SDL3_mixer
+        GIT_REPOSITORY https://github.com/libsdl-org/SDL_mixer.git
+        GIT_TAG release-3.2.0
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(SDL3_mixer)
+endif()
+if(NOT TARGET SDL3_mixer::SDL3_mixer)
+    message(FATAL_ERROR "SDL3_mixer was not found and could not be fetched")
 endif()
 
 add_library(eustrath_core
@@ -55,8 +114,16 @@ else()
     target_compile_options(eustrath_core PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
-add_executable(Eustrath WIN32 native/src/main.cpp)
-target_link_libraries(Eustrath PRIVATE eustrath_core SDL3::SDL3)
+add_executable(Eustrath WIN32
+    native/src/main.cpp
+    native/src/assets.cpp
+)
+target_link_libraries(Eustrath PRIVATE
+    eustrath_core
+    SDL3::SDL3
+    SDL3_image::SDL3_image
+    SDL3_mixer::SDL3_mixer
+)
 if(MSVC)
     target_compile_options(Eustrath PRIVATE /W4 /permissive-)
 else()
