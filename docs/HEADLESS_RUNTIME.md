@@ -1016,3 +1016,15 @@ The integration also exposed and fixed a no-counter finalization assumption: whe
 The test fixture explicitly sets Tiana to allied faction 0 and Inishiard to enemy faction 1. This avoids leaving either faction unresolved for the already reconstructed `collectDestroyed → checkGameOver` pass and prevents the fixture from accidentally using the living ally Luke game-over predicate.
 
 The complete lifecycle is covered in one test, while the component leaves retain their own focused tests. GitHub Actions push run [#1407](https://github.com/metastigma-translations/Eustrath/actions/runs/47761553986) and pull_request run [#1406](https://github.com/metastigma-translations/Eustrath/actions/runs/47761545661) both passed **656 tests** and `python -m compileall -q tools tests`.
+
+
+## 2026-12-07 progress — composed finishedProvoking → Battle.showBattleScene handoff
+
+Added `HeadlessScenarioRuntime.continue_after_finished_provoking(...)` to connect the main-thread callback branch to the ordinary battle producer:
+
+- It requires the completed `ProcessProvokingReport` from the worker phase and calls the existing `finished_provoking(...)` leaf exactly once.
+- When `sys_battledisagreed` has been re-added by provoked event scripts, the native path signals `turnFinishedCondition` and returns without requiring a field grid or random rolls. No Battle is allocated.
+- Otherwise it requires an original `.fd` `FieldTypeGrid` and injected primary dice, then runs the existing `enter_battle()` and `execute_battle_show_battle_scene(...)` implementations. Primary and optional counter AttackResults/resources are composed before `Battle.showBattleAnimation` is requested.
+- The report stops at `battleSceneFinished`. The real UI/animation completion callback is not fabricated; the caller subsequently invokes the existing `finish_battle_scene()`, followed by `finish_turn_before_user_touch()`.
+
+Two new tests exercise both continuations: the no-battle disagreement signal with no random/map inputs, and the complete no-counter enterBattle → primary result/resource → animation request path. GitHub Actions push run [#1417](https://github.com/metastigma-translations/Eustrath/actions/runs/47761839297) and pull_request run [#1416](https://github.com/metastigma-translations/Eustrath/actions/runs/47761833487) both passed **658 tests** and `python -m compileall -q tools tests`.
