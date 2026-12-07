@@ -34,7 +34,7 @@ from tools.runtime_state import (
     RuntimeState,
     UnitState,
 )
-from tools.unit_movement_stats import calculate_max_hp, resolve_unit_info
+from tools.unit_movement_stats import calculate_max_energy, calculate_max_hp, resolve_unit_info
 from tools.validate_maps import FieldTypeGrid
 from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
 from tools.scenario_parser import parse_scenario
@@ -581,6 +581,103 @@ class FocusedPlayerActionCallbackTests(unittest.TestCase):
             execute_focused_command_area_attack(state, grid, {})
         self.assertEqual(tuple(state.scene_events), before)
         self.assertFalse(state.stage.turn_finished_condition_signaled)
+
+    def test_selected_player_mass_attack_runs_native_generic_result_and_finish_path(self):
+        runtime = HeadlessScenarioRuntime()
+        attacker = runtime._unit("Legnus")
+        attacker.cell_position = Position(10, 10)
+        attacker.pilot_name = "Tiana"
+        resolve_unit_info(attacker)
+
+        pilot = runtime._pilot("Tiana")
+        resolve_pilot_info(pilot)
+        pilot.unit_name = attacker.name
+        pilot.faction = 0
+        pilot.player_controlled = True
+        pilot.kill_count = 0
+        pilot.will_power = 100
+        pilot.will_power_change = 0
+        attacker.current_hp = calculate_max_hp(runtime.state, attacker.name)
+        attacker.current_energy = calculate_max_energy(runtime.state, attacker.name)
+        attacker.min_hp = 0
+
+        targets = []
+        for name, position in (
+            ("Inishiard", Position(10, 9)),
+            ("PyroKnight", Position(11, 10)),
+            ("HydroKnight", Position(10, 11)),
+        ):
+            unit = runtime._unit(name)
+            unit.cell_position = position
+            resolve_unit_info(unit)
+            unit.current_hp = calculate_max_hp(runtime.state, unit.name)
+            unit.current_energy = calculate_max_energy(runtime.state, unit.name)
+            unit.min_hp = 0
+            unit.stored_item = None
+            unit.stored_item_id = None
+            targets.append(unit)
+
+        state = runtime.state
+        state.stage.active_unit = attacker.name
+        state.stage.live_units[:] = [attacker.name, *(unit.name for unit in targets)]
+        state.stage.active_weapon = None
+        state.stage.did_attack = False
+        state.stage.turn_finished_condition_signaled = False
+        state.stage.is_game_over = False
+
+        prepare_focused_mass_attack_aim_mode(state, Position(12, 12))
+        grid = FieldTypeGrid(
+            path="<player-selected-mass-area>",
+            width=21,
+            height=21,
+            field_types=(1,) * (21 * 21),
+        )
+        rolls = {unit.name: (0, 99) for unit in targets}
+        energy_before = attacker.current_energy
+        ammo_before = attacker.ammo
+
+        report = execute_focused_command_area_attack(state, grid, rolls)
+
+        self.assertEqual(report.area_weapon_id, 4)
+        self.assertEqual(report.area_turn.producer.area_class_name, "BigBangAttackArea")
+        self.assertEqual(report.area_turn.producer.gain, 0)
+        self.assertEqual(
+            tuple(item.unit_name for item in report.area_turn.producer.targets),
+            tuple(unit.name for unit in targets),
+        )
+        self.assertEqual(len(state.stage.area_attack_results), 3)
+        self.assertEqual(state.stage.area_attack_resource_weapon, 5)
+        self.assertEqual(state.stage.area_attack_resource_unit, attacker.name)
+        self.assertEqual(report.area_turn.resources.energy_before, energy_before)
+        self.assertEqual(report.area_turn.resources.energy_after, attacker.current_energy)
+        self.assertEqual(attacker.ammo[-1], ammo_before[-1] - 1)
+        self.assertTrue(state.stage.did_attack)
+        self.assertIsNone(state.stage.attack_area)
+        self.assertTrue(state.stage.turn_finished_condition_signaled)
+        produced = next(
+            event for event in state.scene_events
+            if event.get("type") == "player_mass_attack_results_produced"
+        )
+        self.assertEqual(
+            produced["target_order"],
+            [unit.name for unit in targets],
+        )
+        self.assertEqual(
+            produced["aim_source"],
+            "MapEffectView.massAttackArea.attackArea",
+        )
+
+        document = parse_scenario("<begin 1>\n<end 1>\n", "player-mass-attack")
+        finish = HeadlessScenarioRuntime(state).finish_turn_combat_branch(document)
+        self.assertIsNotNone(finish)
+        self.assertIsNotNone(finish.area_attack_finish)
+        self.assertTrue(finish.area_attack_finish.completed)
+        self.assertEqual(
+            tuple(item.target_unit_name for item in finish.area_attack_finish.processed_targets),
+            tuple(unit.name for unit in targets),
+        )
+        self.assertFalse(state.stage.area_attack_resources_consumed)
+        self.assertEqual(state.stage.area_attack_results, [])
 
     def test_mass_attack_confirmation_executes_selected_empty_area_and_signals_turn(self):
         state = self.make_mass_attack_state()
