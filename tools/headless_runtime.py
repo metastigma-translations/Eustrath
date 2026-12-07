@@ -226,6 +226,16 @@ class EnterBattleReport:
 
 
 @dataclass(frozen=True)
+class FinishedProvokingBattleHandoffReport:
+    """One-call continuation from finishedProvoking into Battle.showBattleScene."""
+
+    finished_provoking: FinishedProvokingReport
+    battle_scene: BattleShowSceneReport | None
+    awaiting_battle_scene_finish: bool
+    turn_finished_condition_signaled: bool
+
+
+@dataclass(frozen=True)
 class FinishedProvokingReport:
     """Main-thread finishedProvoking branch after processProvoking has flushed."""
 
@@ -6406,6 +6416,60 @@ class HeadlessScenarioRuntime:
             dispatch_selector=selector,
             turn_finished_condition_signaled=stage.turn_finished_condition_signaled,
             battle_entry=battle_entry,
+        )
+
+    def continue_after_finished_provoking(
+        self,
+        process_report: ProcessProvokingReport,
+        field_grid: object,
+        *,
+        primary_hit_die_roll: int,
+        primary_critical_die_roll: int | None = None,
+        counter_hit_die_roll: int | None = None,
+        counter_critical_die_roll: int | None = None,
+    ) -> FinishedProvokingBattleHandoffReport:
+        """Connect finishedProvoking to the real ordinary Battle producer.
+
+        Native main-thread continuation:
+          * if sys_battledisagreed is present, finishedProvoking calls
+            signalTurnFinished and no Battle is created;
+          * otherwise it calls enterBattle, which creates/stores Battle, then
+            calls Battle.showBattleScene. That method builds primary and
+            optional counter AttackResults, consumes weapon resources and
+            requests showBattleAnimation.
+
+        The helper deliberately returns at the asynchronous battleSceneFinished
+        boundary. The UI/animation completion callback is still supplied by
+        the caller through finish_battle_scene(); it is never fabricated here.
+        """
+        finished = self.finished_provoking(process_report)
+        if finished.dispatch_selector == "signalTurnFinished":
+            return FinishedProvokingBattleHandoffReport(
+                finished_provoking=finished,
+                battle_scene=None,
+                awaiting_battle_scene_finish=False,
+                turn_finished_condition_signaled=finished.turn_finished_condition_signaled,
+            )
+        if finished.dispatch_selector != "enterBattle":
+            raise ValueError(
+                f"finishedProvoking selected unsupported continuation "
+                f"{finished.dispatch_selector!r}"
+            )
+        if finished.battle_entry is None or not finished.battle_entry.battle_created:
+            raise RuntimeError("finishedProvoking selected enterBattle without a Battle object")
+
+        scene = self.execute_battle_show_battle_scene(
+            field_grid,
+            primary_hit_die_roll=primary_hit_die_roll,
+            primary_critical_die_roll=primary_critical_die_roll,
+            counter_hit_die_roll=counter_hit_die_roll,
+            counter_critical_die_roll=counter_critical_die_roll,
+        )
+        return FinishedProvokingBattleHandoffReport(
+            finished_provoking=finished,
+            battle_scene=scene,
+            awaiting_battle_scene_finish=scene.awaiting_battle_scene_finish,
+            turn_finished_condition_signaled=self.state.stage.turn_finished_condition_signaled,
         )
 
     def finish_battle_scene(self) -> BattleSceneFinishReport:
