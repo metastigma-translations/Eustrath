@@ -12,7 +12,6 @@ from tools.ai_expectation import (
 )
 from tools.mobility_map import MobilityMap
 from tools.headless_runtime import NonPlayerTurnAreaAndDefensivePPReport
-from tools.combat_calculation import AttackCalculation
 from tools.headless_runtime import HeadlessScenarioRuntime
 from tools.runtime_state import Position, Region
 from tools.unit_movement_stats import resolve_unit_info
@@ -504,7 +503,7 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
             ) as strengthen_call,
             patch(
                 "tools.headless_runtime.calculate_attack_with_weapon",
-                return_value=AttackCalculation(100, 50, 0, 0, 50, 0, 0),
+                return_value=SimpleNamespace(normal_damage=100, hit_chance=50),
             ) as own_attack_call,
             patch(
                 "tools.headless_runtime.evaluate_native_ai_use_elude_and_fortify_against_unit",
