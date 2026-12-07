@@ -549,7 +549,7 @@ def execute_focused_command_heal(
             "unit": target.name,
             "hp_before": hp_before,
             "hp_after": hp_after,
-            rendered=False,
+            "rendered": False,
         })
 
     selectors.extend((
