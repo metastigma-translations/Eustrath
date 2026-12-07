@@ -477,3 +477,27 @@ At this earlier player-attack checkpoint, the remaining blockers were selected `
 - Checked all seven starting NPCs on the recovery-bundle decoded Stage01 script plus original Stage01.fd. None has an occupied cardinal neighbour. Their movement targets are still selected (PyroKnight/Defender targetRegion point (7,25); Scout-1..4 and Swordsman nearest-enemy Huben at (11,22)), but each FIFO contains only its origin and therefore no native movement is requested.
 - Extended the opt-in original encrypted Stage01.isn / original Stage01.fd integration test to assert this route result when the original archive root is available. Public CI still skips that external-data test because the archive is not present on its runner.
 - No code-path change and no weighted progress increase: the result confirms the reconstructed native route already behaves correctly for Stage01's open starting formation.
+
+
+### 2026-12-07 checkpoint — Stage01 all-enemies / Section 100 handoff
+
+- [x] Reconstruct the native `ScriptInterpreter.goStageCommand` ->
+  `GameStage.goStage:` state writes: a normal stage name sets
+  `nextScenarioName`, an `Ending` prefix sets `endingName`, and an
+  `end` prefix sets `isFinalStage = YES`. The stage runner that loads the
+  selected next scenario / ending remains external.
+- [x] Record `GameStage.addVisual:` / `GameStage.removeVisual` from
+  `#addvis` / `#subvis` as ordered external presentation requests. No image
+  resource is decoded or rendered.
+- [x] Add a synthetic integration regression for
+  `all-enemies isdestroyed -> go 100`, executing Section 100's
+  `#board`, visual requests and Stage02 transition request.
+- [x] Extend the opt-in encrypted-original Stage01 / original Stage01.fd test
+  to drive the real Section 100 after setting the native post-kill
+  collections for the remaining six enemies. This checks the five ingot
+  rewards, Tiana boarding, Luke's `#move` to (4,25), visual add/remove
+  requests, and `nextScenarioName = Stage02`.
+- Boundary: the opt-in final-section test does not simulate battle/damage or
+  prove the kills themselves; it begins at the post-kill collection state.
+  Dialogue/visual playback and Stage02 loading remain external. This is not a
+  complete Stage01 mission replay and does not increase weighted progress.

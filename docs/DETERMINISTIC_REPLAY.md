@@ -357,3 +357,27 @@ and PR [#47838830614](https://github.com/metastigma-translations/Eustrath/action
 passed **746 tests**, one expected external-archive skip and
 `python -m compileall -q tools tests`. No weighted completion increase is
 claimed for the scheduler integration regression.
+
+
+## Stage transition integration — Section 100 handoff
+
+`tests/test_headless_runtime.py` adds command-state regressions for native
+`#gostage` prefix handling and `#addvis/#subvis` presentation requests.
+A synthetic destruction fixture exercises
+`all-enemies isdestroyed -> go 100`, then runs section 100's reward-free
+subset through Tiana boarding, visual request/removal and
+`nextScenarioName = Stage02`.
+
+The opt-in test
+`test_external_stage01_original_isn_and_map_drive_starting_unit_mobility`
+now continues against the original encrypted `Stage01.isn` and original
+`Stage01.fd`. After the earlier opening/timer checks, it establishes the
+post-kill state for the remaining NPCs without simulating combat, then lets the
+real original section 100 execute the five ingots, `#board`, Luke's map
+move, `#addvis/#subvis`, and `#gostage Stage02`.
+
+These are ordinary runtime integration tests, not byte-identical
+`DeterministicReplayRecorder` sessions. No combat sequence, dialogue/image
+rendering, next-stage loading, or full mission outcome is claimed. Public CI
+skips the encrypted-original case unless the original archive root is
+configured.

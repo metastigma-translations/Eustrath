@@ -91,6 +91,7 @@ These are explicit engineering estimates, not measured percentages emitted by th
 - Latest added regression: a non-player Pilot fixture now exercises the non-event generic active-turn area caller, confirms `savePlayerPilot:` precedes the area-screen request, and runs target fan-out through the shared post-signal `finishAreaAttack` consumer. Its code commit is `3455c698ec16fc2e8b40dd3b57fe11e0dd986fc3`.
 - Implemented headless scope includes native event collection/dispatch, movement/pathfinding, Unit/Pilot transitions, ordinary Optimus scripted `#attack` weapons 0–4, generic scripted event-area `#attack` IDs 1–6, active-turn area attack IDs 0–6, common area-result finalization, turn scheduler/start/finish prefixes, the initial non-player PP activation prefix, and the full isolated `Map.repairByAI:` operation (target selection, conditional backpointer movement and `GameStage.repairUnit:` effects). Exact evidence and boundaries are in [HEADLESS_RUNTIME.md](HEADLESS_RUNTIME.md).
 - **`runNonPlayerTurn` + battle/turn lifecycle:** `HeadlessScenarioRuntime.execute_non_player_turn_area_then_defensive_pp_fallback(...)` composes the recovered AI decisions through `maybeDoBattle`. The single-target deterministic replay calls the native `evaluate_native_map_battle_expectation(...)` scorer rather than injecting a selected-target report. The per-Unit scorer now rejects an enemy when the active Unit's own weapon selector returns a negative index (Thumb 0x9e28 -> 0x9e9e); an enemy counter weapon alone is not sufficient. A targetless NPC then executes the existing `Map.moveAsMovePattern:` selector/router and reaches the nil-opponent `maybeDoBattle` arm, which synchronously signals `turnFinishedCondition`. A new five-step deterministic replay covers that fallback through finishTurn presentation. The selected-target replay continues through `process_provoking`, `continue_after_finished_provoking`, the real primary Battle/result/resource leaves, `finish_battle_scene`, `finish_turn_before_user_touch`, user-touch signaling and `finish_turn_presentation`. The NPC caller still deliberately sets `GameStage.opponentWeapon=-1` after defensive-risk scoring; the incoming weapon estimate is not a Battle counter slot. `processProvoking` and `finishedProvoking` are stepped explicitly in headless mode, not scheduled on real worker/main threads. The player ordinary-attack callback chain and player BattleSetup counter selector also run headlessly through Battle-scene completion by explicitly stepping callback handoffs. The scheduler now connects `findNextActiveUnit` -> Unit timing -> `GameStage.timeElapsed` -> synchronous timer-event flush; `#when $time(N) timeelapsed` targets are dispatched before the next active Unit is returned. A local 12-cycle Stage01 check against the recovery-bundle decoded script / original field map dispatched source-line-93 `go 7` at stageTime 109.8901 on cycle 8. This was not an encrypted `.isn` run: three player turns were externally finished. All seven NPCs had no attackable Battle target and entered their configured MovePattern target-selection / approach-routing paths. Those policies still selected movement targets (nearest enemy or targetRegion, depending on each Unit); the approach router chose each actor's current cell, so no movement was requested. The dialogue/UI content of section 7 was not rendered. Actual app-process Objective-C execution, real worker/main-thread scheduling, rendered UI/animation/audio and blocking waits remain unimplemented. Player generic MassAttack IDs1–6 and Arch Thunder ID0 now both run through final result presentation in deterministic headless mode. The ID0 path reads `GameStage.fieldScreen.focusCell`; `GameStage` has no separate `focusCell` ivar. A complete early-mission win/lose replay is still unimplemented.
+- **Stage01 ending handoff:** `all-enemies isdestroyed -> go 100` now has a synthetic integration test through rewards, Tiana boarding, visual request/removal and `GameStage.goStage:Stage02`. The opt-in encrypted-original Stage01 test also supplies the native post-kill collection state for the remaining NPCs and executes the original section 100 (including Luke's map move) against the original map. This does not simulate the battles that caused those kills, play dialogue/art, or load Stage02. `#gostage` mirrors the native `Ending` / `end` / ordinary-name state writes, but actual stage loading remains external.
 - Other explicit limitations: Hecatomb area ID7 has no native shape; UI/animation/audio and blocking waits are not executed; broader victory/defeat rules and a complete playable mission remain outstanding.
 
 **Weighted project progress:** **37.2% overall (37% rounded)** — Stage 0 **86%**, Stage 1 **75%**, Stage 2 **63.60%**, Stage 3 **0%**, Stage 4 **0%**. Stage weights and calculation remain in the table above. This percentage is not the Stage 2 checklist ratio.
@@ -881,3 +882,31 @@ original Stage01.fd and did not read encrypted Stage01.isn.
 
 No functional progress percentage change: the routing leaf was already
 implemented, and this result confirms the current no-move behavior is native.
+
+
+## 2026-12-07 — Stage01 all-enemies / Section 100 handoff
+
+Added `#gostage`, `#addvis`, and `#subvis` to the verified command
+executor. `GameStage.goStage:` is mirrored as three distinct writes:
+ordinary stage name -> `nextScenarioName`, `Ending...` -> `endingName`,
+and `end...` -> `isFinalStage = YES`. The outer stage loader is not
+simulated. Visual commands append requests and do not render.
+
+Added regressions for all three `gostage` cases and the presentation requests,
+plus a synthetic `all-enemies isdestroyed -> section 100 -> Stage02` test.
+Extended the opt-in encrypted-original Stage01 test to dispatch the actual
+section 100 after establishing the native post-kill collections for its
+remaining starting enemies. The original Stage01 script then applies the
+five ingot rewards, boards Tiana on Huben Draknir, requests the Luke/Tiana
+visual, applies the native map move to (4,25), and stores
+`nextScenarioName = Stage02`.
+
+The final-section check does **not** simulate the attacks or damage that kill
+the enemies; it supplies the post-kill `destroyedUnits` / `liveUnits` /
+`Map.unitList` state. It is an opt-in original-data handoff check, not a full
+mission replay. Dialogue and visual resources are not rendered, and Stage02
+is not loaded.
+
+Weighted progress remains **37.2% overall / Stage 2 63.60%**. This connects
+the final Stage01 scenario handoff at the state/command level but does not
+meet the complete early-mission win/lose exit condition.

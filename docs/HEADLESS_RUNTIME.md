@@ -1353,3 +1353,70 @@ decrypting the original `Stage01.isn` and loading the original `Stage01.fd`.
 This optional test is skipped on public CI when the archive is unavailable;
 the local diagnostic above used the decoded recovery-bundle `Stage01.txt`,
 not the encrypted `.isn`.
+
+
+## Stage transition and scene-visual commands — 2026-12-07
+
+### `#gostage NAME`
+
+The original `ScriptInterpreter.goStageCommand` reads one stage-name token
+and sends `GameStage.goStage:`. The ARMv7 method applies exact, case-sensitive
+prefix checks in this order:
+
+- `Ending...` stores the supplied value in `GameStage.endingName`.
+- `end...` sets `GameStage.isFinalStage = YES` and does not set a next-stage
+  name.
+- Any other name stores it in `GameStage.nextScenarioName`.
+
+The headless `_apply_go_stage()` mirrors those three state writes and records
+a `stage_transition_requested` event. It deliberately does not load or parse
+the next `.isn`, run its section 1, or infer any resource/save carry-over.
+Scenario loading belongs to the outer stage runner. `isFinalStage` remains
+separate from `isStageOver`; the latter checks `endingName`,
+`nextScenarioName`, `isGameOver`, and `isGameStopped`.
+
+### `#addvis NAME` / `#subvis`
+
+The verified command handlers call `GameStage.addVisual:` and
+`GameStage.removeVisual`. The headless runtime records ordered
+`scene_visual_add_requested` / `scene_visual_remove_requested` entries.
+The asset is not loaded, composited, or rendered; these commands remain
+partial presentation operations.
+
+### Stage01 Section 100 bridge
+
+The original encrypted Stage01 scenario's section 1 registers
+`#when $unit(all-enemies) isdestroyed, go 100`. The native destroyed-event
+collector tests `all-enemies` against the post-destruction `liveUnits`
+collection. After the last enemy leaves `liveUnits`, `flushSceneEvents`
+dispatches section 100. Its non-`rhilt_destroyed` branch executes:
+
+1. `#earn` the five Elemental Ingots;
+2. `#board $unit(Huben Draknir) $pilot(Tiana)`;
+3. request `Scene_Luke_Meet_Tia.png` through `#addvis`;
+4. request visual removal through `#subvis`;
+5. call `#gostage Stage02`.
+
+The alternate `rhilt_destroyed` branch requests `Scene_Tia_Knocked_Out.png`
+and `#gostage Stage03`. Both route outcomes now have command/state support,
+but the visual/dialogue playback and actual next-stage loading remain outside
+the headless runtime.
+
+Coverage added:
+
+- `StageTransitionCommandTests` checks the regular Stage02 name, the
+  `Ending` prefix, the special `end` prefix, visual request ordering, and a
+  synthetic `all-enemies` destruction -> section 100 -> Stage02 transition.
+- The opt-in `test_external_stage01_original_isn_and_map_drive_starting_unit_mobility`
+  now continues after its earlier startup/timer assertions. It first kills
+  Scout-1 and exercises the real section-2 callback, then supplies only the
+  native post-kill collection state for the remaining six NPCs (removing them
+  from `liveUnits` and `Map.unitList`; it does not simulate their attacks or
+  damage). The original encrypted Stage01 `.isn` is then used to dispatch
+  section 100, including rewards, Tiana boarding, Luke's map move, visual
+  requests and the Stage02 transition request.
+
+That opt-in test requires `EUSTRATH_ORIGINAL_ARCHIVE_ROOT` to contain the
+original `Stage01.isn` and `Stage01.fd`. A successful section-100 dispatch
+would establish the post-kill scenario handoff only; it is not a full combat
+or mission replay, and the next-stage file is not loaded.
