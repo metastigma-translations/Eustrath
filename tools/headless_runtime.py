@@ -22,8 +22,8 @@ try:
         evaluate_native_map_battle_expectation,
     )
     from tools.ai_move_pattern import (
-        NativeAIMovePatternSelection,
-        select_native_ai_move_pattern_target,
+        NativeAIMovePatternSelection, NativeAIMovePatternRoute,
+        select_native_ai_move_pattern_target, route_native_ai_move_pattern,
     )
     from tools.ai_repair import (
         AIRepairExecution, AIRepairSelection, GameStageRepairApplication,
@@ -82,8 +82,8 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
         evaluate_native_map_battle_expectation,
     )
     from ai_move_pattern import (
-        NativeAIMovePatternSelection,
-        select_native_ai_move_pattern_target,
+        NativeAIMovePatternSelection, NativeAIMovePatternRoute,
+        select_native_ai_move_pattern_target, route_native_ai_move_pattern,
     )
     from ai_repair import (
         AIRepairExecution, AIRepairSelection, GameStageRepairApplication,
@@ -613,6 +613,7 @@ class NonPlayerTurnPostPPActionReport:
     attack_panel_requested: bool
     move_as_move_pattern_requested: bool
     movement_pattern_selection: NativeAIMovePatternSelection | None
+    movement_pattern_route: NativeAIMovePatternRoute | None
     maybe_do_battle_requested: bool
     provoking_background_requested: bool
     wait_argument_u32: int | None
@@ -4976,6 +4977,8 @@ class HeadlessScenarioRuntime:
             })
 
         movement_pattern_selection: NativeAIMovePatternSelection | None = None
+        movement_pattern_route: NativeAIMovePatternRoute | None = None
+        move_unit_to_cell_called = False
         if pattern_move_requested:
             resolved_field_grid = field_grid
             if (
@@ -5014,9 +5017,109 @@ class HeadlessScenarioRuntime:
                     ),
                     "selection_score": movement_pattern_selection.selection_score,
                     "ai_mobility_plus_10000": True,
-                    "approach_routing_simulated": False,
+                    "approach_routing_simulated": True,
                     "move_unit_to_cell_called": False,
                 })
+
+                movement_pattern_route = route_native_ai_move_pattern(
+                    self.state,
+                    movement_pattern_selection,
+                )
+                approach = movement_pattern_route.selected_approach_position
+                resolved = movement_pattern_route.resolved_destination
+                self.state.scene_events.append({
+                    "type": "map_move_pattern_approach_selected",
+                    "method": "Map.moveAsMovePattern:",
+                    "unit": active_name,
+                    "target": {
+                        "x": movement_pattern_route.target_position.x,
+                        "y": movement_pattern_route.target_position.y,
+                    },
+                    "approach_position": (
+                        None if approach is None else {"x": approach.x, "y": approach.y}
+                    ),
+                    "resolved_destination": (
+                        None if resolved is None else {"x": resolved.x, "y": resolved.y}
+                    ),
+                    "queue_positions": [
+                        {"x": point.x, "y": point.y}
+                        for point in movement_pattern_route.queue_positions
+                    ],
+                    "route_backpointers": True,
+                })
+
+                requested = movement_pattern_route.move_unit_requested_position
+                if requested is not None:
+                    # MoveAsMovePattern's caller owns the wait/focus transition;
+                    # Map.moveUnit:toCell: resolves the enemy-safe landing cell.
+                    stage.did_move = True
+                    wait_argument = 0x33333333
+                    self.state.scene_events.append({
+                        "type": "native_wait_requested",
+                        "method": "_DLWaitTime",
+                        "raw_argument_u32": wait_argument,
+                        "duration_seconds_decoded": None,
+                        "source": "Map.moveAsMovePattern:",
+                    })
+                    self.state.scene_events.append({
+                        "type": "map_focus_hidden_requested",
+                        "method": "Map.hideFocus",
+                        "unit": active_name,
+                        "visual_focus_simulated": False,
+                        "source": "Map.moveAsMovePattern:",
+                    })
+                    self.state.scene_events.append({
+                        "type": "map_move_unit_to_cell_requested",
+                        "method": "Map.moveUnit:toCell:",
+                        "unit": active_name,
+                        "requested_position": {"x": requested.x, "y": requested.y},
+                        "destination": (
+                            None if resolved is None else {"x": resolved.x, "y": resolved.y}
+                        ),
+                        "path_source": "Map.moveAsMovePattern: target-rooted scratchPad",
+                        "visual_animation_simulated": False,
+                    })
+                    move_unit_to_cell_called = True
+                    applied = self.apply_resolved_movement_path(
+                        active_name,
+                        list(movement_pattern_route.movement_waypoints),
+                    )
+                    movement_waypoints = tuple(applied)
+                    logical_movement_applied = (
+                        resolved is not None and active.cell_position == resolved
+                    )
+                    self.state.scene_events.append({
+                        "type": "map_move_unit_to_cell_completed",
+                        "method": "Map.moveUnit:toCell:",
+                        "unit": active_name,
+                        "logical_destination": (
+                            None if active.cell_position is None else {
+                                "x": active.cell_position.x, "y": active.cell_position.y
+                            }
+                        ),
+                        "logical_movement_applied": logical_movement_applied,
+                        "visual_animation_simulated": False,
+                    })
+                    self.state.scene_events.append({
+                        "type": "native_map_move_pattern_post_move_requested",
+                        "method": "Map.moveAsMovePattern: post-move selector",
+                        "unit": active_name,
+                        "native_followup_argument": 2,
+                        "visual_state_simulated": False,
+                    })
+                else:
+                    self.state.scene_events.append({
+                        "type": "map_move_pattern_no_move_required",
+                        "method": "Map.moveAsMovePattern:",
+                        "unit": active_name,
+                        "selected_approach_position": (
+                            None if approach is None else {"x": approach.x, "y": approach.y}
+                        ),
+                        "reason": (
+                            "no target/approach position"
+                            if approach is None else "approach point equals current Unit position"
+                        ),
+                    })
 
         # GameStage.maybeDoBattle first asks the map UI controller to end the
         # user's turn; it then branches on its stored opponentUnit ivar.
@@ -5083,6 +5186,7 @@ class HeadlessScenarioRuntime:
             attack_panel_requested=panel_requested,
             move_as_move_pattern_requested=pattern_move_requested,
             movement_pattern_selection=movement_pattern_selection,
+            movement_pattern_route=movement_pattern_route,
             maybe_do_battle_requested=True,
             provoking_background_requested=provoking_background_requested,
             wait_argument_u32=wait_argument,
