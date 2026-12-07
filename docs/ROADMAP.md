@@ -334,3 +334,11 @@ The Stage 2 functional work-area scores are now **100%, 90%, 96%, 81%, 31%, 0%**
 The increases are tied to integrated behavior, not test volume: Unit/Pilot transitions +1 point for player repair / selected PP execution; map/mobility +1 point for player move reachability and logical route application; Combat/AI/full-turn +4 points for the ordinary player attack from focused command through BattleSetup, psychic temporary PP, delayed GameStage handoffs, Battle result/resource handling and battle-scene finish signaling. The deterministic end-to-end regression reaches `finish_battle_scene`; it does not claim the player's later full `finishTurn`/touch/result presentation or full mission completion. The complete early-mission integration work area remains 0%.
 
 Current remaining player-command blockers: selected `effectView.massAttackArea` confirmation, Arch Thunder focus-cell transfer, player's later turn-result presentation, OpenMap/menu internals and actual app-process/thread/UI integration. Latest CI at the time of this re-score: [#47804988712](https://github.com/metastigma-translations/Eustrath/actions/runs/47804988712), **715 tests passed, 1 expected external-archive skip**, plus Python compileall.
+
+
+### 2026-12-07 checkpoint — direct UnitMenu finish-turn callback
+
+- Verified `FocusedMapUiController.commandFinishTurn` at Thumb `0x46088`: play sound `0x16`, call `FieldMapScreen.endUserTurn`, then `GameStage.signalTurnFinished`.
+- Added `execute_focused_command_finish_turn(...)` and two regressions for the native selector order and duplicate-signal rejection.
+- This direct wait/finish button callback only signals the condition. It is not the subsequent `GameStage.finishTurn` accounting/touch/result-presentation continuation. No weighted-progress increase is claimed; overall remains 36.8%, Stage 2 remains 62.6%.
+- CI: push run [#47808275586](https://github.com/metastigma-translations/Eustrath/actions/runs/47808275586) succeeded.
