@@ -800,7 +800,7 @@ int runApplication(const Options& options) {
     bool fullscreen = false;
     std::string menuStatus;
     std::optional<GameSession> session;
-    music.switchTheme("Title");
+    music.stop();
 
     const auto toggleFullscreen = [&]() {
         fullscreen = !fullscreen;
@@ -1045,7 +1045,11 @@ int runApplication(const Options& options) {
             }
         }
 
-        music.switchTheme(screen == Screen::Gameplay ? "Stage01" : "Title");
+        if (session && (screen == Screen::Opening || screen == Screen::Gameplay)) {
+            music.playBgmName(session->stage.bgm);
+        } else {
+            music.stop();
+        }
 
         if (screen == Screen::Gameplay && session) {
             int width = 0;
