@@ -1100,7 +1100,7 @@ def _make_focused_mass_attack_area(
     if selection.weapon_index < 0:
         raise ValueError(f"active Unit {active_name!r} has no native area weapon")
     if selection.area_weapon_id == 0:
-        raise ValueError("Arch Thunder uses its separate focus-pointer / GameStage.focusCell path")
+        raise ValueError("Arch Thunder uses its separate FieldMapScreen.focusCell path")
     shape = resolve_mass_attack_area_shape(selection.area_weapon_id)
     if not 1 <= selection.area_weapon_id <= 6:
         raise ValueError(
@@ -1126,8 +1126,9 @@ def prepare_focused_mass_attack_aim_mode(
 ) -> PlayerMassAttackAimModeReport:
     """Mirror setMassAttackAimMode after entering FocusedMapUiStateMassAttackAim.
 
-    MapUiController.focusCell is explicit input. It is intentionally not
-    borrowed from GameStage.focusCell, which belongs to Arch Thunder.
+    MapUiController.focusCell is explicit input derived from the screen-owned
+    FieldMapScreen.focusCell. Arch Thunder reads that same screen-owned focus
+    through GameStage.fieldScreen; there is no GameStage.focusCell property.
     """
     if not isinstance(state, RuntimeState):
         raise ValueError("state must be a RuntimeState")
