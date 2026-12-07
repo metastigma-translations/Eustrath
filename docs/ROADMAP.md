@@ -297,3 +297,12 @@ GitHub Actions push run [#47777843891](https://github.com/metastigma-translation
 - `FocusedMapUiController.beginUserTurn` selects `FocusedMapUiStateDefault` for a known focused controller. Its `tappedCell:` forwards to the current state; `FocusedMapUiStateDefault.tappedCell:withController:` sends `showDefaultMenu` then `updateBasicInfoPanels`.
 - Added a separately gated headless trace requiring the concrete controller and current-state classes to be supplied. The OpenMap UI path is not inferred or run. The two UI methods remain requests; menu internals, input CGPoint resolution and player commands remain outstanding.
 - Local full suite with original Stage01 source root: 699 tests passed, zero skipped; compileall passed. Weighted project completion remains 36.3% overall / Stage 2 61.3%; the 27% Combat/AI/full-turn sub-estimate is unchanged.
+
+
+### 2026-12-07 checkpoint — Focused map tap Unit selection
+
+- Resolved `FieldMapScreen.focusCell` from `GameStage.activeUnit.cellPosition` through the repeated native focus callback.
+- Followed `FocusedMapUiStateDefault.tappedCell:withController:` into `showDefaultMenu`, `MapUiController.selectFocusedUnit`, `FieldMapScreen.focusedUnit` and `Map.unitAtCell:`. First matching Unit in `Map.unitList` order determines the branch.
+- Active Unit (or nil) selects activeUnit, requests sound 0x21, and enters `FocusedMapUiStateUnitMenu`, whose begin callback requests action-area, basic Unit menu and menu update. A different first occupant enters `FocusedMapUiStateUnitInfo` and requests action-area, field-menu disable and cancel-button setup.
+- The map tap handler for UnitMenu is empty; button callbacks and actual player actions remain separate. OpenMap path and menu rendering are not implemented.
+- Local full suite with original Stage01 source root: 702 passed, zero skipped; compileall passed. Weighted progress remains 36.3% overall / Stage 2 61.3%; Combat/AI/full-turn remains 27%.
