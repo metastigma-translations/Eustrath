@@ -926,7 +926,9 @@ def run_npc_targetless_move_pattern_replay() -> tuple[str, RuntimeState]:
     stage.map_units[:] = [attacker.name, opponent.name]
     stage.is_resuming = False
     stage.active_weapon = None
-    stage.opponent_unit = None
+    # Simulate the stale opponentUnit left by a previous Battle; native
+    # runNonPlayerTurn must clear it before discovering there is no target.
+    stage.opponent_unit = opponent.name
     stage.opponent_weapon = -1
     stage.did_attack = False
     stage.did_move = False
@@ -950,6 +952,7 @@ def run_npc_targetless_move_pattern_replay() -> tuple[str, RuntimeState]:
             "scenario": "NPC targetless MovePattern fallback",
             "fixture": "synthetic 30x30 plain map, two faction-separated Units",
             "target_selection": "real native Map.battleExpectation:; active Unit has no in-range own weapon",
+            "stale_previous_turn_opponent": opponent.name,
             "move_pattern": "4 / targetRegion",
             "random_policy": "no random PP rolls; full-force value fixed at zero",
         },
@@ -1018,6 +1021,7 @@ def run_npc_targetless_move_pattern_replay() -> tuple[str, RuntimeState]:
             "maybe_do_battle": post.maybe_do_battle_requested,
             "turn_finished": stage.turn_finished_condition_signaled,
             "stage_opponent": stage.opponent_unit,
+            "stale_opponent_cleared": stage.opponent_unit is None,
         }
 
     recorder.record_step(
@@ -1314,7 +1318,16 @@ class DeterministicReplayTests(unittest.TestCase):
         self.assertEqual(result["movement_waypoints"], [])
         self.assertTrue(result["maybe_do_battle"])
         self.assertTrue(result["turn_finished"])
+        self.assertTrue(result["stale_opponent_cleared"])
         self.assertIsNone(result["stage_opponent"])
+        reset = next(
+            event for event in records[2]["events"]
+            if dict(event["$mapping"]).get("type")
+            == "native_non_player_turn_opponent_cleared"
+        )
+        reset_values = dict(reset["$mapping"])
+        self.assertEqual(reset_values["previous_opponent"], "Inishiard")
+        self.assertIsNone(reset_values["opponent_unit"])
         self.assertTrue(all(record["error"] is None for record in records[1:]))
         self.assertTrue(all(record["events"] for record in records[1:]))
 
