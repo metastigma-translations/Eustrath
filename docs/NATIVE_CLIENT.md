@@ -4,17 +4,17 @@ The repository contains a native C++17 desktop executable named Eustrath. Python
 
 ## Build
 
-CMake 3.21+ and a C++17 compiler are required. When compatible packages are not already installed, CMake fetches pinned SDL3 3.4.0 and SDL3_image 3.2.4. Windows uses the system Media Foundation AAC decoder. Linux requires FFmpeg development packages (`libavformat`, `libavcodec`, `libavutil`, `libswresample`) for AAC-in-M4A decoding.
+CMake 3.21+ and a C++17 compiler are required. When compatible packages are not already installed, CMake fetches pinned SDL3 3.4.0 and SDL3_image 3.2.4. Windows uses the system Media Foundation AAC decoder and statically links the MSVC runtime (`/MT`), so the packaged executable does not require the separate Visual C++ Redistributable DLLs. Linux requires FFmpeg development packages (`libavformat`, `libavcodec`, `libavutil`, `libswresample`) for AAC-in-M4A decoding.
 
     cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
     cmake --build build --config Release
     ctest --test-dir build -C Release --output-on-failure
 
-The PR CI builds Windows x64 and Linux x64. The preceding verified desktop build passed CMake Configure, Build, CTest, Install, Archive and Upload on both platforms. The title-menu changes are being validated on the current PR head.
+The PR CI builds Windows x64 and Linux x64. CTest runs both the core tests and `Eustrath --startup-smoke-test`; the latter creates a hidden SDL window, exercises the renderer fallback, loads optional menu/text resources, and initializes/shuts down audio. Linux runs this test with SDL dummy video/audio drivers. This catches application startup regressions that a core-only test cannot detect.
 
 ## Run
 
-The application can start without command-line arguments. Keep the original encrypted scenario and matching field map next to the executable:
+The application can start without command-line arguments. Run `Eustrath.exe --startup-smoke-test` to execute the noninteractive startup check. Keep the original encrypted scenario and matching field map next to the executable:
 
     Eustrath/
     ├── Eustrath.exe
@@ -63,7 +63,7 @@ Background music follows the original Mach-O resource lookup: the scenario heade
 
 ## Verification and limits
 
-The native CTest executable covers the DES known-answer vector, the unchanged short tail, field-code/cost lookup, rectangular map validation, annotated section markers, synthetic Stage01 setup, mobility scores, occupied-cell cost 36 and backpointer route order.
+The native CTest suite covers the DES known-answer vector, the unchanged short tail, field-code/cost lookup, rectangular map validation, annotated section markers, synthetic Stage01 setup, mobility scores, occupied-cell cost 36, backpointer route order, and a real SDL application startup smoke test.
 
 This is not yet a playable mission. The native client still lacks the complete findNextActiveUnit turn scheduler, end-turn/NPC phase, subsequent scenario sections, player attacks and abilities, full combat/UI animation, dialogue beyond the opening story, save/load, original unit sprites, soundtrack assets and stage transitions. Android and complete mission integration remain future work.
 

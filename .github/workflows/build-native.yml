@@ -47,25 +47,14 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --parallel
 
-      - name: Test native core
+      - name: Test native core and application startup
         run: ctest --test-dir build -C Release --output-on-failure
 
       - name: Install package
         run: cmake --install build --config Release --prefix package
 
-      - name: Archive Windows build
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: Compress-Archive -Path package\* -DestinationPath Eustrath-windows-x64.zip
-
-      - name: Archive Linux build
-        if: runner.os == 'Linux'
-        run: tar -czf Eustrath-linux-x64.tar.gz -C package .
-
       - uses: actions/upload-artifact@v4
         with:
           name: Eustrath-${{ matrix.platform }}
-          path: |
-            Eustrath-windows-x64.zip
-            Eustrath-linux-x64.tar.gz
+          path: package/
           if-no-files-found: error

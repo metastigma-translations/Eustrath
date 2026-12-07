@@ -1,4 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
+cmake_policy(SET CMP0091 NEW)
 
 project(Eustrath VERSION 0.1.0 LANGUAGES C CXX)
 
@@ -8,6 +9,11 @@ include(CTest)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+
+# Ship a self-contained Windows executable without requiring the MSVC runtime DLLs.
+if(MSVC)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
 
 option(EUSTRATH_FETCH_SDL3 "Fetch SDL3 when no SDL3 package is installed" ON)
 option(EUSTRATH_FETCH_SDL3_IMAGE "Fetch SDL3_image when no package is installed" ON)
@@ -128,5 +134,10 @@ add_executable(eustrath_core_tests native/tests/core_tests.cpp)
 target_link_libraries(eustrath_core_tests PRIVATE eustrath_core)
 
 add_test(NAME eustrath_core COMMAND eustrath_core_tests)
+add_test(NAME eustrath_startup COMMAND Eustrath --startup-smoke-test)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set_tests_properties(eustrath_startup PROPERTIES
+        ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
+endif()
 
 install(TARGETS Eustrath RUNTIME DESTINATION .)
