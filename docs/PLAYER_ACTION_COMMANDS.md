@@ -40,12 +40,14 @@ The current branch now has headless adapters in `tools/player_action_callbacks.p
 1. **Move callback:** connect the controller's focus cell to the existing native mobility-map builder; check the target through cell mobility; apply the decoded backpointer path; then set `did_move` and record the UI/audio requests in native order. Add both reachable and unreachable-cell tests.
 2. **Repair callback:** wrap the existing repair leaf with the recovered player callback order, then signal `turnFinishedCondition`. Test HP/XP/Will/PP effects and signal ordering.
 3. **Ability callback:** represent panel opening separately from its selection callback; connect the selected index to `activate_pilot_pp`; preserve PP 7 / PP 11 special cases and UI resume requests.
-4. **Attack panel:** recover the panel's confirmation selector and its handoff into `enterBattle` / `Battle.showBattleScene`; do not set `didAttack` at the panel-open boundary.
+4. **Attack panel:** recover `BattleSetupController` weapon selection and confirmation, preserve the counter-psychic temporary PP chain and delayed `maybeDoBattle` handoff, then enter the already reconstructed `processProvoking` / `finishedProvoking` / `Battle.showBattleScene` path. The ordinary attack path is now connected and integration-tested through the battle-scene finish callback.
 5. **Area attack:** first resolve the player-selected `massAttackArea` and Arch Thunder focus-cell handoff; only then connect the confirmation callback to the already implemented area-result core.
 
 ## Current boundary
 
-This document records the reverse-engineered callbacks and the current adapters. Move and repair now execute their supported logical state transitions; attack stops at the panel request; ability-panel opening and PP activation are separate callbacks; area attack stops after entering aim mode. Do not mark the remaining command paths complete from a UI event request alone. The six regression tests in `tests/test_player_action_callbacks.py` cover reachable/unreachable movement, repair/signal ordering, attack-panel separation, PP-panel/application separation and both aim states. Attack-panel confirmation and selected area confirmation still need dedicated state-changing adapters and tests.
+This document records the reverse-engineered callbacks and the current adapters. Move and repair execute their supported logical state transitions; the ordinary attack path now continues from panel setup through weapon selection, counter-psychic PP evaluation, delayed `engageBattle`, `maybeDoBattle`, the `processProvoking` / `finishedProvoking` handoff and `Battle.showBattleScene`. The async worker/main-thread callbacks are stepped explicitly by the headless host; no OS thread, UI animation or blocking wait is simulated. Ability-panel opening and PP activation remain separate callbacks; area attack stops after entering aim mode. Selected player area confirmation, Arch Thunder focus transfer and full `finishTurn` result presentation remain outstanding.
+
+The expanded `tests/test_player_action_callbacks.py` covers movement reachability, repair/signal ordering, attack-panel separation, PP-panel/application separation, both aim states, BattleSetup weapon choice, temporary battle PP delay, `engageBattle` / `maybeDoBattle` order, and one controlled end-to-end ordinary attack through `finish_battle_scene`. The end-to-end fixture injects deterministic weapon-selection outcomes; native weapon scoring and availability have their own tests.
 
 The existing project status remains **36.3% overall** (Stage 2: **61.3%**). This research note does not by itself change the weighted completion estimate.
 
@@ -53,3 +55,19 @@ The existing project status remains **36.3% overall** (Stage 2: **61.3%**). This
 ## Adapter validation — 2026-12-07
 
 The new player-action callback module and tests are on the PR branch. GitHub Actions run [#47801796923](https://github.com/metastigma-translations/Eustrath/actions/runs/47801796923) passed **708 tests** with one expected opt-in source-archive skip; the Python compile step passed. The source-backed Stage01 regression was not run on the public CI runner because the original archive is retained outside Git and unavailable there.
+
+
+## Ordinary player attack continuation — 2026-12-07
+
+The confirmed manual path after `commandAttack` is:
+
+1. `FieldMapScreen.showAttackPanel:0` calls `BattleSetupController.beginWithStage:attacker:` with attackerType 0.
+2. `BattleSetupController.selectWeapons` asks the active Unit for `weaponForAttackAgainst:hasMoved:isCounter:usability:` using the current `didMove` state, stores `activeWeapon`, then asks the opponent for a counter weapon with moved=NO / counter=YES and stores `opponentWeapon`. A missing counter weapon is represented by -1.
+3. `selectWeapon:` accepts only an index whose `weaponUsable` byte is set; it updates the active weapon and status view. The adapter recomputes the native availability gate and excludes area weapons from this ordinary attack panel.
+4. `commandEngage` plays sound 0x20, invokes `updateAiPsychic`, and schedules `engageBattle` after the float delay returned by that method. `updateAiPsychic` first calls `Pilot.cancelTempActPPs`, then `Unit.aiUsePsychicsOnCounterAgainstUnit:opponentWeapon:withWeapon:` (Veto; Elude/Fortify; then Aim/Strengthen when the selected ally weapon is nonnegative). These selectors leave selected temporary PP flags active for the battle cleanup path; they do not call `Pilot.activatePP:` or immediately charge Will. If `Pilot.battlePPActive` finds any active PP index 0..4, the controller disables interaction, refreshes the battle status, calls `notifyBattleAbilityUsed` and delays `engageBattle` by 1.0 seconds; otherwise the delay is 0.
+5. `engageBattle` calls `finishBattleSetup` and schedules `GameStage.maybeDoBattle` after 0.2 seconds. `maybeDoBattle` calls `endUserTurn`; with an opponent it sets `didAttack = NO`, removes `sys_battledisagreed`, and schedules `processProvoking` on a background worker.
+6. Existing runtime methods `process_provoking`, `finished_provoking` and `enter_battle` implement the next handoff: collect/flush provoked-with events, then enter an ordinary non-event Battle when the disagreement flag is absent. `continue_after_finished_provoking` connects this to the existing `Battle.showBattleScene` result/resource producer.
+
+New adapter functions in `tools/player_action_callbacks.py`: `prepare_focused_player_battle_setup`, `select_focused_battle_weapon`, `execute_battle_setup_command_engage`, `execute_battle_setup_engage_battle` and `execute_player_maybe_do_battle`. They preserve the delayed callback boundaries rather than running them inline. The integration test explicitly pumps the worker/main-thread callback entry points and ends at `finish_battle_scene`; the later `finishTurn` / turn-result presentation flow remains a separate continuation.
+
+The native `aiUseEludeAndFortifyAgainstUnit:opponentWeapon:` first returns when neither PP1 nor PP3 is learned, before dereferencing `opponentWeapon`. The Python helper now mirrors this order, so a missing counter weapon (-1) is harmless for that no-learned-PP branch; when either PP is learned, a negative counter weapon still fails closed.
