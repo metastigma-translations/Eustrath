@@ -575,6 +575,7 @@ class FocusedPlayerActionCallbackTests(unittest.TestCase):
             player_controlled=True,
             faction=0,
             level=10,
+            experience=0,
             will_power=100,
             will_power_change=0,
             pp_levels=(0,) * 15,
