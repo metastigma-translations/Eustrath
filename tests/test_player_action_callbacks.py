@@ -570,6 +570,7 @@ class FocusedPlayerActionCallbackTests(unittest.TestCase):
                 agility=50,
                 wave_power=50,
                 initial_will_power=100,
+                min_critical=0,
             ),
             player_controlled=True,
             faction=0,
