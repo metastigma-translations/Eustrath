@@ -11,6 +11,9 @@ from tools.deterministic_replay import (
 )
 from tools.headless_runtime import HeadlessScenarioRuntime
 from tools.pilot_info import resolve_pilot_info
+from tools.unit_movement_stats import resolve_unit_info
+from tools.runtime_state import Position, Region
+from tools.validate_maps import FieldTypeGrid
 from tools.runtime_state import RuntimeState, UnitState
 from tools.scenario_parser import parse_scenario
 
@@ -87,6 +90,120 @@ def run_stage01_event_slice() -> tuple[str, RuntimeState]:
     return recorder.to_jsonl(), runtime.state
 
 
+def run_npc_area_attack_replay() -> tuple[str, RuntimeState]:
+    """Replay the existing native NPC area-weapon branch with fixed rolls."""
+    runtime = HeadlessScenarioRuntime()
+    attacker = runtime._unit("Legnus")
+    attacker.cell_position = Position(10, 10)
+    attacker.pilot_name = "Tiana"
+    attacker.attack_type = 2
+    attacker.attack_preference = 2
+    attacker.move_pattern = 1
+    attacker.repair_module = 0
+    resolve_unit_info(attacker)
+    attacker.current_hp = 3000
+    attacker.current_energy = 5000
+    ammo = list(attacker.ammo)
+    ammo[-1] = 2
+    attacker.ammo = tuple(ammo)
+
+    pilot = runtime._pilot("Tiana")
+    resolve_pilot_info(pilot)
+    pilot.unit_name = attacker.name
+    pilot.level = 11
+    pilot.experience = 0
+    pilot.will_power = 300
+    pilot.will_power_change = 0
+    pilot.faction = 1
+    pilot.player_controlled = False
+    pilot.pp_levels = (0,) * 15
+    pilot.pp_flags = (0,) * 15
+
+    targets = []
+    for name, position in (
+        ("Inishiard", Position(10, 9)),
+        ("PyroKnight", Position(11, 10)),
+        ("HydroKnight", Position(10, 11)),
+    ):
+        unit = runtime._unit(name)
+        unit.cell_position = position
+        resolve_unit_info(unit)
+        unit.current_hp = 3000
+        unit.current_energy = 1000
+        unit.min_hp = 0
+        targets.append(unit)
+
+    stage = runtime.state.stage
+    stage.active_unit = attacker.name
+    stage.live_units[:] = [attacker.name, *(unit.name for unit in targets)]
+    stage.map_units[:] = [attacker.name, *(unit.name for unit in targets)]
+    stage.active_weapon = None
+    stage.did_attack = False
+    stage.attack_area = Region(0, 0, 20, 20)
+    stage.turn_finished_condition_signaled = False
+    stage.area_attack_results.clear()
+    stage.area_attack_resources_consumed = False
+
+    grid = FieldTypeGrid(
+        path="<npc-area-replay-fixture>",
+        width=21,
+        height=21,
+        field_types=(1,) * (21 * 21),
+    )
+    rolls = {unit.name: (0, 99) for unit in targets}
+    terrain_costs = {1: (1, 1, 1)}
+    recorder = DeterministicReplayRecorder(
+        runtime.state,
+        metadata={
+            "scenario": "NPC area-weapon callback",
+            "fixture": "synthetic fixed-state combat slice",
+            "random_policy": "explicit per-target rolls; no generated RNG",
+        },
+    )
+
+    def execute_branch() -> dict[str, object]:
+        report = runtime.execute_non_player_turn_area_attack_branch(
+            [0] * (grid.width * grid.height),
+            grid.width,
+            grid.height,
+            field_grid=grid,
+            rolls_by_target=rolls,
+            terrain_costs=terrain_costs,
+        )
+        return {
+            "callback_returned_early": report.callback_returned_early,
+            "area_weapon_id": report.area_weapon_id,
+            "did_attack": runtime.state.stage.did_attack,
+            "turn_finished": runtime.state.stage.turn_finished_condition_signaled,
+            "resource_consumed": runtime.state.stage.area_attack_resources_consumed,
+            "result_targets": [
+                result.unit_name
+                for result in runtime.state.stage.area_attack_results
+            ],
+        }
+
+    recorder.record_step(
+        "execute-npc-area-weapon-branch",
+        {
+            "active_unit": attacker.name,
+            "live_unit_order": list(stage.live_units),
+            "field_grid": {
+                "width": grid.width,
+                "height": grid.height,
+                "field_types_sha256": hashlib.sha256(
+                    bytes(grid.field_types)
+                ).hexdigest(),
+            },
+            "rolls_by_target": [
+                [name, list(rolls[name])] for name in sorted(rolls)
+            ],
+            "terrain_costs": {"1": [1, 1, 1]},
+        },
+        execute_branch,
+    )
+    return recorder.to_jsonl(), runtime.state
+
+
 class DeterministicReplayTests(unittest.TestCase):
     def test_runtime_hash_sorts_maps_and_sets_but_preserves_native_list_order(self):
         first = RuntimeState()
@@ -144,6 +261,36 @@ class DeterministicReplayTests(unittest.TestCase):
             records[1]["after_state_sha256"],
         )
         self.assertTrue(any(record["events"] for record in records[1:]))
+
+    def test_npc_area_attack_slice_replays_byte_identically(self):
+        first_log, first_state = run_npc_area_attack_replay()
+        second_log, second_state = run_npc_area_attack_replay()
+
+        self.assertEqual(first_log, second_log)
+        self.assertEqual(
+            runtime_state_sha256(first_state),
+            runtime_state_sha256(second_state),
+        )
+        self.assertTrue(first_state.stage.did_attack)
+        self.assertTrue(first_state.stage.turn_finished_condition_signaled)
+        self.assertTrue(first_state.stage.area_attack_resources_consumed)
+        self.assertEqual(
+            [result.unit_name for result in first_state.stage.area_attack_results],
+            ["Inishiard", "PyroKnight", "HydroKnight"],
+        )
+
+        records = [json.loads(line) for line in first_log.splitlines()]
+        self.assertEqual(records[0]["step_count"], 1)
+        self.assertEqual(
+            records[1]["label"],
+            "execute-npc-area-weapon-branch",
+        )
+        self.assertNotEqual(
+            records[1]["before_state_sha256"],
+            records[1]["after_state_sha256"],
+        )
+        self.assertTrue(records[1]["events"])
+        self.assertIsNone(records[1]["error"])
 
     def test_failed_callback_is_recorded_and_re_raised_without_fabricated_events(self):
         state = RuntimeState()
