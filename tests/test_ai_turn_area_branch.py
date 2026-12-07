@@ -571,7 +571,7 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
             "unit_ai_use_aim_completed",
             "unit_ai_use_strengthen_completed",
             "unit_ai_elude_fortify_gate_evaluated",
-            "unit_ai_elude_fortify_completed",
+            "unit_ai_use_elude_fortify_completed",
             "unit_ai_use_psychics_requested",
             "map_ui_end_user_turn_requested",
             "game_stage_maybe_do_battle_requested",
