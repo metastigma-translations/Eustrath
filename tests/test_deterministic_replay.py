@@ -875,10 +875,9 @@ def run_npc_targetless_move_pattern_replay() -> tuple[str, RuntimeState]:
     resolve_unit_info(attacker)
     attacker.cell_position = Position(2, 2)
     attacker.pilot_name = "Tiana"
-    attacker.attack_type = 0
-    attacker.attack_preference = 0
+    # MovePattern 4 is a scenario #attr override; the other AI policy ivars
+    # retain the native zero defaults from Unit initialization.
     attacker.move_pattern = 4
-    attacker.repair_module = 0
     attacker.target.kind = "region"
     attacker.target.region = Region(23, 23, 2, 2)
     attacker.current_energy = 5000
@@ -904,9 +903,7 @@ def run_npc_targetless_move_pattern_replay() -> tuple[str, RuntimeState]:
     opponent.unit_info_name = "Tianerx Optimus"
     resolve_unit_info(opponent)
     opponent.cell_position = Position(27, 27)
-    opponent.attack_type = 0
     opponent.attack_preference = 2
-    opponent.repair_module = 0
     opponent.current_hp = 100000
     opponent.current_energy = 1000
     opponent.min_hp = 0
