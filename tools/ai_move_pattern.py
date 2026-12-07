@@ -409,6 +409,20 @@ def route_native_ai_move_pattern(
             None, None, None, ()
         )
 
+    # Native caller compares the chosen point with the original CGPoint.
+    # When equal it returns without wait, hideFocus or Map.moveUnit:toCell:.
+    if best_position == selection.origin:
+        return NativeAIMovePatternRoute(
+            unit_name=active_name,
+            target_position=target,
+            unit_placed_after_place_all=bytes(placed),
+            queue_positions=tuple(queue_positions),
+            selected_approach_position=best_position,
+            move_unit_requested_position=None,
+            resolved_destination=None,
+            movement_waypoints=(),
+        )
+
     # Map.moveUnit:toCell: repopulates unitPlaced with enemies only, then
     # resolves a non-enemy cell around the requested point. This does not
     # mutate Map.unitList occupancy used by placeAllUnits above.
