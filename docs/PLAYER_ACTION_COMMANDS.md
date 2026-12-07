@@ -72,7 +72,7 @@ The confirmed manual path after `commandAttack` is:
 5. `engageBattle` calls `finishBattleSetup` and schedules `GameStage.maybeDoBattle` after 0.2 seconds. `maybeDoBattle` calls `endUserTurn`; with an opponent it sets `didAttack = NO`, removes `sys_battledisagreed`, and schedules `processProvoking` on a background worker.
 6. Existing runtime methods `process_provoking`, `finished_provoking` and `enter_battle` implement the next handoff: collect/flush provoked-with events, then enter an ordinary non-event Battle when the disagreement flag is absent. `continue_after_finished_provoking` connects this to the existing `Battle.showBattleScene` result/resource producer.
 
-New adapter functions in `tools/player_action_callbacks.py`: `prepare_focused_player_battle_setup`, `select_focused_battle_weapon`, `execute_battle_setup_command_engage`, `execute_battle_setup_engage_battle` and `execute_player_maybe_do_battle`. They preserve the delayed callback boundaries rather than running them inline. The integration test explicitly pumps the worker/main-thread callback entry points and ends at `finish_battle_scene`; the later `finishTurn` / turn-result presentation flow remains a separate continuation.
+New adapter functions in `tools/player_action_callbacks.py`: `prepare_focused_player_battle_setup`, `select_focused_battle_weapon`, `execute_battle_setup_command_engage`, `execute_battle_setup_engage_battle` and `execute_player_maybe_do_battle`. They preserve the delayed callback boundaries rather than running them inline. The attack integration test explicitly pumps the worker/main-thread callback entry points and ends at `finish_battle_scene`. The later non-combat finish-turn handoff is separately covered by the `commandFinishTurn` → `finish_turn_before_user_touch` → user-touch → `finish_turn_presentation` regression; a single attack-to-final-presentation player replay is not yet claimed.
 
 The native `aiUseEludeAndFortifyAgainstUnit:opponentWeapon:` first returns when neither PP1 nor PP3 is learned, before dereferencing `opponentWeapon`. The Python helper now mirrors this order, so a missing counter weapon (-1) is harmless for that no-learned-PP branch; when either PP is learned, a negative counter weapon still fails closed.
 
@@ -81,7 +81,7 @@ The native `aiUseEludeAndFortifyAgainstUnit:opponentWeapon:` first returns when 
 
 The ARMv7 Thumb body of `FocusedMapUiController.commandFinishTurn` at `0x46088` was verified in the retained executable. Its call sequence is SoundManager lookup, `playSound:0x16`, the controller's `mapScreen.endUserTurn`, then the GameStage singleton's `signalTurnFinished`. No `finishBattle`, `showTurnResults`, or user-touch callback is sent by this method itself.
 
-The new `execute_focused_command_finish_turn(...)` adapter records that sequence, signals the headless `turn_finished_condition`, and rejects a duplicate signal. Two regressions cover selector ordering and duplicate prevention. This is separate from the existing combat path's `maybeDoBattle` and from the later `GameStage.finishTurn` accounting/result-presentation continuation.
+The new `execute_focused_command_finish_turn(...)` adapter records that sequence, signals the headless `turn_finished_condition`, and rejects a duplicate signal. Two regressions cover selector ordering and duplicate prevention. The callback itself only signals the condition; the later `GameStage.finishTurn` continuation is connected separately and is covered by the move-only end-to-end handoff test below.
 
 
 ## PP11 heal callback — connected and integration-tested
