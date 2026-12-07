@@ -586,6 +586,7 @@ class FocusedPlayerActionCallbackTests(unittest.TestCase):
         state.units[active.name] = active
         state.pilots[pilot.name] = pilot
         active.current_hp = calculate_max_hp(state, active.name)
+        active.current_energy = calculate_max_energy(state, active.name)
 
         targets = []
         for name, position in (
