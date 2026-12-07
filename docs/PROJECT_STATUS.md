@@ -910,3 +910,36 @@ is not loaded.
 Weighted progress remains **37.2% overall / Stage 2 63.60%**. This connects
 the final Stage01 scenario handoff at the state/command level but does not
 meet the complete early-mission win/lose exit condition.
+
+
+## 2026-12-07 — deterministic player combat replay baselines
+
+Added \`tests/test_player_deterministic_replay.py\` with two byte-identical
+JSONL replay fixtures:
+
+- The ordinary player Battle records the focused \`commandAttack\` panel handoff,
+  BattleSetup and player psychic-PP path, delayed engage / maybeDoBattle,
+  provoking worker/main-thread handoff, Battle creation and primary result,
+  one-shot weapon-resource consumption, \`finishTurn\`, explicit user touch,
+  and final presentation. BattleSetup weapon selection is fixed as an
+  explicit deterministic fixture seam (Tianerx weapon slot 0, no defender
+  counter); the later battle/result/resource/turn callbacks are the existing
+  headless implementations.
+- The player MassAttack replay creates a selected \`BigBangAttackArea\`,
+  updates focus, resolves three ordered live targets, writes the native
+  0x30-byte result snapshots, consumes weapon resources once, then runs the
+  shared area-result and final-turn presentation path.
+
+Each replay runs twice from independently initialized RuntimeState values
+and requires byte-identical JSONL plus identical complete state hashes.
+Fixed hit/critical rolls are explicit inputs; no RNG is generated. Rendering,
+audio playback, worker/main-thread scheduling and blocking UI waits remain
+external.
+
+Current code/test HEAD:
+\`990e31ccf65735f9ec9e89223758aa6c2448620e\`.
+
+- Push CI [#47863655569](https://github.com/metastigma-translations/Eustrath/actions/runs/47863655569): passed **753 tests**, one expected external-archive skip, and \`python -m compileall -q tools tests\`.
+- PR CI [#47863676666](https://github.com/metastigma-translations/Eustrath/actions/runs/47863676666): same result.
+
+Weighted progress remains **37.2% overall / Stage 2 63.60%**. These replays extend deterministic regression coverage but do not claim a new functional subsystem or a completed Stage01 mission. Full original-data Stage01 execution from startup through a verified win or loss remains the Stage 2 exit condition.
