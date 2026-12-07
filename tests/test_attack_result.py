@@ -593,6 +593,31 @@ class AttackResultWithWeaponTests(unittest.TestCase):
         grid = FieldTypeGrid("<test>", 2, 1, (1, 1))
         return state, attacker, defender, grid
 
+
+    def test_positive_counter_weapon_slot_uses_the_unmodified_primary_calculation(self):
+        state, attacker, defender, grid = self.make_state()
+        baseline = attack_result_with_weapon(
+            state,
+            attacker.name,
+            defender.name,
+            0,
+            grid,
+            hit_die_roll=0,
+            critical_die_roll=99,
+            counter_weapon=-1,
+        )
+        with_selected_counter = attack_result_with_weapon(
+            state,
+            attacker.name,
+            defender.name,
+            0,
+            grid,
+            hit_die_roll=0,
+            critical_die_roll=99,
+            counter_weapon=0,
+        )
+        self.assertEqual(with_selected_counter, baseline)
+
     def test_hit_gate_uses_zero_based_die_and_strict_less_than(self):
         calculation = AttackCalculation(
             attacker_unit_name="A",
