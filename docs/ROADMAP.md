@@ -283,3 +283,10 @@ GitHub Actions push run [#47777843891](https://github.com/metastigma-translation
 - Corrected `checkGameOver` to enumerate native `destroyedUnits` rather than `liveUnits`, with original ARMv7 offsets (+0x48 and +0x44 respectively). Corrected native Pilot startup faction to 1 until `#join` promotes the Pilot to faction 0.
 - The opt-in original Stage01 integration now checks the first actual destroyed-enemy event dispatch to section 2 and the actual timeelapsed event dispatch to section 7 on the original script and field map.
 - The full mission is still not replayed; victory/defeat, all event branches and full AI execution remain open. No weighted-progress change is claimed (36.3% overall / Stage 2 61.3%).
+
+
+### 2026-12-07 checkpoint — always-on Stage01 event dispatch regression
+
+- Added `test_stage01_destroyed_enemy_and_timer_events_dispatch_real_section_targets`: public CI now exercises the destroyed-enemy → section 2 `if/elseif` branch and timeelapsed → section 7 dispatch using a compact fixture.
+- The separate opt-in test loads the real Stage01 script and `.fd` map and verifies the original start roster, native mobility maps, actual event registrations and both source event targets. It remains skipped by GitHub Actions without access to the private Library bundle.
+- Paired CI [#47784754460](https://github.com/metastigma-translations/Eustrath/actions/runs/47784754460) / [#47784764576](https://github.com/metastigma-translations/Eustrath/actions/runs/47784764576) passed **684 tests** (one opt-in skip) and compileall. This does not constitute a complete early-mission replay or a weighted-progress increase.
