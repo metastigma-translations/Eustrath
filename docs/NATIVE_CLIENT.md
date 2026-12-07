@@ -4,17 +4,17 @@ The repository contains a native C++17 desktop executable named Eustrath. Python
 
 ## Build
 
-CMake 3.21+ and a C++17 compiler are required. When compatible packages are not already installed, CMake fetches pinned SDL3 3.4.0 and SDL3_image 3.2.4 with the Vulkan renderer enabled (`SDL_VULKAN=ON`, `SDL_RENDER_VULKAN=ON`). The application explicitly creates the SDL Vulkan renderer; it does not silently switch to OpenGL or Direct3D. A working Vulkan loader and driver are required at runtime. Windows uses the system Media Foundation AAC decoder and statically links the MSVC runtime (`/MT`), so the packaged executable does not require the separate Visual C++ Redistributable DLLs. Linux requires FFmpeg development packages (`libavformat`, `libavcodec`, `libavutil`, `libswresample`) for AAC-in-M4A decoding.
+CMake 3.21+ and a C++17 compiler are required. When compatible packages are not already installed, CMake fetches pinned SDL3 3.4.0 and SDL3_image 3.2.4. The fetched SDL build explicitly enables Vulkan and OpenGL; on Windows it also explicitly enables Direct3D 9, 11 and 12. **Vulkan is the application's default renderer.** Select another backend explicitly with `--renderer opengl` or `--renderer direct3d`; Direct3D tries 12, then 11, then 9. There is no automatic switch to a different backend if the selected one fails: the error lists the renderer drivers available in that SDL build. A working Vulkan loader/driver is required when using the default. Windows uses the system Media Foundation AAC decoder and statically links the MSVC runtime (`/MT`), so the packaged executable does not require the separate Visual C++ Redistributable DLLs. Linux requires FFmpeg development packages (`libavformat`, `libavcodec`, `libavutil`, `libswresample`) for AAC-in-M4A decoding.
 
     cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
     cmake --build build --config Release
     ctest --test-dir build -C Release --output-on-failure
 
-The PR CI builds Windows x64 and Linux x64. Linux CTest runs the core tests and `Eustrath --startup-smoke-test`; this creates a hidden SDL window and verifies that the Vulkan renderer initializes, then exits before loading game resources. Linux uses Xvfb and Mesa lavapipe, so the test needs no physical display or proprietary assets. The standard GitHub-hosted Windows runner currently lacks a Vulkan implementation of `VK_KHR_surface`, so Windows CI checks the core and audits the installed PE imports; it does not pretend to have launched the Windows GUI. CI packages only the executable. No game textures, music, or other copyrighted game resources are copied into the build or install package. There is no Direct3D/OpenGL fallback in the application.
+The PR CI builds Windows x64 and Linux x64. Linux CTest runs the core tests and `Eustrath --startup-smoke-test`; this creates a hidden SDL window and verifies that the default Vulkan renderer initializes, then exits before loading game resources. Linux uses Xvfb and Mesa lavapipe, so the test needs no physical display or proprietary assets. The standard GitHub-hosted Windows runner currently lacks a Vulkan implementation of `VK_KHR_surface`, so Windows CI checks the core and audits the installed PE imports; it does not pretend to have launched the Windows GUI. The Windows SDL build includes OpenGL and Direct3D renderer backends; both Linux and Windows compile the OpenGL backend. CI packages only the executable. No game textures, music, or other copyrighted game resources are copied into the build or install package.
 
 ## Run
 
-The application can start without command-line arguments. Run `Eustrath.exe --startup-smoke-test` to verify Vulkan initialization without game assets. A normal launch requires the original title-screen PNGs supplied separately by the user; keep those files outside the repository and place them in one of the searched resource folders beside the executable or in the working directory. Keep the original encrypted scenario and matching field map next to the executable:
+The application can start without command-line arguments; the default renderer is Vulkan. Use `Eustrath.exe --renderer opengl` to select OpenGL, or `Eustrath.exe --renderer direct3d` to select the Windows Direct3D backend family. A smoke test can target the same backends, for example `Eustrath.exe --startup-smoke-test --renderer opengl`. A normal launch requires the original title-screen PNGs supplied separately by the user; keep those files outside the repository and place them in one of the searched resource folders beside the executable or in the working directory. Keep the original encrypted scenario and matching field map next to the executable:
 
     Eustrath/
     ├── Eustrath.exe
@@ -25,7 +25,7 @@ The automatic lookup also checks GameData, Data, data, scenarios and maps beside
 
 Explicit paths remain supported:
 
-    Eustrath.exe --scenario C:\GameData\Stage01.isn --map C:\GameData\Stage01.fd
+    Eustrath.exe --renderer vulkan --scenario C:\GameData\Stage01.isn --map C:\GameData\Stage01.fd
 
 On Linux:
 
