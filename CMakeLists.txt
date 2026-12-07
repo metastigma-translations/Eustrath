@@ -22,6 +22,8 @@ find_package(SDL3 3.4.0 CONFIG QUIET)
 if(NOT TARGET SDL3::SDL3 AND EUSTRATH_FETCH_SDL3)
     set(SDL_SHARED OFF CACHE BOOL "" FORCE)
     set(SDL_STATIC ON CACHE BOOL "" FORCE)
+    set(SDL_VULKAN ON CACHE BOOL "" FORCE)
+    set(SDL_RENDER_VULKAN ON CACHE BOOL "" FORCE)
     set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
     set(SDL_TESTS OFF CACHE BOOL "" FORCE)
     set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -135,9 +137,38 @@ target_link_libraries(eustrath_core_tests PRIVATE eustrath_core)
 
 add_test(NAME eustrath_core COMMAND eustrath_core_tests)
 add_test(NAME eustrath_startup COMMAND Eustrath --startup-smoke-test)
+set_tests_properties(eustrath_startup PROPERTIES
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set_tests_properties(eustrath_startup PROPERTIES
-        ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
+        ENVIRONMENT "SDL_AUDIODRIVER=dummy")
 endif()
 
 install(TARGETS Eustrath RUNTIME DESTINATION .)
+
+# Keep the resource layout beside the executable in the installed package.
+set(EUSTRATH_RESOURCE_DIRECTORIES
+    Resources resources Assets assets Data data GameData)
+foreach(resource_directory IN LISTS EUSTRATH_RESOURCE_DIRECTORIES)
+    if(IS_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/${resource_directory}")
+        install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/${resource_directory}/"
+            DESTINATION "${resource_directory}")
+    endif()
+endforeach()
+
+# Also package title textures placed directly beside the executable.
+set(EUSTRATH_TITLE_TEXTURES
+    Title_Background.png
+    Title_Start_Normal.png
+    Title_Start_Highlighted.png
+    Title_Continue_Normal.png
+    Title_Continue_Highlighted.png
+    Title_Option_Normal.png
+    Title_Option_Highlighted.png
+    Title_About_Normal.png
+    Title_About_Highlighted.png)
+foreach(title_texture IN LISTS EUSTRATH_TITLE_TEXTURES)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${title_texture}")
+        install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/${title_texture}" DESTINATION .)
+    endif()
+endforeach()
