@@ -557,7 +557,6 @@ class FocusedPlayerActionCallbackTests(unittest.TestCase):
         )
         resolve_unit_info(active)
         state.units[active.name] = active
-        active.current_hp = calculate_max_hp(state, active.name)
         active.current_energy = 1000
         active.ammo = tuple(-1 for _ in range(active.num_weapons or 0))
         pilot = PilotState(
@@ -582,6 +581,7 @@ class FocusedPlayerActionCallbackTests(unittest.TestCase):
         )
         state.units[active.name] = active
         state.pilots[pilot.name] = pilot
+        active.current_hp = calculate_max_hp(state, active.name)
 
         targets = []
         for name, position in (
