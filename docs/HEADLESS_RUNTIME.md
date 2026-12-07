@@ -1074,3 +1074,21 @@ The new `test_one_call_composes_run_non_player_turn_through_maybe_do_battle` sup
 This is a headless composition of recovered state and decisions, not execution of the original Objective-C `runNonPlayerTurn` method in the game process. It does not create or run the real `processProvoking` worker thread, dispatch `finishedProvoking` on the main thread, render field/battle UI, play animation/audio, or block on native waits. Random values that would come from `arc4random()` remain deterministic injected inputs; the original `.fd` FieldTypeGrid is passed by the caller or resolved through `map_directory`. `startPlayerTurn` / player scripting and mission-level win/lose completion remain separate work.
 
 GitHub Actions push run [#47773255042](https://github.com/metastigma-translations/Eustrath/actions/runs/47773255042) passed **681 tests** and `python -m compileall -q tools tests` on commit `51685db4c5642cf60f72cc98137cb106ff10a4b9`.
+
+## 2026-12-07 — end-to-end NPC turn through Battle and finishTurn
+
+Extended the one-call `runNonPlayerTurn` composer integration test past the `maybeDoBattle` boundary. The test now runs the following deterministic headless sequence:
+
+1. `prepare_active_unit_turn(...)` — recovered `GameStage.playATurn` prefix, including active-Unit EN recovery, conditional PP cleanup, action-flag reset and turn-finished condition preparation.
+2. `execute_non_player_turn_area_then_defensive_pp_fallback(...)` — repair / area / Map expectation / PP9-10-12 / movement / PP5 / psychic PP decision path through `maybeDoBattle`.
+3. `process_provoking(document)` — collect `provokedwith`, flush scenario events and record the `finishedProvoking` main-thread selector request.
+4. `continue_after_finished_provoking(...)` — explicitly step the main-thread callback. With no disagreement flag re-added, execute `enterBattle` and `Battle.showBattleScene`, including primary AttackResult creation, `Unit.usedWeapon:` resource consumption and the battle animation request.
+5. `finish_battle_scene()` — apply the ordinary primary result and signal `turnFinishedCondition`.
+6. `finish_turn_before_user_touch(document)` — run the ordinary `finishBattle` / active-Unit gauge accounting / turn-results presentation preparation.
+7. External `signal_user_touch()` and `finish_turn_presentation(document)` — finish the hide-results, clear-Battle-screen, stop-music and scene-event-flush tail.
+
+The test's Map-expectation report is injected to keep this integration fixture focused on state continuity; the native Map scorer and all AI decision leaves remain separately tested. The `processProvoking` and `finishedProvoking` methods are invoked explicitly and sequentially: the test does not create actual OS threads or claim real main-thread scheduling. The battle scene, field UI, animations, audio and blocking waits remain non-rendered requests.
+
+This covers one ordinary NPC battle and the subsequent turn-finalization lifecycle, not a full early mission from opening through a win/lose result. `startPlayerTurn` / player scripting, later AI actions outside the recovered branch, full mission victory/defeat rules, and the desktop/Android presentation layer remain open.
+
+GitHub Actions push run [#47777843891](https://github.com/metastigma-translations/Eustrath/actions/runs/47777843891) passed **681 tests** and `python -m compileall -q tools tests` on commit `92bd9e0d5a55ab5d74d419a5c4d656cdd114d618`.
