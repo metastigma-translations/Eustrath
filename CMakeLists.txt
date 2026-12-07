@@ -146,30 +146,5 @@ endif()
 
 install(TARGETS Eustrath RUNTIME DESTINATION .)
 
-# Keep the resource layout beside the executable in the installed package.
-set(EUSTRATH_RESOURCE_DIRECTORIES
-    Resources resources Assets assets Data data GameData
-    Textures textures Texture texture Images images UI ui)
-foreach(resource_directory IN LISTS EUSTRATH_RESOURCE_DIRECTORIES)
-    if(IS_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/${resource_directory}")
-        install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/${resource_directory}/"
-            DESTINATION "${resource_directory}")
-    endif()
-endforeach()
-
-# Also package title textures placed directly beside the executable.
-set(EUSTRATH_TITLE_TEXTURES
-    Title_Background.png
-    Title_Start_Normal.png
-    Title_Start_Highlighted.png
-    Title_Continue_Normal.png
-    Title_Continue_Highlighted.png
-    Title_Option_Normal.png
-    Title_Option_Highlighted.png
-    Title_About_Normal.png
-    Title_About_Highlighted.png)
-foreach(title_texture IN LISTS EUSTRATH_TITLE_TEXTURES)
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${title_texture}")
-        install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/${title_texture}" DESTINATION .)
-    endif()
-endforeach()
+# Proprietary game resources are user-supplied at runtime and are never
+# copied into the build or install package.
