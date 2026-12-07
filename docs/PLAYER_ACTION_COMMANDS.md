@@ -146,3 +146,15 @@ The original ARMv7 control flow is separate from generic MassAttack:
 The end-to-end ID0 regression verifies focus preparation and movement, map-boundary validity versus the visual aim ring, ordered target selection, 0x30-byte results, the one-shot EN/ammo/Will resource call, `didAttack` / `turnFinishedCondition`, shared `finishAreaAttack`, active-Unit turn accounting, results presentation, explicit user-touch signal and final event flush.
 
 GitHub Actions [#47819644293](https://github.com/metastigma-translations/Eustrath/actions/runs/47819644293) passed **729 tests** with one expected external-archive skip and `python -m compileall -q tools tests`. This is deterministic headless composition, not rendered UI, real OS threads or full mission completion. Current weighted project status: **37.2% overall / Stage 2 63.60%**.
+
+
+## Mach-O focus ownership proof — Arch Thunder ID0
+
+The supplied original executable used for this check is the 32-bit little-endian ARMv7 Mach-O, SHA-256 `495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148`. Rechecked its Objective-C metadata and Thumb instructions directly; no archive or executable bytes are committed to Git.
+
+- The `GameStage` ivar metadata lists `fieldScreen` at instance offset **168 decimal / `+0xa8`**. There is no `focusCell` ivar in the GameStage ivar list.
+- `GameStage.archThunderAttack` begins at Thumb **`0x1e03c`**. Its opening loads the object at the GameStage `fieldScreen` ivar and sends the screen's `focusCell` getter (the CGPoint-returning `objc_msgSend_stret` call). It then passes the returned x/y pair to `+[Unit setArchThunderAimPoint:]` before the live-unit target loop.
+- `FieldMapScreen.setFocusOnCell:` is IMP `0x2f3ad` / Thumb **`0x2f3ac`**. The first state-changing instructions store both incoming CGPoint words at the FieldMapScreen focusCell ivar before the overlay callbacks.
+- `FieldMapScreen.focusCell` is IMP **`0x2eed5`**. `MapUiController.focusCell` is IMP `0x453a1` / Thumb **`0x453a0`**; its implementation returns a CGPoint through `objc_msgSend_stret` to the map-screen object. It is a read-through view of the same screen-owned coordinate, not a second GameStage coordinate.
+
+Therefore the correct ID0 chain is `ArchThunderAim.moveFocusToCell:` → `FieldMapScreen.setFocusOnCell:` → `FieldMapScreen.focusCell` → `GameStage.archThunderAttack` → `+[Unit setArchThunderAimPoint:]`. There is **no** `MapUiController.focusCell` → `GameStage.setFocusCell:` transfer to implement. The current headless adapter's `RuntimeState.field_screen_focus_cell` and computed `map_controller_focus_cell` correctly represent the two read paths to one screen-owned CGPoint.
