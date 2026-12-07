@@ -148,7 +148,8 @@ install(TARGETS Eustrath RUNTIME DESTINATION .)
 
 # Keep the resource layout beside the executable in the installed package.
 set(EUSTRATH_RESOURCE_DIRECTORIES
-    Resources resources Assets assets Data data GameData)
+    Resources resources Assets assets Data data GameData
+    Textures textures Texture texture Images images UI ui)
 foreach(resource_directory IN LISTS EUSTRATH_RESOURCE_DIRECTORIES)
     if(IS_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/${resource_directory}")
         install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/${resource_directory}/"
