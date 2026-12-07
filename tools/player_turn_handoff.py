@@ -32,6 +32,7 @@ class PlayerTurnHandoffReport:
     focus_pointer_style: int
     active_unit_list: tuple[str, ...]
     focus_cell_source: str
+    focus_cell: Position
     input_callback_requested: bool
     input_action_executed: bool
     steps: tuple[PlayerTurnHandoffStep, ...]
@@ -167,6 +168,7 @@ def prepare_start_player_turn_handoff(
         focus_pointer_style=focus_pointer_style,
         active_unit_list=tuple(live_units),
         focus_cell_source="FieldMapScreen.focusCell",
+        focus_cell=unit.cell_position,
         input_callback_requested=True,
         input_action_executed=False,
         steps=tuple(steps),
@@ -238,7 +240,7 @@ def execute_start_player_turn_handoff(
         "active_unit": report.active_unit,
         "pilot": report.pilot_name,
         "focus_cell_source": report.focus_cell_source,
-        "focus_cell": None,
+        "focus_cell": {"x": report.focus_cell.x, "y": report.focus_cell.y},
         "input_action_executed": False,
         "dispatch_event_index": last_dispatch_index,
     })
