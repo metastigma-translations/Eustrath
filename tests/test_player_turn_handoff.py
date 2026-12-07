@@ -121,7 +121,7 @@ class PlayerTurnHandoffTests(unittest.TestCase):
         boundary = runtime.state.scene_events[-1]
         self.assertEqual(boundary["type"], "native_player_turn_input_handoff_requested")
         self.assertEqual(boundary["focus_cell_source"], "FieldMapScreen.focusCell")
-        self.assertIsNone(boundary["focus_cell"])
+        self.assertEqual(boundary["focus_cell"], {"x": 11, "y": 22})
         self.assertFalse(boundary["input_action_executed"])
         self.assertEqual(unit.cell_position, Position(11, 22))
         self.assertFalse(runtime.state.stage.did_move)
