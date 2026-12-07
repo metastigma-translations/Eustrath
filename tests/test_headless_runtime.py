@@ -4,6 +4,11 @@ import tempfile
 from pathlib import Path
 
 from tools.headless_runtime import HeadlessScenarioRuntime, state_summary
+from tools.ai_move_pattern import (
+    build_native_ai_move_pattern_map,
+    select_native_ai_move_pattern_target,
+    route_native_ai_move_pattern,
+)
 from tools.runtime_state import Position, RuntimeState, AttackResult, BattleState, PilotState, UnitState
 from tools.pilot_info import resolve_pilot_info
 from tools.scenario_parser import parse_file, parse_scenario
@@ -324,6 +329,46 @@ class HeadlessRuntimeTests(unittest.TestCase):
             mobility_maps[unit_name] = mobility_map
 
         self.assertEqual(set(mobility_maps), set(expected_positions))
+
+        # MovePattern routing is not a general open-space pathfinder. Native
+        # Map.placeAllUnits marks all Map.unitList cells occupied; moveAsMovePattern:
+        # only expands through reachable orthogonal neighbours that are occupied.
+        # With the exact original Stage01 opening formation, every NPC has four
+        # empty cardinal neighbours, so the FIFO correctly contains only origin.
+        map_positions = {
+            runtime.state.units[name].cell_position for name in stage.map_units
+        }
+        npc_names = (
+            "PyroKnight", "Scout-1", "Scout-2", "Scout-3",
+            "Scout-4", "Defender", "Swordsman",
+        )
+        for unit_name in npc_names:
+            stage.active_unit = unit_name
+            unit = runtime.state.units[unit_name]
+            origin = unit.cell_position
+            self.assertIsInstance(origin, Position)
+            cardinal_neighbours = (
+                Position(origin.x + 1, origin.y),
+                Position(origin.x, origin.y + 1),
+                Position(origin.x - 1, origin.y),
+                Position(origin.x, origin.y - 1),
+            )
+            self.assertFalse(
+                any(position in map_positions for position in cardinal_neighbours),
+                unit_name,
+            )
+
+            actor_map = build_native_ai_move_pattern_map(runtime.state, grid)
+            selection = select_native_ai_move_pattern_target(
+                runtime.state, grid, mobility_map=actor_map
+            )
+            self.assertIsNotNone(selection.selected_position, unit_name)
+            route = route_native_ai_move_pattern(runtime.state, selection)
+            self.assertEqual(route.queue_positions, (origin,), unit_name)
+            self.assertEqual(route.selected_approach_position, origin, unit_name)
+            self.assertIsNone(route.move_unit_requested_position, unit_name)
+            self.assertIsNone(route.resolved_destination, unit_name)
+            self.assertEqual(route.movement_waypoints, (), unit_name)
 
         # Native Pilot.initializeWithPilotId: starts a new Pilot in faction 1;
         # the two #join commands change Luke and Tiana to faction 0.
