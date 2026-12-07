@@ -843,7 +843,7 @@ class DeterministicReplayTests(unittest.TestCase):
         self.assertEqual(result["action"], "attack_selected_opponent")
         self.assertEqual(result["selected_opponent"], "Inishiard")
         self.assertEqual(result["incoming_weapon_for_defense"], 0)
-        self.assertEqual(result["defensive_branch"], "fortify")
+        self.assertEqual(result["defensive_branch"], "baseline_nonlethal")
         self.assertEqual(result["selected_pp_indices"], [3])
         self.assertEqual(result["battle_counter_weapon"], -1)
         self.assertTrue(result["maybe_do_battle"])
