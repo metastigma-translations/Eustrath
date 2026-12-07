@@ -16,7 +16,7 @@ from tools.pilot_info import resolve_pilot_info
 from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
 
 
-class NativeAIVetoTests(unittest.TestCase):
+class AIPsychicsTestCase(unittest.TestCase):
     def make_state(self, *, attack_type: int = 3):
         state = RuntimeState()
         active = UnitState(
@@ -76,6 +76,7 @@ class NativeAIVetoTests(unittest.TestCase):
         state.pilots[opposing_pilot.name] = opposing_pilot
         return state, active, opponent, own_pilot, opposing_pilot
 
+class NativeAIVetoTests(AIPsychicsTestCase):
     def test_unit_will_requirement_is_maximum_weapon_word_or_one_hundred(self):
         state, active, _opponent, _own, _other = self.make_state()
         expected = max(100, *(weapon.values[5] for weapon in OPTIMUS_TIANERX_WEAPONS))
@@ -172,7 +173,7 @@ class NativeAIVetoTests(unittest.TestCase):
 
 
 
-class NativeAIStrengthenTests(NativeAIVetoTests):
+class NativeAIStrengthenTests(AIPsychicsTestCase):
     @staticmethod
     def calculation(*, damage: int, hit: int) -> AttackCalculation:
         return AttackCalculation(
