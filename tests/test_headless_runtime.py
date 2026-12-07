@@ -3257,6 +3257,9 @@ class BattleShowSceneCompositionTests(unittest.TestCase):
 
     def test_enter_battle_show_scene_battle_callback_and_finish_turn_pipeline(self):
         runtime, attacker, defender, pilot = self.make_runtime(counter_weapon=-1)
+        # Keep the stage active: the fixture's default Inishiard pilot is Luke,
+        # and a live allied Luke is the native checkGameOver match.
+        runtime.state.pilots[defender.pilot_name].faction = 1
         stage = runtime.state.stage
         stage.battle = None
         stage.live_units[:] = [attacker.name, defender.name]
