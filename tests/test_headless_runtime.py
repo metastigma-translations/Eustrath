@@ -617,10 +617,10 @@ class HeadlessRuntimeTests(unittest.TestCase):
     def test_unknown_when_predicates_are_preserved_without_native_condition_ids(self):
         runtime = HeadlessScenarioRuntime()
         doc = parse_scenario(
-            "<begin 1>\\n"
-            "#when $unit(any-enemy) foughtwithdb $unit(Yudenthile), go 9\\n"
-            "#when $unit(any-ally) isdestoryed, go 18\\n"
-            "<end 1>\\n"
+            "<begin 1>\n"
+            "#when $unit(any-enemy) foughtwithdb $unit(Yudenthile), go 9\n"
+            "#when $unit(any-ally) isdestoryed, go 18\n"
+            "<end 1>\n"
         )
         report = runtime.execute_section(doc, "1")
         self.assertIsNone(report.stopped_at)
@@ -2711,7 +2711,7 @@ class TurnResultPresentationRuntimeTests(unittest.TestCase):
         }
         runtime.state.stage.event_set.append(event)
         runtime.state.stage.scene_event_queue.append(event)
-        document = parse_scenario("<begin 1>\\n#endchat\\n<end 1>\\n", "turn-results-test")
+        document = parse_scenario("<begin 1>\n#endchat\n<end 1>\n", "turn-results-test")
 
         waiting = runtime.finish_turn_presentation(document)
 
@@ -2766,7 +2766,7 @@ class TurnResultPresentationRuntimeTests(unittest.TestCase):
         runtime.prepare_waiting_user_touch()
         runtime.show_turn_results()
         runtime.signal_user_touch()
-        document = parse_scenario("<begin 1>\\n#endchat\\n<end 1>\\n", "turn-results-empty")
+        document = parse_scenario("<begin 1>\n#endchat\n<end 1>\n", "turn-results-empty")
         runtime.finish_turn_presentation(document)
 
         with self.assertRaisesRegex(ValueError, "already completed"):
@@ -3342,7 +3342,7 @@ class EventAttackFinishTests(unittest.TestCase):
         # ordinary signal_user_touch() belongs to the showTurnResults turn flow.
         runtime.state.stage.user_touch_condition_signaled = True
         document = parse_scenario(
-            "<begin 1>\\n<end 1>\\n", "event-attack-finish.txt"
+            "<begin 1>\n<end 1>\n", "event-attack-finish.txt"
         )
         return runtime, document, attacker, defender
 
@@ -4082,7 +4082,7 @@ class BattleShowSceneCompositionTests(unittest.TestCase):
         )
         previous_battle = stage.battle
         document = parse_scenario(
-            "<begin 1>\\n<end 1>\\n",
+            "<begin 1>\n<end 1>\n",
             "replace-stale-stage-battle",
         )
 
