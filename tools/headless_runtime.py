@@ -471,7 +471,7 @@ class GenericAreaAttackProductionReport:
     area_class_name: str
     aim_point: Position
     area_reach: int
-    gain: int
+    gain: int | None
     candidate_points_tested: int
     targets: tuple[ArchThunderProducedTarget, ...]
 
@@ -3242,7 +3242,7 @@ class HeadlessScenarioRuntime:
             area_class_name=target_selection.area_class_name,
             aim_point=target_selection.aim_point,
             area_reach=target_selection.reach,
-            gain=0,
+            gain=None,
             candidate_points_tested=0,
             targets=tuple(queued),
         )
