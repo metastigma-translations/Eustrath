@@ -1123,13 +1123,34 @@ def execute_focused_command_area_attack(
         field_grid,
         rolls_by_target,
     )
+    # Commit the validated copy in place. Other runtime components may
+    # already hold references to Unit, Pilot, GameStageState or event-list
+    # objects; replacing whole dictionaries would leave those references stale.
     state.arch_thunder_aim_point = shadow.arch_thunder_aim_point
-    state.stage = shadow.stage
-    state.units = shadow.units
-    state.pilots = shadow.pilots
-    state.flags = shadow.flags
-    state.scene_events = shadow.scene_events
-    state.map_effect_mass_attack_area = shadow.map_effect_mass_attack_area
+    state.stage.__dict__.clear()
+    state.stage.__dict__.update(deepcopy(shadow.stage.__dict__))
+    for name in tuple(state.units):
+        if name not in shadow.units:
+            del state.units[name]
+    for name, shadow_unit in shadow.units.items():
+        if name not in state.units:
+            state.units[name] = deepcopy(shadow_unit)
+        else:
+            state.units[name].__dict__.clear()
+            state.units[name].__dict__.update(deepcopy(shadow_unit.__dict__))
+    for name in tuple(state.pilots):
+        if name not in shadow.pilots:
+            del state.pilots[name]
+    for name, shadow_pilot in shadow.pilots.items():
+        if name not in state.pilots:
+            state.pilots[name] = deepcopy(shadow_pilot)
+        else:
+            state.pilots[name].__dict__.clear()
+            state.pilots[name].__dict__.update(deepcopy(shadow_pilot.__dict__))
+    state.flags.clear()
+    state.flags.update(shadow.flags)
+    state.scene_events[:] = deepcopy(shadow.scene_events)
+    state.map_effect_mass_attack_area = deepcopy(shadow.map_effect_mass_attack_area)
     state.map_controller_focus_cell = shadow.map_controller_focus_cell
     state.scene_events.append({
         "type": "native_player_mass_attack_command_completed",
