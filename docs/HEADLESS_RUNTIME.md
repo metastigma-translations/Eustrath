@@ -1100,9 +1100,9 @@ The original user-supplied `Eustrath HD.7z` archive remains external to Git. Whe
 
 The test executes the original section 1 through `HeadlessScenarioRuntime`, checks the 8 live/Map units, 9 resolved Pilots and 6 event registrations, validates the original 30×30 / 900-cell field grid, then calls `calculate_unit_mobility_map` for each of the eight starting units using the parsed original terrain IDs and the native Map.unitList occupancy state. It asserts every source position is on-map and every returned map is rooted at the corresponding initial cell.
 
-Run it from the repository root with `EUSTRATH_ORIGINAL_ARCHIVE_ROOT` set to the extracted `eustrath_recovery_bundle` directory:
+Run it from the repository root after extracting the original `Eustrath HD.7z` archive. Set `EUSTRATH_ORIGINAL_ARCHIVE_ROOT` to the extracted archive root, where `Stage01.isn` and `Stage01.fd` are direct children:
 ```powershell
-$env:EUSTRATH_ORIGINAL_ARCHIVE_ROOT = "C:\path\to\eustrath_recovery_bundle"
+$env:EUSTRATH_ORIGINAL_ARCHIVE_ROOT = "C:\path\to\extracted\Eustrath HD"
 python -m unittest tests.test_headless_runtime.HeadlessRuntimeTests.test_external_stage01_original_isn_and_map_drive_starting_unit_mobility -v
 ```
 
