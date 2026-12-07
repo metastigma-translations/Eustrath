@@ -882,7 +882,6 @@ def run_npc_targetless_move_pattern_replay() -> tuple[str, RuntimeState]:
     attacker.target.kind = "region"
     attacker.target.region = Region(23, 23, 2, 2)
     attacker.current_energy = 5000
-    attacker.current_hp = calculate_max_hp(runtime.state, attacker.name)
     attacker.action_gauge = 10000.0
     ammo = list(attacker.ammo)
     ammo[0] = 8
@@ -899,6 +898,7 @@ def run_npc_targetless_move_pattern_replay() -> tuple[str, RuntimeState]:
     attacker_pilot.player_controlled = False
     attacker_pilot.pp_levels = (0,) * 15
     attacker_pilot.pp_flags = (0,) * 15
+    attacker.current_hp = calculate_max_hp(runtime.state, attacker.name)
 
     opponent = runtime._unit("Inishiard")
     opponent.unit_info_name = "Tianerx Optimus"
