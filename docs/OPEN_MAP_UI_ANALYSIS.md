@@ -8,6 +8,34 @@ This note records the non-focused `OpenMapUiController` input path from the reta
 - SHA-256: `495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148`.
 - Addresses below are Thumb IMP / instruction addresses. Even addresses are used for disassembly; Objective-C metadata IMPs may show the corresponding odd Thumb pointer.
 
+## Runtime entry into the FieldMapScreen
+
+The allocation path is also reachable from the original stage-phase dispatcher; it is not merely an isolated constructor found in the class metadata.
+
+`GameStage.enterPhase:` (Thumb `0x1865c`) stores the requested phase and dispatches on the phase value. Its phase-2 branch is:
+
+1. Load the direct `FieldMapScreen` class reference (class `0x782e8`, classref slot `0x7b2e4`).
+2. Send the class selector `screen`.
+3. Send `setFieldScreen:` to the current `GameStage` with that screen object.
+4. Store the screen as the current screen and send `setGameStage:` back to it.
+5. Send `presentAsMainScreen` to present the screen.
+
+The neighbouring cases dispatch to other screen classes: phase 1 and phase 3 use `WorldMapScreen`; phase 4 uses `IntermissionScreen`; phase 5 uses `EndingScreen`. This documents the switch's observed numeric mapping; it does not infer a friendlier phase enum name.
+
+The inherited `ScreenViewController.screen` class method (Thumb `0x31cc4`) calls `newScreen` and autoreleases the result. `newScreen` (Thumb `0x31ce4`) obtains `nibName`, allocates `self`, then calls `initWithNibName:bundle:` with a nil bundle. This is the route into `FieldMapScreen.initWithNibName:bundle:` described above. The original archive contains `FieldMapScreen.nib`, whose class/outlet strings identify the view and panel collaborators but do not name either map-UI controller; the controller object is made by the Objective-C initializer.
+
+## NIB cross-check for the Focused controller
+
+The retained original archive was inspected for every `.nib` member (including `FieldMapScreen.nib`). An ASCII/class-name scan found neither `FocusedMapUiController` nor `OpenMapUiController` in the archived NIB payloads. `FieldMapScreen.nib` instead names its view outlets and collaborators (`MapTouchView`, `MapEffectView`, `UnitInfoPanel`, `ActiveUnitList`, `AbilityPanel`, `UnitStatusPanel`, `PilotStatusPanel`, and others).
+
+Combined with the Mach-O class-reference scan:
+
+- `OpenMapUiController` has the explicit classref used by `FieldMapScreen.initWithNibName:bundle:`.
+- `FocusedMapUiController` has a registered class object and a substantial method list, but no direct classref in `__DATA,__objc_classrefs`.
+- The archived NIBs do not name the Focused controller, and the inspected executable selectors do not reveal a class-name lookup call that would account for it.
+
+The strongest supported conclusion is therefore that `FocusedMapUiController` is **not the controller used by the normal FieldMapScreen construction path**. It may be a leftover/legacy implementation or have an as-yet-unidentified indirect owner; the current evidence does not justify choosing between those explanations. No gameplay integration should be based on that controller until a concrete construction or call site is found.
+
 ## Controller construction and initial state
 
 The original `FieldMapScreen.initWithNibName:bundle:` (Thumb IMP `0x302b8`, Objective-C IMP pointer `0x302b9`) settles the controller choice directly in its constructor:
