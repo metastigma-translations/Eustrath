@@ -533,7 +533,7 @@ def execute_focused_command_heal(
             "method": "setEffect:",
             "unit": target.name,
             "effect": 40,
-            rendered=False,
+            "rendered": False,
         })
         _step(
             state, "commandHeal", selectors[-1],
