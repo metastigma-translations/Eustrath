@@ -20,6 +20,10 @@ from tools.validate_maps import FieldTypeGrid, parse_field_type_grid
 
 # Temporary readable terrain palette until the original image payloads are
 # available. These colors group native terrain categories; they are not art.
+UI_FONT = "TkDefaultFont"
+MONO_FONT = "TkFixedFont"
+
+
 TERRAIN_COLORS: dict[str, str] = {
     "nl": "#18232b", "--": "#18232b",
     "pl": "#829568", "rd": "#a69a73", "wd": "#71845a",
@@ -214,11 +218,11 @@ class EustrathDesktopApp:
         header.pack(fill="x")
         tk.Label(
             header, text="THE WAR OF EUSTRATH", bg="#252d32", fg="#e7e1d1",
-            font=("Segoe UI", 17, "bold"),
+            font=(UI_FONT, 17, "bold"),
         ).pack(side="left")
         tk.Label(
             header, text="STAGE 01  /  DESKTOP PROTOTYPE", bg="#252d32", fg="#9eb2ad",
-            font=("Segoe UI", 9, "bold"),
+            font=(UI_FONT, 9, "bold"),
         ).pack(side="right", padx=6)
 
         body = tk.Frame(self.root, bg="#1b2024", padx=12, pady=12)
@@ -231,42 +235,56 @@ class EustrathDesktopApp:
             map_frame, width=width, height=height, bg="#10171b",
             highlightthickness=0, scrollregion=(0, 0, width, height),
         )
-        self.canvas.pack(fill="both", expand=True)
+        map_frame.grid_rowconfigure(0, weight=1)
+        map_frame.grid_columnconfigure(0, weight=1)
+        vertical_scroll = tk.Scrollbar(
+            map_frame, orient="vertical", command=self.canvas.yview
+        )
+        horizontal_scroll = tk.Scrollbar(
+            map_frame, orient="horizontal", command=self.canvas.xview
+        )
+        self.canvas.configure(
+            xscrollcommand=horizontal_scroll.set,
+            yscrollcommand=vertical_scroll.set,
+        )
+        self.canvas.grid(row=0, column=0, sticky="nsew")
+        vertical_scroll.grid(row=0, column=1, sticky="ns")
+        horizontal_scroll.grid(row=1, column=0, sticky="ew")
         self.canvas.bind("<Button-1>", self._on_map_click)
 
         side = tk.Frame(body, bg="#252d32", width=300, padx=14, pady=14)
         side.pack(side="right", fill="y", padx=(12, 0))
         side.pack_propagate(False)
-        tk.Label(side, text="FIELD UNITS", bg="#252d32", fg="#dcd7ca", font=("Segoe UI", 11, "bold")).pack(anchor="w")
+        tk.Label(side, text="FIELD UNITS", bg="#252d32", fg="#dcd7ca", font=(UI_FONT, 11, "bold")).pack(anchor="w")
         self.unit_list = tk.Listbox(
             side, bg="#182126", fg="#e0e4df", selectbackground="#486a73",
-            selectforeground="#ffffff", relief="flat", font=("Segoe UI", 10),
+            selectforeground="#ffffff", relief="flat", font=(UI_FONT, 10),
             activestyle="none", height=12,
         )
         self.unit_list.pack(fill="x", pady=(8, 14))
         self.unit_list.bind("<<ListboxSelect>>", self._on_unit_selected)
-        tk.Label(side, text="SELECTED UNIT", bg="#252d32", fg="#9eb2ad", font=("Segoe UI", 8, "bold")).pack(anchor="w")
+        tk.Label(side, text="SELECTED UNIT", bg="#252d32", fg="#9eb2ad", font=(UI_FONT, 8, "bold")).pack(anchor="w")
         self.details = tk.Label(
             side, text="", justify="left", anchor="nw", bg="#182126", fg="#e7e1d1",
-            padx=10, pady=10, font=("Consolas", 10), height=7,
+            padx=10, pady=10, font=(MONO_FONT, 10), height=7,
         )
         self.details.pack(fill="x", pady=(6, 14))
         self.status = tk.StringVar(value="Choose a highlighted cell to move the active unit.")
         tk.Label(
             side, textvariable=self.status, wraplength=265, justify="left", anchor="nw",
-            bg="#252d32", fg="#c5cfc9", font=("Segoe UI", 9),
+            bg="#252d32", fg="#c5cfc9", font=(UI_FONT, 9),
         ).pack(fill="x", pady=(0, 12))
         self.finish_button = tk.Button(
             side, text="END PLAYER TURN", command=self._end_turn,
             bg="#b28d54", fg="#171b1d", activebackground="#d0ac72",
-            relief="flat", font=("Segoe UI", 10, "bold"), padx=10, pady=9,
+            relief="flat", font=(UI_FONT, 10, "bold"), padx=10, pady=9,
         )
         self.finish_button.pack(fill="x", side="bottom")
         tk.Label(
             side,
             text="First playable slice: original Stage01 setup, field map, unit selection and native player movement. The next AI phase and combat UI are not connected to this window yet.",
             bg="#252d32", fg="#9aa7a4", wraplength=265, justify="left",
-            font=("Segoe UI", 8),
+            font=(UI_FONT, 8),
         ).pack(fill="x", side="bottom", pady=(12, 12))
 
         self.canvas.bind("<Configure>", lambda _event: self._draw_map())
@@ -311,7 +329,7 @@ class EustrathDesktopApp:
                           fill=color, outline="#10171b", width=1, tags=(f"unit:{name}",))
             initials = "".join(part[0] for part in name.replace("-", " ").split()[:2]).upper()
             c.create_text(x0 + s / 2, y0 + s / 2, text=initials[:2], fill="#182126",
-                          font=("Segoe UI", 7, "bold"), tags=(f"unit:{name}",))
+                          font=(UI_FONT, 7, "bold"), tags=(f"unit:{name}",))
         active = self.session.state.units[self.session.active_unit_name]
         if active.cell_position is not None:
             x, y = active.cell_position.x, active.cell_position.y
@@ -369,8 +387,8 @@ class EustrathDesktopApp:
         if self.selected_unit != self.session.active_unit_name:
             self.status.set("Select the active player unit first.")
             return
-        x = int(event.x // self.tile_size)
-        y = int(event.y // self.tile_size)
+        x = int(self.canvas.canvasx(event.x) // self.tile_size)
+        y = int(self.canvas.canvasy(event.y) // self.tile_size)
         if not (0 <= x < self.session.field_grid.width and 0 <= y < self.session.field_grid.height):
             return
         if self.session.state.stage.did_move:
