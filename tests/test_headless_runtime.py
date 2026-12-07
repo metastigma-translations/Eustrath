@@ -3302,6 +3302,16 @@ class BattleShowSceneCompositionTests(unittest.TestCase):
         self.assertTrue(finish.awaiting_user_touch)
         self.assertEqual(finish.combat.branch.dispatch_selector, "finishBattle")
         self.assertIsNotNone(finish.combat.battle_finish)
+        experience = finish.combat.battle_finish.experience
+        self.assertFalse(experience.opponent_countered)
+        self.assertIsNone(
+            experience.counter_destroyed,
+            "negative counterResult.damage means no reverse AttackResult exists",
+        )
+        self.assertEqual(
+            experience.experience_after,
+            finish.combat.battle_finish.experience.experience_before,
+        )
         self.assertEqual(finish.unit_effects.action_gauge_cost, 10000.0)
         self.assertEqual(attacker.action_gauge, -2000.0)
         self.assertTrue(stage.turn_results_shown)
