@@ -1056,13 +1056,20 @@ def run_npc_targetless_move_pattern_replay() -> tuple[str, RuntimeState]:
             {"user_touch_ready": runtime.wait_for_user_touch()},
         )[1],
     )
+    def finish_presentation() -> dict[str, object]:
+        report = runtime.finish_turn_presentation(document)
+        if report is None:
+            raise AssertionError("targetless finishTurn presentation did not produce its report")
+        return {
+            "battle_screen_cleared": report.battle_screen_cleared,
+            "event_flush_completed": report.event_flush.completed,
+            "turn_presentation_completed": stage.turn_presentation_completed,
+        }
+
     recorder.record_step(
         "finish-targetless-presentation",
         {},
-        lambda: {
-            "presentation_completed": runtime.finish_turn_presentation(document).completed,
-            "turn_presentation_completed": stage.turn_presentation_completed,
-        },
+        finish_presentation,
     )
     return recorder.to_jsonl(), runtime.state
 
