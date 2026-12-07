@@ -4,8 +4,9 @@ The original ARMv7 GameStage.unit:mayUsePP:minWill:expectation: temporarily
 activates a Pilot PP, evaluates Map.battleExpectation:, cancels the temporary
 activation, and permanently activates the PP only when the returned score is
 strictly better than the caller's current expectation. The Map expectation
-scorer is a separate operation; callers inject its result until its full
-terrain/combat model has been reconstructed.
+scorer is implemented as a separate headless operation; callers may inject
+results for isolated tests, while HeadlessScenarioRuntime uses the native
+outer Map scorer by default.
 """
 from __future__ import annotations
 
@@ -108,6 +109,7 @@ class NativeDefensivePPActionsReport:
     initial_expectation: NativeBattleExpectation
     final_expectation: NativeBattleExpectation
     attempts: tuple[NativePPExpectationAttempt, ...]
+    map_expectation_report: NativeMapBattleExpectationReport | None = None
 
     @property
     def activated_indices(self) -> tuple[int, ...]:
@@ -133,8 +135,8 @@ def evaluate_native_defensive_pp_sequence(
       including an activated PP10, when PP10 improved it.
 
     This composes the order and thresholds around the exact mayUsePP helper.
-    The initial Map.battleExpectation: and candidate expectation calculations
-    are still injected rather than approximated here.
+    This leaf composes the order around an injected evaluator. The runtime's
+    default evaluator now supplies the reconstructed native Map scorer.
     """
     if not isinstance(state, RuntimeState):
         raise ValueError("state must be a RuntimeState")

@@ -3,7 +3,14 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
-from tools.ai_expectation import NativeBattleExpectation
+from tools.ai_expectation import (
+    NativeBattleExpectation,
+    NativeBattleExpectationOfUnitReport,
+    NativeMapBattleExpectationReport,
+    NativeDefensivePPActionsReport,
+)
+from tools.mobility_map import MobilityMap
+from tools.headless_runtime import NonPlayerTurnAreaAndDefensivePPReport
 from tools.headless_runtime import HeadlessScenarioRuntime
 from tools.runtime_state import Position, Region
 from tools.unit_movement_stats import resolve_unit_info
@@ -402,6 +409,203 @@ class NonPlayerTurnAreaAttackBranchTests(unittest.TestCase):
         self.assertIsNone(report.defensive_pp)
         scorer.assert_not_called()
         self.assertTrue(runtime.state.stage.turn_finished_condition_signaled)
+
+
+    def test_post_pp_selected_opponent_moves_then_requests_psychics_panel_and_battle(self):
+        runtime, _attacker, _targets, grid, _rolls = self.make_runtime(
+            attack_preference=1
+        )
+        area_report = self.execute(runtime, grid, {})
+        active = runtime.state.units["Legnus"]
+        active.cell_position = Position(0, 0)
+        runtime.state.stage.map_units[:] = ["Legnus", "Enemy"]
+        enemy = runtime.state.units.get("Enemy")
+        if enemy is None:
+            enemy = runtime._unit("Enemy")
+        enemy.cell_position = Position(1, 1)
+
+        mobility_map = MobilityMap(
+            width=2,
+            height=2,
+            cell_mobility=(3, 2, 2, 1),
+            backpointers=bytes((1, 2, 3, 2)),
+            start=Position(0, 0),
+        )
+        selected_unit = NativeBattleExpectationOfUnitReport(
+            unit_name="Legnus",
+            queried_position=Position(1, 0),
+            moved=True,
+            expectation=NativeBattleExpectation(25.0),
+            selected_weapon_index=2,
+            opponent_unit_name="Enemy",
+            opponent_weapon_index=1,
+            own_attack_score=30.0,
+            counter_attack_score=5.0,
+        )
+        map_report = NativeMapBattleExpectationReport(
+            unit_name="Legnus",
+            origin=Position(0, 0),
+            mobility=2,
+            movement_type=0,
+            mobility_map=mobility_map,
+            mobility_occupancy=bytes((1, 0, 0, 1)),
+            unit_placed=bytes((0, 0, 0, 1)),
+            queue_positions=(Position(0, 0), Position(1, 0)),
+            evaluated_positions=(Position(0, 0), Position(1, 0)),
+            selected_position=Position(1, 0),
+            selected_unit_report=selected_unit,
+            expectation=NativeBattleExpectation(25.0),
+        )
+        pp_report = NativeDefensivePPActionsReport(
+            unit_name="Legnus",
+            initial_expectation=NativeBattleExpectation(10.0),
+            final_expectation=NativeBattleExpectation(25.0),
+            attempts=(),
+            map_expectation_report=map_report,
+        )
+        composed = NonPlayerTurnAreaAndDefensivePPReport(
+            area_branch=area_report,
+            defensive_pp=pp_report,
+        )
+
+        report = runtime.execute_non_player_turn_post_pp_action(composed)
+
+        self.assertEqual(report.action, "attack_selected_opponent")
+        self.assertEqual(active.cell_position, Position(1, 0))
+        self.assertTrue(report.logical_movement_applied)
+        self.assertEqual(report.movement_waypoints, (Position(1, 0),))
+        self.assertTrue(report.ai_use_full_force_requested)
+        self.assertTrue(report.ai_use_psychics_requested)
+        self.assertTrue(report.attack_panel_requested)
+        self.assertFalse(report.move_as_move_pattern_requested)
+        self.assertEqual(report.wait_argument_u32, 0x33333333)
+        self.assertEqual(runtime.state.stage.active_weapon, 2)
+        self.assertEqual(runtime.state.stage.opponent_unit, "Enemy")
+        self.assertEqual(runtime.state.stage.opponent_weapon, -1)
+        self.assertTrue(runtime.state.stage.did_move)
+        self.assertFalse(runtime.state.stage.turn_finished_condition_signaled)
+
+        events = runtime.state.scene_events
+        kinds = [event["type"] for event in events]
+        first_new_event = kinds.index("unit_ai_use_full_force_requested")
+        kinds = kinds[first_new_event:]
+        expected = [
+            "unit_ai_use_full_force_requested",
+            "native_wait_requested",
+            "map_move_unit_to_cell_requested",
+            "unit_position_updated",
+            "game_stage_focus_active_unit_requested",
+            "unit_ai_use_psychics_requested",
+            "game_stage_attack_panel_for_ai_attack_requested",
+            "game_stage_maybe_do_battle_requested",
+        ]
+        positions = [kinds.index(kind) for kind in expected]
+        self.assertEqual(positions, sorted(positions))
+        psychic = next(e for e in events if e["type"] == "unit_ai_use_psychics_requested")
+        self.assertEqual(psychic["opponentWeapon_argument"], 2)
+        self.assertEqual(psychic["withWeapon_argument"], 1)
+
+    def test_post_pp_without_opponent_requests_move_pattern_and_maybe_battle(self):
+        runtime, _attacker, _targets, grid, _rolls = self.make_runtime(
+            attack_preference=1
+        )
+        area_report = self.execute(runtime, grid, {})
+        active = runtime.state.units["Legnus"]
+        origin = active.cell_position
+        mobility_map = MobilityMap(
+            width=2, height=2, cell_mobility=(2, 1, 1, 0),
+            backpointers=bytes((1, 2, 3, 0)), start=origin,
+        )
+        map_report = NativeMapBattleExpectationReport(
+            unit_name="Legnus",
+            origin=origin,
+            mobility=1,
+            movement_type=0,
+            mobility_map=mobility_map,
+            mobility_occupancy=bytes((1, 0, 0, 0)),
+            unit_placed=bytes((0, 0, 0, 0)),
+            queue_positions=(origin,),
+            evaluated_positions=(origin,),
+            selected_position=None,
+            selected_unit_report=None,
+            expectation=NativeBattleExpectation(0.0),
+        )
+        pp_report = NativeDefensivePPActionsReport(
+            unit_name="Legnus",
+            initial_expectation=NativeBattleExpectation(0.0),
+            final_expectation=NativeBattleExpectation(0.0),
+            attempts=(),
+            map_expectation_report=map_report,
+        )
+        composed = NonPlayerTurnAreaAndDefensivePPReport(area_report, pp_report)
+
+        report = runtime.execute_non_player_turn_post_pp_action(composed)
+
+        self.assertEqual(report.action, "move_as_move_pattern")
+        self.assertTrue(report.move_as_move_pattern_requested)
+        self.assertFalse(report.ai_use_full_force_requested)
+        self.assertFalse(report.ai_use_psychics_requested)
+        self.assertFalse(report.attack_panel_requested)
+        self.assertTrue(report.maybe_do_battle_requested)
+        self.assertEqual(active.cell_position, origin)
+        self.assertIsNone(runtime.state.stage.did_move)
+        self.assertFalse(runtime.state.stage.turn_finished_condition_signaled)
+        self.assertIn(
+            "map_move_as_move_pattern_requested",
+            [event["type"] for event in runtime.state.scene_events],
+        )
+
+    def test_post_pp_current_position_skips_wait_and_map_move(self):
+        runtime, _attacker, _targets, grid, _rolls = self.make_runtime(
+            attack_preference=1
+        )
+        area_report = self.execute(runtime, grid, {})
+        active = runtime.state.units["Legnus"]
+        origin = active.cell_position
+        enemy = runtime._unit("Enemy")
+        enemy.cell_position = Position(1, 1)
+        runtime.state.stage.map_units[:] = ["Legnus", "Enemy"]
+        mobility_map = MobilityMap(
+            width=2, height=2, cell_mobility=(2, 1, 1, 0),
+            backpointers=bytes((1, 2, 3, 0)), start=origin,
+        )
+        selected_unit = NativeBattleExpectationOfUnitReport(
+            unit_name="Legnus",
+            queried_position=origin,
+            moved=False,
+            expectation=NativeBattleExpectation(12.0),
+            selected_weapon_index=0,
+            opponent_unit_name="Enemy",
+            opponent_weapon_index=2,
+            own_attack_score=12.0,
+            counter_attack_score=0.0,
+        )
+        map_report = NativeMapBattleExpectationReport(
+            unit_name="Legnus", origin=origin, mobility=1, movement_type=0,
+            mobility_map=mobility_map, mobility_occupancy=bytes((1, 0, 0, 1)),
+            unit_placed=bytes((0, 0, 0, 1)), queue_positions=(origin,),
+            evaluated_positions=(origin,), selected_position=origin,
+            selected_unit_report=selected_unit,
+            expectation=NativeBattleExpectation(12.0),
+        )
+        pp_report = NativeDefensivePPActionsReport(
+            unit_name="Legnus", initial_expectation=NativeBattleExpectation(12.0),
+            final_expectation=NativeBattleExpectation(12.0), attempts=(),
+            map_expectation_report=map_report,
+        )
+        composed=NonPlayerTurnAreaAndDefensivePPReport(area_report,pp_report)
+
+        report=runtime.execute_non_player_turn_post_pp_action(composed)
+
+        self.assertEqual(report.action, "attack_selected_opponent")
+        self.assertIsNone(report.wait_argument_u32)
+        event_types=[e["type"] for e in runtime.state.scene_events]
+        self.assertNotIn("native_wait_requested",event_types)
+        self.assertNotIn("map_move_unit_to_cell_requested",event_types)
+        self.assertNotIn("game_stage_focus_active_unit_requested",event_types)
+        self.assertIn("unit_ai_use_psychics_requested",event_types)
+        self.assertIn("game_stage_maybe_do_battle_requested",event_types)
+
 
 
 if __name__ == "__main__":

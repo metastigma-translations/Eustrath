@@ -15,7 +15,7 @@ from typing import Any, Mapping
 try:
     from tools.ai_expectation import (
         NativeBattleExpectation, NativePPExpectationAttempt,
-        NativeDefensivePPActionsReport,
+        NativeDefensivePPActionsReport, NativeMapBattleExpectationReport,
         try_activate_pp_for_better_expectation,
         evaluate_native_defensive_pp_sequence,
         evaluate_native_map_battle_expectation,
@@ -70,7 +70,7 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from ai_expectation import (
         NativeBattleExpectation, NativePPExpectationAttempt,
-        NativeDefensivePPActionsReport,
+        NativeDefensivePPActionsReport, NativeMapBattleExpectationReport,
         try_activate_pp_for_better_expectation,
         evaluate_native_defensive_pp_sequence,
         evaluate_native_map_battle_expectation,
@@ -586,11 +586,33 @@ class NonPlayerTurnAreaAttackBranchReport:
 
 
 @dataclass(frozen=True)
+class NonPlayerTurnPostPPActionReport:
+    """Headless representation of the branch immediately after defensive PP."""
+
+    active_unit_name: str
+    action: str
+    opponent_unit_name: str | None
+    selected_position: Position | None
+    selected_own_weapon_index: int
+    selected_opponent_weapon_index: int
+    movement_waypoints: tuple[Position, ...]
+    logical_movement_applied: bool
+    ai_use_full_force_requested: bool
+    ai_use_psychics_requested: bool
+    attack_panel_requested: bool
+    move_as_move_pattern_requested: bool
+    maybe_do_battle_requested: bool
+    wait_argument_u32: int | None
+    turn_finished_condition_signaled: bool
+
+
+@dataclass(frozen=True)
 class NonPlayerTurnAreaAndDefensivePPReport:
-    """Headless composition of the area branch and its defensive-PP fallback."""
+    """Headless composition of the area branch, PP policy and post-PP action."""
 
     area_branch: NonPlayerTurnAreaAttackBranchReport
     defensive_pp: NativeDefensivePPActionsReport | None
+    post_pp_action: NonPlayerTurnPostPPActionReport | None = None
 
     @property
     def callback_returned_early(self) -> bool:
@@ -4609,13 +4631,13 @@ class HeadlessScenarioRuntime:
         *,
         field_grid: FieldTypeGrid | None = None,
     ) -> NativeDefensivePPActionsReport:
-        """Run the native PP9 -> PP10 -> PP12 sequence with a real Map scorer.
+        """Run PP9 -> PP10 -> PP12, retaining the native Map result in force.
 
         When no evaluator is supplied, use evaluate_native_map_battle_expectation
-        for both the initial score and every temporary-PP candidate score. The
-        original .fd grid is loaded from map_directory unless a parsed
-        FieldTypeGrid is passed explicitly. An injected evaluator remains
-        available for isolated leaf tests and synthetic native replays.
+        for the baseline and each temporary-PP candidate. The selected native
+        Map report advances only when its score strictly improves the currently
+        accepted expectation. If a baseline score is supplied explicitly, it
+        must agree with the freshly calculated Map score.
         """
         active_name = self.state.stage.active_unit
         if not isinstance(active_name, str) or not active_name:
@@ -4623,22 +4645,29 @@ class HeadlessScenarioRuntime:
 
         evaluator_injected = evaluate_candidate is not None
         resolved_grid = field_grid
-        evaluation_index = 0
+        accepted_map_report: NativeMapBattleExpectationReport | None = None
+        accepted_score: float | None = None
 
         if evaluate_candidate is None:
             if resolved_grid is None:
                 resolved_grid = self._load_current_map_grid()
 
-            def evaluate_candidate(candidate_state, candidate_unit):
-                nonlocal evaluation_index
+            def run_native_map_evaluation(candidate_state, candidate_unit, kind):
+                nonlocal accepted_map_report, accepted_score
                 native_report = evaluate_native_map_battle_expectation(
                     candidate_state,
                     candidate_unit,
                     resolved_grid,
                 )
-                kind = "initial" if evaluation_index == 0 else "temporary_pp_candidate"
-                evaluation_index += 1
+                if (
+                    accepted_score is None
+                    or native_report.expectation.score > accepted_score
+                ):
+                    accepted_score = native_report.expectation.score
+                    accepted_map_report = native_report
                 selected = native_report.selected_unit_report
+                pilot_name = candidate_state.units[candidate_unit].pilot_name
+                pilot = candidate_state.pilots.get(pilot_name) if pilot_name else None
                 self.state.scene_events.append({
                     "type": "non_player_turn_map_battle_expectation_evaluated",
                     "method": "Map.battleExpectation:",
@@ -4654,20 +4683,37 @@ class HeadlessScenarioRuntime:
                     "selected_opponent": (
                         None if selected is None else selected.opponent_unit_name
                     ),
-                    "selected_weapon_index": (
+                    "selected_own_weapon_index": (
                         -1 if selected is None else selected.selected_weapon_index
+                    ),
+                    "selected_opponent_weapon_index": (
+                        -1 if selected is None else selected.opponent_weapon_index
                     ),
                     "evaluated_position_count": len(native_report.evaluated_positions),
                     "field_grid": resolved_grid.path,
                     "temporary_pp_flags": (
-                        list(candidate_state.pilots[
-                            candidate_state.units[candidate_unit].pilot_name
-                        ].temp_pp_flags)
-                        if candidate_state.units[candidate_unit].pilot_name is not None
-                        else None
+                        list(pilot.temp_pp_flags) if pilot is not None else None
+                    ),
+                    "active_pp_flags": (
+                        list(pilot.pp_flags) if pilot is not None else None
                     ),
                 })
-                return native_report.expectation
+                return native_report
+
+            baseline_map_report = run_native_map_evaluation(
+                self.state, active_name, "initial"
+            )
+            if initial_expectation is None:
+                initial_expectation = baseline_map_report.expectation
+            elif initial_expectation.score != baseline_map_report.expectation.score:
+                raise ValueError(
+                    "supplied initial expectation does not match the native Map.battleExpectation: score"
+                )
+
+            def evaluate_candidate(candidate_state, candidate_unit):
+                return run_native_map_evaluation(
+                    candidate_state, candidate_unit, "temporary_pp_candidate"
+                ).expectation
 
         if initial_expectation is None:
             initial_expectation = evaluate_candidate(self.state, active_name)
@@ -4682,6 +4728,8 @@ class HeadlessScenarioRuntime:
             initial_expectation,
             evaluate_candidate,
         )
+        if accepted_map_report is not None:
+            report = replace(report, map_expectation_report=accepted_map_report)
         self.state.scene_events.append({
             "type": "non_player_turn_defensive_pp_sequence_reported",
             "method": "GameStage.runNonPlayerTurn",
@@ -4748,6 +4796,174 @@ class HeadlessScenarioRuntime:
             field_grid=field_grid,
         )
 
+    def execute_non_player_turn_post_pp_action(
+        self,
+        composed_report: NonPlayerTurnAreaAndDefensivePPReport,
+    ) -> NonPlayerTurnPostPPActionReport:
+        """Mirror the immediate runNonPlayerTurn branch after PP9/PP10/PP12.
+
+        With an opponent, the native code requests aiUseFullForce, optionally
+        waits and moves to the winning cell through Map.moveUnit:toCell:, focuses
+        the active Unit, invokes aiUsePsychicsAgainst:opponentWeapon:withWeapon:,
+        shows the AI attack panel, stores opponentUnit/opponentWeapon=-1, then
+        calls maybeDoBattle. Without an opponent it calls moveAsMovePattern:
+        and then maybeDoBattle. The latter movement policy and psychic PP
+        internals remain requests rather than simulated state transitions.
+        """
+        if not isinstance(composed_report, NonPlayerTurnAreaAndDefensivePPReport):
+            raise ValueError("composed_report must be a NonPlayerTurnAreaAndDefensivePPReport")
+        if composed_report.callback_returned_early:
+            raise ValueError("post-PP continuation is unreachable after a repair/area early return")
+        defensive = composed_report.defensive_pp
+        if defensive is None or defensive.map_expectation_report is None:
+            raise ValueError(
+                "post-PP continuation requires the native Map expectation report; "
+                "injected evaluator results do not contain a selected opponent or cell"
+            )
+
+        map_report = defensive.map_expectation_report
+        active_name = self.state.stage.active_unit
+        if active_name != map_report.unit_name or active_name != defensive.unit_name:
+            raise ValueError("native Map expectation report does not match GameStage.activeUnit")
+        active = self.state.units.get(active_name)
+        if active is None or active.cell_position is None:
+            raise ValueError("active Unit has no current cellPosition")
+
+        selected = map_report.selected_unit_report
+        selected_position = map_report.selected_position
+        movement_waypoints: tuple[Position, ...] = ()
+        logical_movement_applied = False
+        full_force_requested = False
+        psychics_requested = False
+        panel_requested = False
+        pattern_move_requested = False
+        wait_argument: int | None = None
+        action = "move_as_move_pattern"
+
+        if selected is not None and selected.opponent_unit_name is not None:
+            if selected_position is None:
+                raise ValueError("selected opponent exists without a native selected position")
+            opponent_name = selected.opponent_unit_name
+            if opponent_name not in self.state.units:
+                raise ValueError(f"selected opponent Unit {opponent_name!r} is not loaded")
+
+            # Unit.aiUseFullForce is called before the selected-cell comparison.
+            full_force_requested = True
+            self.state.scene_events.append({
+                "type": "unit_ai_use_full_force_requested",
+                "method": "Unit.aiUseFullForce",
+                "unit": active_name,
+                "random_roll_simulated": False,
+            })
+            self.state.stage.active_weapon = selected.selected_weapon_index
+
+            if selected_position != active.cell_position:
+                self.state.stage.did_move = True
+                wait_argument = 0x33333333
+                self.state.scene_events.append({
+                    "type": "native_wait_requested",
+                    "method": "_DLWaitTime",
+                    "raw_argument_u32": wait_argument,
+                    "duration_seconds_decoded": None,
+                })
+                self.state.scene_events.append({
+                    "type": "map_move_unit_to_cell_requested",
+                    "method": "Map.moveUnit:toCell:",
+                    "unit": active_name,
+                    "destination": {
+                        "x": selected_position.x,
+                        "y": selected_position.y,
+                    },
+                    "path_source": "Map.battleExpectation: mobility backpointers",
+                    "visual_animation_simulated": False,
+                })
+                waypoints = self.apply_backpointer_movement_path(
+                    active_name,
+                    map_report.mobility_map.backpointers,
+                    map_report.mobility_map.width,
+                    map_report.mobility_map.height,
+                    selected_position,
+                )
+                movement_waypoints = tuple(waypoints)
+                logical_movement_applied = (
+                    active.cell_position == selected_position
+                )
+                self.state.scene_events.append({
+                    "type": "game_stage_focus_active_unit_requested",
+                    "method": "GameStage.focusActiveUnit",
+                    "unit": active_name,
+                    "visual_focus_simulated": False,
+                })
+
+            # This call order follows the native ABI: selector argument 2 gets
+            # the +8 struct field (active Unit's selected weapon); argument 3
+            # gets the +24 field (opponent's counter weapon).
+            psychics_requested = True
+            self.state.scene_events.append({
+                "type": "unit_ai_use_psychics_requested",
+                "method": "Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon:",
+                "unit": active_name,
+                "opponent_unit": opponent_name,
+                "opponentWeapon_argument": selected.selected_weapon_index,
+                "withWeapon_argument": selected.opponent_weapon_index,
+                "native_struct_active_weapon_index": selected.selected_weapon_index,
+                "native_struct_opponent_weapon_index": selected.opponent_weapon_index,
+                "psychic_pp_effects_simulated": False,
+            })
+
+            panel_requested = True
+            self.state.scene_events.append({
+                "type": "game_stage_attack_panel_for_ai_attack_requested",
+                "method": "GameStage.showAttackPanelForAIAttack",
+                "active_unit": active_name,
+                "opponent_unit": opponent_name,
+                "visual_panel_simulated": False,
+            })
+            self.state.stage.opponent_unit = opponent_name
+            self.state.stage.opponent_weapon = -1
+            action = "attack_selected_opponent"
+        else:
+            opponent_name = None
+            pattern_move_requested = True
+            self.state.scene_events.append({
+                "type": "map_move_as_move_pattern_requested",
+                "method": "Map.moveAsMovePattern:",
+                "unit": active_name,
+                "move_pattern": active.move_pattern,
+                "native_method_imp": "0xabed",
+                "movement_policy_simulated": False,
+                "reason": "native targetless movement policy is not yet ported",
+            })
+
+        self.state.scene_events.append({
+            "type": "game_stage_maybe_do_battle_requested",
+            "method": "GameStage.maybeDoBattle",
+            "active_unit": active_name,
+            "selected_opponent": opponent_name,
+            "battle_dispatch_simulated": False,
+        })
+        return NonPlayerTurnPostPPActionReport(
+            active_unit_name=active_name,
+            action=action,
+            opponent_unit_name=opponent_name,
+            selected_position=selected_position,
+            selected_own_weapon_index=(
+                -1 if selected is None else selected.selected_weapon_index
+            ),
+            selected_opponent_weapon_index=(
+                -1 if selected is None else selected.opponent_weapon_index
+            ),
+            movement_waypoints=movement_waypoints,
+            logical_movement_applied=logical_movement_applied,
+            ai_use_full_force_requested=full_force_requested,
+            ai_use_psychics_requested=psychics_requested,
+            attack_panel_requested=panel_requested,
+            move_as_move_pattern_requested=pattern_move_requested,
+            maybe_do_battle_requested=True,
+            wait_argument_u32=wait_argument,
+            turn_finished_condition_signaled=self.state.stage.turn_finished_condition_signaled,
+        )
+
     def execute_non_player_turn_area_then_defensive_pp_fallback(
         self,
         terrain_types: list[int] | tuple[int, ...],
@@ -4785,9 +5001,24 @@ class HeadlessScenarioRuntime:
                 evaluate_candidate=evaluate_candidate,
                 field_grid=field_grid,
             )
+        post_pp_action = None
+        if (
+            defensive_report is not None
+            and isinstance(
+                defensive_report.map_expectation_report,
+                NativeMapBattleExpectationReport,
+            )
+        ):
+            composed = NonPlayerTurnAreaAndDefensivePPReport(
+                area_branch=area_report,
+                defensive_pp=defensive_report,
+            )
+            post_pp_action = self.execute_non_player_turn_post_pp_action(composed)
+
         return NonPlayerTurnAreaAndDefensivePPReport(
             area_branch=area_report,
             defensive_pp=defensive_report,
+            post_pp_action=post_pp_action,
         )
 
     def try_non_player_turn_pp_for_better_expectation(

@@ -196,3 +196,21 @@ This is a headless continuation API, not a claim that the remaining native movem
 
 
 The repair + area + defensive-PP boundary is now available as one explicit headless composer: execute_non_player_turn_area_then_defensive_pp_fallback(...). It always runs the verified repair and area branches first, runs the native initial/candidate Map scorer plus PP9/10/12 only when those branches report that the callback continues, and skips PP evaluation after a repair/area early return. The composer still stops at the post-PP movement / ordinary-attack decision boundary.
+
+
+## 2026-12-07 progress — post-PP AI action selection
+
+The native Map report is now retained in NativeDefensivePPActionsReport when the native scorer is used. It tracks the baseline result and only advances the retained result when a temporary PP strictly improves the score; therefore the selected target/cell/weapon payload corresponds to the PP state left active after the PP9/10/12 sequence, not merely the last attempted probe.
+
+Added execute_non_player_turn_post_pp_action(...) for the next runNonPlayerTurn block. When the Map report contains an opponent it requests Unit.aiUseFullForce, records the raw _DLWaitTime argument 0x33333333 when the selected CGPoint differs, applies the already reconstructed Map mobility backpointer path through logical setCellPosition updates, requests GameStage.focusActiveUnit, records the exact ABI argument values passed to Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon:, requests GameStage.showAttackPanelForAIAttack, stores GameStage.opponentUnit and opponentWeapon=-1, then records GameStage.maybeDoBattle. If no opponent is selected, it records a Map.moveAsMovePattern: request and then maybeDoBattle; the complex targetless movement algorithm itself is not claimed as ported.
+
+The method deliberately does not emulate stochastic aiUseFullForce internals, psychic PP decision internals, attack-panel rendering, or maybeDoBattle's downstream battle/UI wait. It does not signal turnFinishedCondition. Three tests cover selected-target movement/argument order, the no-opponent move-pattern fallback, and the same-cell no-wait branch.
+
+
+## 2026-12-07 progress — complete the selected-target / targetless branch after PP
+
+The accepted NativeMapBattleExpectationReport is now attached to NativeDefensivePPActionsReport. It is the report whose score actually survives the PP comparison: baseline initially, then only a candidate whose score strictly improves the accepted expectation. This preserves the position, opponent and weapon indexes needed by the next runNonPlayerTurn block.
+
+Added execute_non_player_turn_post_pp_action(...) and connected it to the one-call composer whenever the native Map report is available. The selected-opponent branch follows the recovered order: Unit.aiUseFullForce request; GameStage.activeWeapon = report +8; when CGPoint differs, set didMove, request _DLWaitTime with raw argument 0x33333333, invoke Map.moveUnit:toCell: using the existing mobility backpointers for logical Unit position updates, then request focusActiveUnit; invoke Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon: with the exact native ABI arguments (report +8 in the selector's opponentWeapon slot, report +24 in withWeapon); request showAttackPanelForAIAttack; store opponentUnit and opponentWeapon=-1; finally request maybeDoBattle.
+
+If there is no selected opponent, the branch records Map.moveAsMovePattern: and then maybeDoBattle. Its complex movement-policy algorithm is still not ported, and the stochastic aiUseFullForce / psychic-PP internals, rendered attack panel, and maybeDoBattle battle/UI dispatch are explicit requests, not simulated transitions. The code does not signal turnFinishedCondition. Three tests cover selected-cell movement, exact psychic selector argument order, no-opponent fallback, and no movement wait when the selected position equals the current cell.
