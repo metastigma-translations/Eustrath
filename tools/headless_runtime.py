@@ -614,6 +614,7 @@ class NonPlayerTurnPostPPActionReport:
     move_as_move_pattern_requested: bool
     movement_pattern_selection: NativeAIMovePatternSelection | None
     movement_pattern_route: NativeAIMovePatternRoute | None
+    move_pattern_attack_panel_argument: int | None
     maybe_do_battle_requested: bool
     provoking_background_requested: bool
     wait_argument_u32: int | None
@@ -4978,6 +4979,7 @@ class HeadlessScenarioRuntime:
 
         movement_pattern_selection: NativeAIMovePatternSelection | None = None
         movement_pattern_route: NativeAIMovePatternRoute | None = None
+        move_pattern_attack_panel_argument: int | None = None
         move_unit_to_cell_called = False
         if pattern_move_requested:
             resolved_field_grid = field_grid
@@ -5062,8 +5064,8 @@ class HeadlessScenarioRuntime:
                         "source": "Map.moveAsMovePattern:",
                     })
                     self.state.scene_events.append({
-                        "type": "map_focus_hidden_requested",
-                        "method": "Map.hideFocus",
+                        "type": "field_map_focus_hidden_requested",
+                        "method": "FieldMapScreen.hideFocus",
                         "unit": active_name,
                         "visual_focus_simulated": False,
                         "source": "Map.moveAsMovePattern:",
@@ -5100,12 +5102,16 @@ class HeadlessScenarioRuntime:
                         "logical_movement_applied": logical_movement_applied,
                         "visual_animation_simulated": False,
                     })
+                    # Map.moveAsMovePattern: sends FieldMapScreen.showAttackPanel:2
+                    # only after the non-origin approach point has been moved.
+                    move_pattern_attack_panel_argument = 2
                     self.state.scene_events.append({
-                        "type": "native_map_move_pattern_post_move_requested",
-                        "method": "Map.moveAsMovePattern: post-move selector",
+                        "type": "field_map_attack_panel_requested",
+                        "method": "FieldMapScreen.showAttackPanel:",
                         "unit": active_name,
-                        "native_followup_argument": 2,
-                        "visual_state_simulated": False,
+                        "argument": move_pattern_attack_panel_argument,
+                        "visual_panel_simulated": False,
+                        "source": "Map.moveAsMovePattern:",
                     })
                 else:
                     self.state.scene_events.append({
@@ -5187,6 +5193,7 @@ class HeadlessScenarioRuntime:
             move_as_move_pattern_requested=pattern_move_requested,
             movement_pattern_selection=movement_pattern_selection,
             movement_pattern_route=movement_pattern_route,
+            move_pattern_attack_panel_argument=move_pattern_attack_panel_argument,
             maybe_do_battle_requested=True,
             provoking_background_requested=provoking_background_requested,
             wait_argument_u32=wait_argument,
