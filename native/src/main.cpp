@@ -1,0 +1,280 @@
+#include "eustrath/field_map.hpp"
+#include "eustrath/scenario.hpp"
+
+#include <SDL3/SDL.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <exception>
+#include <iostream>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+namespace {
+
+struct Options {
+    std::string scenarioPath;
+    std::string mapPath;
+};
+
+Options parseArguments(int argc, char** argv) {
+    Options options;
+    for (int i = 1; i < argc; ++i) {
+        const std::string argument = argv[i];
+        if ((argument == "--scenario" || argument == "--map") && i + 1 >= argc) {
+            throw std::runtime_error("missing value after " + argument);
+        }
+        if (argument == "--scenario") options.scenarioPath = argv[++i];
+        else if (argument == "--map") options.mapPath = argv[++i];
+        else if (argument == "--help" || argument == "-h") {
+            std::cout << "Usage: Eustrath --scenario <Stage01.isn|Stage01.txt> --map <Stage01.fd>\n";
+            std::exit(0);
+        } else {
+            throw std::runtime_error("unknown argument: " + argument);
+        }
+    }
+    if (options.scenarioPath.empty() || options.mapPath.empty()) {
+        throw std::runtime_error("both --scenario and --map are required (use --help)");
+    }
+    return options;
+}
+
+struct View {
+    float zoom = 1.0F;
+    float panX = 0.0F;
+    float panY = 0.0F;
+    int selectedX = -1;
+    int selectedY = -1;
+};
+
+struct Geometry {
+    float cellSize = 1.0F;
+    float left = 0.0F;
+    float top = 0.0F;
+};
+
+Geometry calculateGeometry(
+    const eustrath::FieldMap& map, int width, int height, const View& view) {
+    constexpr float margin = 30.0F;
+    const float availableWidth = std::max(100.0F, static_cast<float>(width) - margin * 2.0F);
+    const float availableHeight = std::max(100.0F, static_cast<float>(height) - margin * 2.0F);
+    const float fit = std::min(
+        availableWidth / static_cast<float>(map.width),
+        availableHeight / static_cast<float>(map.height));
+    const float cell = std::clamp(fit * view.zoom, 3.0F, 96.0F);
+    const float mapWidth = cell * static_cast<float>(map.width);
+    const float mapHeight = cell * static_cast<float>(map.height);
+    return {
+        cell,
+        (static_cast<float>(width) - mapWidth) * 0.5F + view.panX,
+        (static_cast<float>(height) - mapHeight) * 0.5F + view.panY
+    };
+}
+
+std::optional<std::pair<int, int>> pointToCell(
+    float x, float y, const eustrath::FieldMap& map, const Geometry& geometry) {
+    const auto mapX = static_cast<int>(std::floor((x - geometry.left) / geometry.cellSize));
+    const auto mapY = static_cast<int>(std::floor((y - geometry.top) / geometry.cellSize));
+    if (mapX < 0 || mapY < 0 ||
+        mapX >= static_cast<int>(map.width) || mapY >= static_cast<int>(map.height)) {
+        return std::nullopt;
+    }
+    return std::pair<int, int>{mapX, mapY};
+}
+
+void updateWindowTitle(
+    SDL_Window* window,
+    const std::string& scenarioName,
+    const eustrath::ScenarioSummary& scenario,
+    const eustrath::FieldMap& map,
+    const View& view) {
+    std::string title = "Eustrath Native | " + scenarioName +
+        " | " + std::to_string(scenario.sectionCount) + " sections" +
+        " | map " + std::to_string(map.width) + "x" + std::to_string(map.height);
+    if (view.selectedX >= 0 && view.selectedY >= 0) {
+        title += " | cell (" + std::to_string(view.selectedX) + "," +
+            std::to_string(view.selectedY) + ") = " +
+            map.at(static_cast<std::size_t>(view.selectedX),
+                   static_cast<std::size_t>(view.selectedY));
+    }
+    title += " | wheel/+/- zoom, arrows pan, Esc quit";
+    SDL_SetWindowTitle(window, title.c_str());
+}
+
+void renderMap(
+    SDL_Renderer* renderer,
+    const eustrath::FieldMap& map,
+    int width,
+    int height,
+    const View& view) {
+    SDL_SetRenderDrawColor(renderer, 20, 22, 26, 255);
+    SDL_RenderClear(renderer);
+
+    const auto geometry = calculateGeometry(map, width, height, view);
+    const float right = geometry.left + geometry.cellSize * static_cast<float>(map.width);
+    const float bottom = geometry.top + geometry.cellSize * static_cast<float>(map.height);
+
+    if (right >= 0.0F && bottom >= 0.0F &&
+        geometry.left < static_cast<float>(width) &&
+        geometry.top < static_cast<float>(height)) {
+        const int firstX = std::max(
+            0, static_cast<int>(std::floor(-geometry.left / geometry.cellSize)));
+        const int firstY = std::max(
+            0, static_cast<int>(std::floor(-geometry.top / geometry.cellSize)));
+        const int lastX = std::min(
+            static_cast<int>(map.width),
+            static_cast<int>(std::ceil(
+                (static_cast<float>(width) - geometry.left) / geometry.cellSize)));
+        const int lastY = std::min(
+            static_cast<int>(map.height),
+            static_cast<int>(std::ceil(
+                (static_cast<float>(height) - geometry.top) / geometry.cellSize)));
+
+        for (int y = firstY; y < lastY; ++y) {
+            for (int x = firstX; x < lastX; ++x) {
+                SDL_FRect cell{
+                    geometry.left + static_cast<float>(x) * geometry.cellSize,
+                    geometry.top + static_cast<float>(y) * geometry.cellSize,
+                    geometry.cellSize,
+                    geometry.cellSize
+                };
+                if (x == view.selectedX && y == view.selectedY) {
+                    SDL_SetRenderDrawColor(renderer, 65, 92, 116, 255);
+                    SDL_RenderFillRect(renderer, &cell);
+                    SDL_SetRenderDrawColor(renderer, 178, 213, 238, 255);
+                } else {
+                    SDL_SetRenderDrawColor(renderer, 57, 62, 69, 255);
+                }
+                SDL_RenderRect(renderer, &cell);
+            }
+        }
+    }
+    SDL_RenderPresent(renderer);
+}
+
+int runApplication(
+    const Options& options,
+    const eustrath::FieldMap& map,
+    const eustrath::ScenarioSummary& scenario) {
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
+        throw std::runtime_error(std::string("SDL_Init failed: ") + SDL_GetError());
+    }
+
+    SDL_Window* window = SDL_CreateWindow(
+        "Eustrath Native", 1280, 800,
+        SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    if (!window) {
+        const std::string message = std::string("SDL_CreateWindow failed: ") + SDL_GetError();
+        SDL_Quit();
+        throw std::runtime_error(message);
+    }
+
+    SDL_Renderer* renderer = SDL_CreateRenderer(window, "opengl");
+    if (!renderer) {
+        std::cerr << "OpenGL SDL renderer unavailable (" << SDL_GetError()
+                  << "); using SDL3 default renderer.\n";
+        renderer = SDL_CreateRenderer(window, nullptr);
+    }
+    if (!renderer) {
+        const std::string message = std::string("SDL_CreateRenderer failed: ") + SDL_GetError();
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        throw std::runtime_error(message);
+    }
+
+    const char* rendererName = SDL_GetRendererName(renderer);
+    std::cout << "Renderer: " << (rendererName ? rendererName : "unknown") << "\n";
+    std::cout << "Scenario sections: " << scenario.sectionCount
+              << "; section 1 directives: " << scenario.sectionOneDirectiveCount << "\n";
+    std::cout << "Field map: " << map.width << "x" << map.height << "\n";
+
+    View view;
+    updateWindowTitle(window, options.scenarioPath, scenario, map, view);
+    bool running = true;
+    while (running) {
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            switch (event.type) {
+                case SDL_EVENT_QUIT:
+                    running = false;
+                    break;
+                case SDL_EVENT_KEY_DOWN:
+                    switch (event.key.key) {
+                        case SDLK_ESCAPE: running = false; break;
+                        case SDLK_PLUS:
+                        case SDLK_EQUALS:
+                        case SDLK_KP_PLUS:
+                            view.zoom = std::min(8.0F, view.zoom * 1.15F);
+                            break;
+                        case SDLK_MINUS:
+                        case SDLK_KP_MINUS:
+                            view.zoom = std::max(0.15F, view.zoom / 1.15F);
+                            break;
+                        case SDLK_LEFT: view.panX += 35.0F; break;
+                        case SDLK_RIGHT: view.panX -= 35.0F; break;
+                        case SDLK_UP: view.panY += 35.0F; break;
+                        case SDLK_DOWN: view.panY -= 35.0F; break;
+                        default: break;
+                    }
+                    break;
+                case SDL_EVENT_MOUSE_WHEEL:
+                    if (event.wheel.y > 0.0F) view.zoom = std::min(8.0F, view.zoom * 1.15F);
+                    else if (event.wheel.y < 0.0F) view.zoom = std::max(0.15F, view.zoom / 1.15F);
+                    break;
+                case SDL_EVENT_MOUSE_MOTION:
+                case SDL_EVENT_MOUSE_BUTTON_DOWN: {
+                    int width = 0;
+                    int height = 0;
+                    SDL_GetWindowSize(window, &width, &height);
+                    const float mouseX = event.type == SDL_EVENT_MOUSE_MOTION
+                        ? event.motion.x : event.button.x;
+                    const float mouseY = event.type == SDL_EVENT_MOUSE_MOTION
+                        ? event.motion.y : event.button.y;
+                    const auto geometry = calculateGeometry(map, width, height, view);
+                    const auto point = pointToCell(mouseX, mouseY, map, geometry);
+                    if (point) {
+                        view.selectedX = point->first;
+                        view.selectedY = point->second;
+                    } else {
+                        view.selectedX = -1;
+                        view.selectedY = -1;
+                    }
+                    break;
+                }
+                default:
+                    break;
+            }
+        }
+
+        int width = 0;
+        int height = 0;
+        SDL_GetWindowSize(window, &width, &height);
+        renderMap(renderer, map, width, height, view);
+        updateWindowTitle(window, options.scenarioPath, scenario, map, view);
+        SDL_Delay(16);
+    }
+
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    return 0;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    try {
+        const auto options = parseArguments(argc, argv);
+        const auto scenarioText = eustrath::loadScenarioText(options.scenarioPath);
+        const auto scenario = eustrath::inspectScenarioStructure(scenarioText);
+        const auto mapText = eustrath::readTextFile(options.mapPath);
+        const auto map = eustrath::parseFieldMap(mapText);
+        return runApplication(options, map, scenario);
+    } catch (const std::exception& exception) {
+        std::cerr << "Eustrath: " << exception.what() << "\n";
+        return 1;
+    }
+}

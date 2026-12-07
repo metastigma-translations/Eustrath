@@ -45,9 +45,13 @@ The ordinary scripted `#attack` command is connected through `execute_section()`
 `GameStage.findNextActiveUnit` scheduling, active-Unit finish-turn accounting, pending Will presentation state and the final event flush are reconstructed as headless state transitions. Real `NSCondition` waits, a real time source, player/AI callbacks, rendered UI/audio, and visual effects are not simulated. The project is not yet a playable mission.
 Against the supplied Stage01 opening section, the setup pass processes all 37 commands: 2 joins, 8 mounts, 10 sets, 8 appearances, 1 ignition request, 6 event registrations, and 2 chat markers. All 8 units resolve to native UnitInfo records, including the four Scout instances, and all mounted pilots resolve to PilotInfo records with base abilities and PP progression. It leaves 8 live/map units, no off-stage units, and 6 event descriptors. This is a deterministic setup-state pass, not a playable mission.
 
-### Initial desktop slice
+### Native desktop executable
 
-A first Windows/Linux map-and-movement window is available in `tools/desktop_prototype.py`. It loads the original Stage01 scenario and field map, draws starting Units, previews native mobility reachability, and sends a selected destination through the existing player movement callback. See [docs/DESKTOP_PROTOTYPE.md](docs/DESKTOP_PROTOTYPE.md) for setup and current limitations.
+The production desktop direction is a native **C++17 + SDL3** client. The first native milestone is in `CMakeLists.txt` and `native/`: it decrypts the original `.isn` file with the recovered DES behavior, checks the section structure, parses the matching `.fd` map and opens an SDL3 map-inspection window. CMake builds the `Eustrath` executable, and [the native workflow](.github/workflows/build-native.yml) builds Windows x64 and Linux x64 archives. See [docs/NATIVE_CLIENT.md](docs/NATIVE_CLIENT.md) for the exact build/run commands and current limits.
+
+This milestone is a real native executable, not yet a playable mission. Unit instantiation, scenario command execution, turn/combat logic, original art/audio, save/load, Android and full gameplay integration remain outstanding.
+
+The old `tools/desktop_prototype.py` Tkinter app is retained as a research/debugging adapter only. It is not the shipping client; see [docs/DESKTOP_PROTOTYPE.md](docs/DESKTOP_PROTOTYPE.md).
 
 ## Run locally
 
@@ -81,7 +85,7 @@ The headless CLI accepts decoded UTF-8 scenario text. Its JSON summary omits dia
 2. Structural parser, command registry, and initial runtime data model — in place as a first pass.
 3. Headless setup, verified conditionals, event collectors, native kill-event order, and the supported event flush/actions — implemented as a limited evidence-backed subset.
 4. Deterministic simulation of one early mission — not yet achieved.
-5. Windows/Linux renderer and input/audio adapters.
+5. Windows/Linux native client — the first C++17/SDL3 map-inspection shell and cross-platform CMake/CI path are now present; native gameplay, original assets, audio, save/load and full input/UI integration remain.
 6. Android platform adapter reusing the same core.
 
-See `docs/DESKTOP_PROTOTYPE.md`, `docs/PROJECT_STATUS.md`, `docs/SOURCE_MATERIALS.md`, `docs/PORTABILITY_AUDIT.md`, `docs/SCENARIO_FORMAT.md`, `docs/SCRIPT_SEMANTICS.md`, `docs/HEADLESS_RUNTIME.md`, and `docs/ROADMAP.md`.
+See `docs/NATIVE_CLIENT.md`, `docs/DESKTOP_PROTOTYPE.md`, `docs/PROJECT_STATUS.md`, `docs/SOURCE_MATERIALS.md`, `docs/PORTABILITY_AUDIT.md`, `docs/SCENARIO_FORMAT.md`, `docs/SCRIPT_SEMANTICS.md`, `docs/HEADLESS_RUNTIME.md`, and `docs/ROADMAP.md`.

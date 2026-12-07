@@ -2,7 +2,7 @@
 
 **Status snapshot:** 2026-12-07  
 **Overall port completion:** **37.5% (weighted estimate; 38% rounded)**  
-**Current development target:** first Windows/Linux map-and-movement desktop slice, alongside headless-core completion  
+**Current development target:** native C++17/SDL3 Windows/Linux executable slice, alongside headless-core completion  
 **Canonical roadmap:** [ROADMAP.md](ROADMAP.md)  
 **Runtime evidence and limitations:** [HEADLESS_RUNTIME.md](HEADLESS_RUNTIME.md)  
 **Player-turn UI and command callback evidence:** [PLAYER_TURN_HANDOFF.md](PLAYER_TURN_HANDOFF.md), [FOCUSED_MAP_UI_STATE.md](FOCUSED_MAP_UI_STATE.md), [PLAYER_ACTION_COMMANDS.md](PLAYER_ACTION_COMMANDS.md)
@@ -1185,3 +1185,6 @@ The Stage 1 wildcard noun audit is complete. Attribute-qualified #if
 predicates (hpisbelow, side, levelisabove) and the two unresolved source
 spellings remain open. No weighted progress increase is claimed;
 overall remains **37.2% / Stage 2 63.60%**.
+
+
+- **2026-12-07 — native C++17/SDL3 desktop foundation added to PR #3; CI/build verification pending.** Added a CMake `Eustrath` executable target, a platform-neutral C++ core for the recovered DES `.isn` decryption (including the unchanged short tail), scenario section-1 structural checks, and `.fd` grid parsing. The SDL3 window displays the supplied map as a neutral diagnostic grid with zoom/pan/cell inspection; it does not invent art, instantiate Units, or simulate gameplay. Added focused native core tests and a Windows x64/Linux x64 GitHub Actions build-and-artifact workflow. Python/Tkinter remains a research adapter, not the shipping client. **No stage percentage is increased until native CI is green and a packaged executable is verified.**
