@@ -282,6 +282,8 @@ class RuntimeState:
     scene_events: list[dict[str, object]] = field(default_factory=list)
     # MapEffectView.massAttackArea is UI-owned and is distinct from GameStage.attackArea.
     map_effect_mass_attack_area: AttackAreaState | None = None
+    # MapUiController.focusCell is distinct from GameStage.focusCell (Arch Thunder).
+    map_controller_focus_cell: Position | None = None
 
     def unit(self, name: str) -> UnitState:
         """Return/create a named unit record without imposing game defaults."""
