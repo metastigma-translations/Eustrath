@@ -1134,5 +1134,13 @@ The ROADMAP #set audit item is now complete. This means the scan and
 native-setter comparison are complete; it does not mean the Stage38
 equipability/UI behavior has been reconstructed.
 
-Validation to follow on this code/test head: the focused test and both CI
-triggers. Weighted progress remains 37.2% overall / Stage 2 63.60%.
+Validation on code/test HEAD 8d0a2fcb56afaa334323c9dfe2b1bcbfce859bcf:
+- Focused execution of the Stage38 #set fixture: passed; Zeeyown keeps
+  script_attributes["equipable"] == "false", the #set event reports it as
+  unsupported, and no Unit.equipable field is created.
+- Push CI [#47887060978](https://github.com/metastigma-translations/Eustrath/actions/runs/47887060978):
+  761 tests, five expected external-data skips, compileall passed.
+- PR CI [#47887074352](https://github.com/metastigma-translations/Eustrath/actions/runs/47887074352):
+  same result.
+
+Weighted progress remains 37.2% overall / Stage 2 63.60%.
