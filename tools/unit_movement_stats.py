@@ -56,11 +56,12 @@ def resolve_unit_info(
     unit.unit_info_name = info.model_name
     unit.model_name = info.model_name
     unit.unit_info_index = info.index
-    # Unit.initWithName: does not populate these per-scenario AI ivars.
-    # Objective-C alloc leaves their native scalar storage zeroed; later
-    # #attr directives selectively overwrite them.
+    # Unit.initWithIndex: (IMP 0x1013d) explicitly stores zero in minHP at
+    # ivar offset 0x30; a later scenario #attr minhp may overwrite it. The
+    # other per-scenario AI ivars are untouched by Unit.initWithName: and
+    # therefore retain Objective-C alloc's zero-initialized scalar values.
     for field_name in (
-        "attack_type", "attack_preference", "move_pattern", "repair_module",
+        "min_hp", "attack_type", "attack_preference", "move_pattern", "repair_module",
     ):
         if getattr(unit, field_name) is None:
             setattr(unit, field_name, 0)
