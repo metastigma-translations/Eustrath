@@ -108,7 +108,13 @@ void updateWindowTitle(
                 (unit->pilotName ? *unit->pilotName : std::string("no pilot")) +
                 " | HP " + std::to_string(unit->currentHp) + "/" + std::to_string(unit->maxHp) +
                 " EN " + std::to_string(unit->currentEnergy) + "/" + std::to_string(unit->maxEnergy) +
+                " | gauge " + std::to_string(unit->actionGauge) +
                 (unit->faction == 0 ? " | player" : " | enemy");
+            if (unit->pilotName) {
+                if (const auto* pilot = eustrath::findPilot(stage, *unit->pilotName)) {
+                    title += " | Will " + std::to_string(pilot->currentWill);
+                }
+            }
         }
     }
     title += " | wheel/+/- zoom, arrows pan, Esc quit";

@@ -47,13 +47,37 @@ Against the supplied Stage01 opening section, the setup pass processes all 37 co
 
 ### Native desktop executable
 
-The production desktop direction is a native **C++17 + SDL3** client. The first native milestone is in `CMakeLists.txt` and `native/`: it decrypts the original `.isn` file with the recovered DES behavior, checks the section structure, parses the matching `.fd` map and opens an SDL3 map-inspection window. CMake builds the `Eustrath` executable, and [the native workflow](.github/workflows/build-native.yml) builds Windows x64 and Linux x64 archives. See [docs/NATIVE_CLIENT.md](docs/NATIVE_CLIENT.md) for the exact build/run commands and current limits.
+The production desktop client is a native **C++17 + SDL3** application. The native loader decrypts the original `.isn` file with the recovered DES behavior, parses the header and matching `.fd` map, and executes the verified Stage01 section-1 startup subset: `#join`, `#mount`, `#set`, `#appear`, `#ignite` (request), `#when`, and `#endchat`. It constructs the actual eight Unit instances and nine Pilot instances (including four distinct Scout pilots), applies recovered positions, factions, level-derived HP/EN, Will, action gauge, AI attributes and Fire Jewel storage, and registers six events. The SDL3 window displays the map and diagnostic faction markers, with selected Unit/Pilot statistics. CMake builds `Eustrath`; [the native workflow](.github/workflows/build-native.yml) targets Windows x64 and Linux x64. See [docs/NATIVE_CLIENT.md](docs/NATIVE_CLIENT.md) for commands and current limits.
 
-This milestone is a real native executable, not yet a playable mission. Unit instantiation, scenario command execution, turn/combat logic, original art/audio, save/load, Android and full gameplay integration remain outstanding.
+This is a real native executable source milestone, but not yet a playable mission. Unit instantiation and the opening Stage01 setup subset are present; subsequent scenario sections, the turn loop, player movement commands, AI execution in the live SDL client, combat, dialogue, original art/audio, save/load, Android and full mission integration remain outstanding.
 
 The old `tools/desktop_prototype.py` Tkinter app is retained as a research/debugging adapter only. It is not the shipping client; see [docs/DESKTOP_PROTOTYPE.md](docs/DESKTOP_PROTOTYPE.md).
 
-## Run locally
+## Build the native desktop client
+
+CMake 3.21+ and a C++17 compiler are required. SDL3 is fetched by CMake when no SDL3 CMake package is installed.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
+```
+
+Run on Windows:
+
+```powershell
+Eustrath.exe --scenario C:\\GameData\\Stage01.isn --map C:\\GameData\\Stage01.fd
+```
+
+Run on Linux:
+
+```sh
+./Eustrath --scenario /path/to/Stage01.isn --map /path/to/Stage01.fd
+```
+
+This first native client loads the Stage01 opening state; it is not yet a complete playable mission. Windows/Linux CI artifacts are configured in `.github/workflows/build-native.yml`, but the current GitHub Actions attempts have failed before job startup, so packaged binary output remains unverified.
+
+## Run analysis tools
 
 Python 3.10+ is required. No third-party Python packages are needed.
 
