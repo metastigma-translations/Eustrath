@@ -777,6 +777,15 @@ int runApplication(const Options& options, bool smokeTest = false) {
     }
     std::cout << "Renderer: " << rendererName << "\n";
 
+    // CI smoke-tests the real Vulkan window/renderer without requiring any
+    // proprietary title art. Full resource loading remains mandatory normally.
+    if (smokeTest) {
+        SDL_DestroyRenderer(renderer);
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return 0;
+    }
+
     eustrath::MenuAssets menuAssets;
     const auto loadedMenuImages = menuAssets.load(renderer);
     std::cout << "Title PNG assets loaded: " << loadedMenuImages << " / 9\n";
