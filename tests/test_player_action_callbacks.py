@@ -668,16 +668,41 @@ class FocusedPlayerActionCallbackTests(unittest.TestCase):
         )
 
         document = parse_scenario("<begin 1>\n<end 1>\n", "player-mass-attack")
-        finish = HeadlessScenarioRuntime(state).finish_turn_combat_branch(document)
-        self.assertIsNotNone(finish)
-        self.assertIsNotNone(finish.area_attack_finish)
-        self.assertTrue(finish.area_attack_finish.completed)
-        self.assertEqual(
-            tuple(item.target_unit_name for item in finish.area_attack_finish.processed_targets),
-            tuple(unit.name for unit in targets),
-        )
+        finish_runtime = HeadlessScenarioRuntime(state)
+        before_touch = finish_runtime.finish_turn_before_user_touch(document)
+        self.assertIsNotNone(before_touch)
+        assert before_touch is not None
+        self.assertTrue(before_touch.completed)
+        self.assertTrue(before_touch.awaiting_user_touch)
+        self.assertTrue(state.stage.turn_results_shown)
+        self.assertFalse(state.stage.user_touch_condition_signaled)
         self.assertFalse(state.stage.area_attack_resources_consumed)
         self.assertEqual(state.stage.area_attack_results, [])
+        self.assertFalse(finish_runtime.wait_for_user_touch())
+
+        finish_runtime.signal_user_touch()
+        presentation = finish_runtime.finish_turn_presentation(document)
+        self.assertIsNotNone(presentation)
+        assert presentation is not None
+        self.assertTrue(presentation.event_flush.completed)
+        self.assertTrue(state.stage.turn_presentation_completed)
+        types = [event.get("type") for event in state.scene_events]
+        self.assertLess(
+            types.index("player_mass_attack_results_produced"),
+            types.index("finish_turn_combat_branch_selected"),
+        )
+        self.assertLess(
+            types.index("finish_turn_combat_branch_selected"),
+            types.index("turn_results_screen_show_requested"),
+        )
+        self.assertLess(
+            types.index("turn_results_screen_show_requested"),
+            types.index("turn_result_screen_hide_requested"),
+        )
+        self.assertLess(
+            types.index("turn_result_screen_hide_requested"),
+            types.index("turn_presentation_completed"),
+        )
 
     def test_mass_attack_confirmation_executes_selected_empty_area_and_signals_turn(self):
         state = self.make_mass_attack_state()
