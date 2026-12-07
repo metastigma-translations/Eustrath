@@ -11,6 +11,7 @@ from tools.deterministic_replay import (
     runtime_state_sha256,
 )
 from tools.headless_runtime import HeadlessScenarioRuntime
+from tools.combat_calculation import AttackCalculation
 from tools.ai_expectation import (
     NativeBattleExpectation,
     NativeBattleExpectationOfUnitReport,
@@ -207,6 +208,243 @@ def run_npc_area_attack_replay() -> tuple[str, RuntimeState]:
             "terrain_costs": {"1": [1, 1, 1]},
         },
         execute_branch,
+    )
+    return recorder.to_jsonl(), runtime.state
+
+
+def run_npc_defensive_pp_replay() -> tuple[str, RuntimeState]:
+    """Replay the NPC selected-target continuation with a defensive PP choice."""
+    runtime = HeadlessScenarioRuntime()
+    attacker = runtime._unit("Legnus")
+    attacker.cell_position = Position(0, 0)
+    attacker.pilot_name = "Tiana"
+    attacker.attack_type = 1
+    attacker.attack_preference = 1
+    attacker.move_pattern = 1
+    attacker.repair_module = 0
+    resolve_unit_info(attacker)
+    attacker.current_hp = 700
+    attacker.current_energy = 5000
+
+    attacker_pilot = runtime._pilot("Tiana")
+    resolve_pilot_info(attacker_pilot)
+    attacker_pilot.unit_name = attacker.name
+    attacker_pilot.level = 11
+    attacker_pilot.experience = 0
+    attacker_pilot.will_power = 160
+    attacker_pilot.will_power_change = 0
+    attacker_pilot.faction = 1
+    attacker_pilot.player_controlled = False
+    pp_levels = [0] * 15
+    pp_levels[1] = 1
+    pp_levels[3] = 2
+    attacker_pilot.pp_levels = tuple(pp_levels)
+    attacker_pilot.pp_flags = (0,) * 15
+    attacker_pilot.temp_pp_flags = (0,) * 15
+
+    opponent = runtime._unit("Inishiard")
+    opponent.cell_position = Position(1, 0)
+    opponent.unit_info_name = "Tianerx Optimus"
+    opponent.attack_type = 1
+    resolve_unit_info(opponent)
+    opponent.weapon_info_set = "tianerx_optimus"
+    opponent.num_weapons = 6
+    opponent.attack_adjust = 11
+    opponent.ammo = (4, 4, 4, 4, 4, -1)
+    opponent.current_energy = 300
+    opponent.current_hp = 100000
+    opponent.min_hp = 0
+
+    opponent_pilot = runtime._pilot("Luke")
+    resolve_pilot_info(opponent_pilot)
+    opponent_pilot.unit_name = opponent.name
+    opponent_pilot.level = 8
+    opponent_pilot.experience = 700
+    opponent_pilot.will_power = 120
+    opponent_pilot.will_power_change = 0
+    opponent_pilot.faction = 0
+    opponent_pilot.player_controlled = False
+    opponent_pilot.pp_levels = (0,) * 15
+    opponent_pilot.pp_flags = (0,) * 15
+    opponent.pilot_name = opponent_pilot.name
+
+    stage = runtime.state.stage
+    stage.active_unit = attacker.name
+    stage.live_units[:] = [attacker.name, opponent.name]
+    stage.map_units[:] = [attacker.name, opponent.name]
+    stage.is_resuming = False
+    stage.active_weapon = None
+    stage.opponent_unit = None
+    stage.opponent_weapon = -1
+    stage.did_attack = False
+    stage.did_move = False
+    stage.did_repair = False
+    stage.turn_finished_condition_signaled = False
+
+    origin = attacker.cell_position
+    assert origin is not None
+    grid = FieldTypeGrid(
+        path="<npc-defensive-pp-replay>",
+        width=2,
+        height=1,
+        field_types=(1, 1),
+    )
+    mobility_map = MobilityMap(
+        width=2,
+        height=1,
+        cell_mobility=(1, 0),
+        backpointers=bytes(2),
+        start=origin,
+    )
+    selected_target = NativeBattleExpectationOfUnitReport(
+        unit_name=attacker.name,
+        queried_position=origin,
+        moved=False,
+        expectation=NativeBattleExpectation(25.0),
+        selected_weapon_index=0,
+        opponent_unit_name=opponent.name,
+        opponent_weapon_index=0,
+        own_attack_score=30.0,
+        counter_attack_score=5.0,
+    )
+    map_report = NativeMapBattleExpectationReport(
+        unit_name=attacker.name,
+        origin=origin,
+        mobility=1,
+        movement_type=0,
+        mobility_map=mobility_map,
+        mobility_occupancy=bytes(2),
+        unit_placed=bytes(2),
+        queue_positions=(origin,),
+        evaluated_positions=(origin,),
+        selected_position=origin,
+        selected_unit_report=selected_target,
+        expectation=NativeBattleExpectation(25.0),
+    )
+
+    # Match the recovered PP1/PP3 comparison with explicit calculation words.
+    # This isolates the policy branch from the independent combat-calculation
+    # implementation while preserving the original selector and activation path.
+    baseline = AttackCalculation(
+        attacker_unit_name=opponent.name,
+        defender_unit_name=attacker.name,
+        weapon_index=0,
+        counter_weapon=-1,
+        normal_damage=501,
+        critical_damage=626,
+        hit_chance=30,
+        native_word_0x0c=501,
+        native_word_0x10=626,
+        effective_barrier=0,
+        weapon_flag_0x3c=0,
+    )
+    pp1_candidate = AttackCalculation(
+        attacker_unit_name=opponent.name,
+        defender_unit_name=attacker.name,
+        weapon_index=0,
+        counter_weapon=-1,
+        normal_damage=501,
+        critical_damage=626,
+        hit_chance=30,
+        native_word_0x0c=501,
+        native_word_0x10=626,
+        effective_barrier=0,
+        weapon_flag_0x3c=0,
+    )
+    pp3_candidate = AttackCalculation(
+        attacker_unit_name=opponent.name,
+        defender_unit_name=attacker.name,
+        weapon_index=0,
+        counter_weapon=-1,
+        normal_damage=400,
+        critical_damage=500,
+        hit_chance=30,
+        native_word_0x0c=400,
+        native_word_0x10=500,
+        effective_barrier=0,
+        weapon_flag_0x3c=0,
+    )
+
+    recorder = DeterministicReplayRecorder(
+        runtime.state,
+        metadata={
+            "scenario": "NPC selected-target defensive PP callback",
+            "fixture": "synthetic fixed-state combat slice",
+            "incoming_weapon": "selected expectation opponent weapon slot 0",
+            "defensive_calculations": "explicit baseline / PP1 / PP3 words",
+        },
+    )
+    recorder.record_step(
+        "prepare-npc-turn",
+        {"active_unit": attacker.name},
+        lambda: {
+            "dispatch_selector": runtime.prepare_active_unit_turn().dispatch_selector,
+            "condition_prepared": runtime.state.stage.turn_finished_condition_signaled is False,
+        },
+    )
+
+    def execute_defensive_policy() -> dict[str, object]:
+        with (
+            patch(
+                "tools.headless_runtime.evaluate_native_map_battle_expectation",
+                return_value=map_report,
+            ) as scorer,
+            patch(
+                "tools.ai_psychics.calculate_attack_with_weapon",
+                side_effect=(baseline, pp1_candidate, pp3_candidate),
+            ) as calculations,
+            patch(
+                "tools.ai_psychics.calculate_max_hp",
+                return_value=1000,
+            ),
+        ):
+            report = runtime.execute_non_player_turn_area_then_defensive_pp_fallback(
+                [0, 0],
+                2,
+                1,
+                field_grid=grid,
+                terrain_costs={1: (1, 1, 1)},
+            )
+        if scorer.call_count != 1:
+            raise AssertionError("native Map expectation boundary was not called once")
+        if calculations.call_count != 3:
+            raise AssertionError("Elude/Fortify must evaluate baseline, PP1 and PP3 once")
+        post = report.post_pp_action
+        if post is None or post.ai_use_elude_fortify_report is None:
+            raise AssertionError("native Elude/Fortify callback was not reached")
+        defensive = post.ai_use_elude_fortify_report
+        return {
+            "action": post.action,
+            "selected_opponent": post.opponent_unit_name,
+            "incoming_weapon_for_defense": selected_target.opponent_weapon_index,
+            "defensive_branch": defensive.branch,
+            "selected_pp_indices": list(defensive.selected_pp_indices),
+            "activation_results": [
+                {"ability_index": index, "succeeded": succeeded}
+                for index, succeeded in defensive.final_activation_results
+            ],
+            "pp_flags": list(attacker_pilot.pp_flags),
+            "temp_pp_flags": list(attacker_pilot.temp_pp_flags),
+            "battle_counter_weapon": stage.opponent_weapon,
+            "maybe_do_battle": post.maybe_do_battle_requested,
+        }
+
+    recorder.record_step(
+        "run-npc-selected-target-defensive-pp",
+        {
+            "active_unit": attacker.name,
+            "opponent": opponent.name,
+            "selected_own_weapon": 0,
+            "incoming_opponent_weapon": 0,
+            "active_hp": attacker.current_hp,
+            "maximum_hp_for_policy": 1000,
+            "incoming_attack_words": {
+                "baseline": [501, 30],
+                "pp1": [501, 30],
+                "pp3": [400, 30],
+            },
+        },
+        execute_defensive_policy,
     )
     return recorder.to_jsonl(), runtime.state
 
@@ -581,6 +819,36 @@ class DeterministicReplayTests(unittest.TestCase):
         )
         self.assertTrue(records[1]["events"])
         self.assertIsNone(records[1]["error"])
+
+
+    def test_npc_defensive_pp_choice_replays_byte_identically(self):
+        first_log, first_state = run_npc_defensive_pp_replay()
+        second_log, second_state = run_npc_defensive_pp_replay()
+
+        self.assertEqual(first_log, second_log)
+        self.assertEqual(
+            runtime_state_sha256(first_state),
+            runtime_state_sha256(second_state),
+        )
+        pilot = first_state.pilots["Tiana"]
+        self.assertEqual(pilot.pp_flags[3], 1)
+        self.assertEqual(pilot.temp_pp_flags[3], 1)
+        self.assertEqual(pilot.pp_flags[1], 0)
+        self.assertEqual(first_state.stage.opponent_weapon, -1)
+        self.assertEqual(first_state.stage.opponent_unit, "Inishiard")
+
+        records = [json.loads(line) for line in first_log.splitlines()]
+        self.assertEqual(records[0]["step_count"], 2)
+        result = dict(records[2]["result"]["$mapping"])
+        self.assertEqual(result["action"], "attack_selected_opponent")
+        self.assertEqual(result["selected_opponent"], "Inishiard")
+        self.assertEqual(result["incoming_weapon_for_defense"], 0)
+        self.assertEqual(result["defensive_branch"], "fortify")
+        self.assertEqual(result["selected_pp_indices"], [3])
+        self.assertEqual(result["battle_counter_weapon"], -1)
+        self.assertTrue(result["maybe_do_battle"])
+        self.assertTrue(all(record["error"] is None for record in records[1:]))
+        self.assertTrue(all(record["events"] for record in records[1:]))
 
     def test_npc_single_target_battle_lifecycle_replays_byte_identically(self):
         first_log, first_state = run_npc_single_target_battle_replay()
