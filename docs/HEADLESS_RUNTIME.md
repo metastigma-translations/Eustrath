@@ -1490,3 +1490,48 @@ Local player-action callback module: 24 tests passed. Public CI on code/test hea
 - PR #47879670161: same result.
 
 This is a state-lifetime correction, not a new combat subsystem; it does not change weighted project progress. Real UI scheduling, rendering, sound playback and blocking waits remain outside the headless runtime.
+
+
+## 2026-12-07 — multiword MovePattern specificunit and original Stage01 defeat callback
+
+The original Stage01 Section 4 contains:
+
+    #set $unit(Defender) $attr(attackpreference=allout) $attr(movepattern=specificunit Huben Draknir)
+
+The Unit name is the entire remainder after the specificunit pattern token. The earlier headless parser split the value on all whitespace, incorrectly treating Huben and Draknir as two arguments. tools/unit_attributes.py::_apply_move_pattern now splits only once and preserves the remaining Unit name as one value. Unknown names still fail closed.
+
+Regressions:
+- test_move_patterns_encode_native_enum_and_targets now covers the direct multiword Unit target.
+- test_set_movepattern_specificunit_accepts_multiword_original_unit_name executes the complete #set command with the original Stage01 spelling.
+- Opt-in test_original_stage01_section4_accepts_multiword_specificunit_target decrypts the actual Stage01.isn, executes original Section 1 and then original Section 4, and verifies Defender's MovePattern=2 target is Huben Draknir.
+
+The original defeat callback is also covered by opt-in
+test_original_stage01_defeat_runs_section4_and_stops_scheduler. It loads
+original Section 1 and Stage01.fd, seeds a selected PyroKnight-versus-Huben
+Battle with Huben at 1065 HP, and lets the existing native-derived attack
+result builder calculate the primary result with explicit hit/critical rolls.
+The original weapon table produces a 1306-damage lethal hit. The ordinary
+Battle.finishTurn event callback dispatches original Section 4, applies
+specificunit Huben Draknir to Defender, completes the result/user-touch
+presentation, then the final destroyed collection matches Luke (Pilot ID 1,
+ally faction) and sets GameStage.isGameOver. The next
+find_next_active_unit() returns activeUnit=nil, gameOver=true and
+stageOver=true.
+
+This is a seeded original-data defeat handoff test, not a continuous replay
+of every preceding Stage01 player move / NPC cycle. It proves the actual
+original Section 4 parser path, lethal ordinary Battle finish, loss predicate
+and scheduler stop. It does not claim a complete mission replay from the
+opening through all intervening turns.
+
+Local verification with the original archive configured:
+- tests/test_unit_attributes.py: 16 passed.
+- tests/test_headless_runtime.py: 145 passed, one expected skip.
+- tests/test_original_stage01_combat_replay.py: 3 passed (first
+  player battle, original Section 4 multiword target, and seeded defeat).
+- python -m compileall -q tools tests: passed.
+
+Public CI on code/test HEAD
+032975639087d6865f9fcb3a97a5c4b593a4bf05:
+- Push #47885475322: 760 tests, five expected external-data skips, compileall passed.
+- PR #47885492151: same result.
