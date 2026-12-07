@@ -342,3 +342,12 @@ Current remaining player-command blockers: selected `effectView.massAttackArea` 
 - Added `execute_focused_command_finish_turn(...)` and two regressions for the native selector order and duplicate-signal rejection.
 - This direct wait/finish button callback only signals the condition. It is not the subsequent `GameStage.finishTurn` accounting/touch/result-presentation continuation. No weighted-progress increase is claimed; overall remains 36.8%, Stage 2 remains 62.6%.
 - CI: push run [#47808275586](https://github.com/metastigma-translations/Eustrath/actions/runs/47808275586) succeeded.
+
+
+### 2026-12-07 checkpoint — focused player PP11 Heal
+
+- Recovered and connected `FocusedMapUiController.commandHeal` → `GameStage.healUnit:` as a separate player callback from ordinary `commandRepair`.
+- The adapter reads the active Pilot's PP11 level and computes the proportional restore from the target's full native `Unit.maxHP`, including pilot-level and equipment bonuses. It spends PP11 using `Pilot.activatePP:11`, which charges the native Will cost but does not set a PP flag.
+- PP/Will activation is preflighted against a copy of the runtime before changing target HP. A regression verifies failed Will validation leaves HP and scene events unchanged.
+- On the map, the adapter records the native Map effect `40` and HP animation requests; it then refreshes target status and records the Heal-button/focus/interaction/UnitMenu return path. Real waits, animations and UI rendering remain unimplemented.
+- CI push run [#47810228503](https://github.com/metastigma-translations/Eustrath/actions/runs/47810228503) passed 719 tests with one expected external-archive skip and Python compileall. No weighted-score increase is claimed (36.8% overall / Stage 2 62.6%).
