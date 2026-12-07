@@ -544,6 +544,20 @@ class CounterBattleAttackReport:
     result: AttackResult
     resources: WeaponResourceUse
 
+@dataclass(frozen=True)
+class BattleShowSceneReport:
+    """Headless Battle.showBattleScene producer and resource sequence."""
+
+    attacker_unit: str
+    opponent_unit: str
+    player_pilot_save_requested: bool
+    primary_attack: PrimaryBattleAttackReport
+    counter_attack: CounterBattleAttackReport | None
+    counter_skipped_reason: str | None
+    animation_requested: bool
+    awaiting_battle_scene_finish: bool
+
+
 
 @dataclass(frozen=True)
 class FinishTurnCombatExecutionReport:
@@ -4260,6 +4274,217 @@ class HeadlessScenarioRuntime:
             critical_die_roll=critical_die_roll,
             result=result,
             resources=resources,
+        )
+
+    def execute_battle_show_battle_scene(
+        self,
+        field_grid: object,
+        *,
+        primary_hit_die_roll: int,
+        primary_critical_die_roll: int | None = None,
+        counter_hit_die_roll: int | None = None,
+        counter_critical_die_roll: int | None = None,
+    ) -> BattleShowSceneReport:
+        """Compose the recovered ordinary Battle.showBattleScene call (0x28989).
+
+        Verified native order:
+          1. savePlayerStatus (which persists the active Pilot only when its
+             isPlayerControlled getter is true);
+          2. attackUnit.attackResultWithWeapon:againstUnit:counterWeapon:
+             using GameStage.opponentWeapon as counterWeapon;
+          3. store Battle.attackResult, then attackUnit.usedWeapon:;
+          4. unless the primary result destroyed the opponent or
+             GameStage.opponentWeapon is negative, build the reverse result
+             on opponentUnit with counterWeapon=-1, store Battle.counterResult,
+             then opponentUnit.usedWeapon:;
+          5. call Battle.showBattleAnimation.
+
+        Dice are injected. The battle-screen animation / wait is represented
+        as a request only; the later Battle.battleSceneFinished callback is
+        exposed separately by finish_battle_scene().
+        """
+        stage = self.state.stage
+        battle = stage.battle
+        if not isinstance(battle, BattleState):
+            raise ValueError("Battle.showBattleScene requires an active BattleState")
+        if battle.is_event is not False:
+            raise ValueError("Battle.showBattleScene ordinary path requires Battle.isEvent == NO")
+        for label, value in (
+            ("Battle.attackUnit", battle.attack_unit),
+            ("Battle.opponentUnit", battle.opponent_unit),
+        ):
+            if not isinstance(value, str) or not value:
+                raise ValueError(f"{label} is unresolved")
+            if value not in self.state.units:
+                raise ValueError(f"{label} {value!r} is not loaded")
+        if stage.active_unit != battle.attack_unit:
+            raise ValueError("Battle.attackUnit does not match GameStage.activeUnit")
+        if stage.opponent_unit != battle.opponent_unit:
+            raise ValueError("Battle.opponentUnit does not match GameStage.opponentUnit")
+        if stage.active_weapon != battle.attack_weapon:
+            raise ValueError("Battle.attackWeapon does not match GameStage.activeWeapon")
+        if (
+            isinstance(stage.opponent_weapon, bool)
+            or not isinstance(stage.opponent_weapon, int)
+            or stage.opponent_weapon != battle.counter_weapon
+        ):
+            raise ValueError(
+                "Battle.counterWeapon must match the resolved GameStage.opponentWeapon"
+            )
+        if battle.primary_weapon_resources_consumed:
+            raise ValueError("Battle primary weapon resources were already consumed")
+        if battle.counter_weapon_resources_consumed:
+            raise ValueError("Battle counter weapon resources were already consumed")
+
+        attacker_name = battle.attack_unit
+        opponent_name = battle.opponent_unit
+        primary_weapon = battle.attack_weapon
+        counter_weapon = battle.counter_weapon
+        if isinstance(primary_weapon, bool) or not isinstance(primary_weapon, int):
+            raise ValueError("Battle.attackWeapon is unresolved")
+        if isinstance(counter_weapon, bool) or not isinstance(counter_weapon, int):
+            raise ValueError("Battle.counterWeapon is unresolved")
+
+        attacker = self.state.units[attacker_name]
+        player_pilot_save = False
+        if attacker.pilot_name is not None:
+            pilot = self.state.pilots.get(attacker.pilot_name)
+            if pilot is None:
+                raise ValueError(
+                    f"Battle attackUnit {attacker_name!r} references an unloaded Pilot"
+                )
+            if type(pilot.player_controlled) is not bool:
+                raise ValueError(
+                    f"Pilot {pilot.name!r} player-controlled state is unknown"
+                )
+            player_pilot_save = pilot.player_controlled
+
+        # Preflight the complete primary + optional counter sequence on a
+        # detached RuntimeState. An unsupported defender weapon or missing
+        # resource value must not leave the attacker's ammo/EN partially spent.
+        preview_state = deepcopy(self.state)
+        preview_primary = attack_result_with_weapon(
+            preview_state,
+            attacker_name,
+            opponent_name,
+            primary_weapon,
+            field_grid,
+            hit_die_roll=primary_hit_die_roll,
+            critical_die_roll=primary_critical_die_roll,
+            counter_weapon=counter_weapon,
+        )
+        preview_primary_resources = use_weapon_resources(
+            preview_state,
+            attacker_name,
+            primary_weapon,
+        )
+
+        should_counter = not preview_primary.destroyed and counter_weapon >= 0
+        preview_counter = None
+        preview_counter_resources = None
+        if should_counter:
+            if counter_hit_die_roll is None:
+                raise ValueError(
+                    "counter_hit_die_roll must be supplied when the defender has an opponent weapon"
+                )
+            preview_counter = attack_result_with_weapon(
+                preview_state,
+                opponent_name,
+                attacker_name,
+                counter_weapon,
+                field_grid,
+                hit_die_roll=counter_hit_die_roll,
+                critical_die_roll=counter_critical_die_roll,
+                counter_weapon=-1,
+            )
+            preview_counter_resources = use_weapon_resources(
+                preview_state,
+                opponent_name,
+                counter_weapon,
+            )
+        elif counter_hit_die_roll is not None or counter_critical_die_roll is not None:
+            raise ValueError(
+                "counter dice must be omitted when the primary destroys the target "
+                "or no opponent weapon was selected"
+            )
+
+        self.state.scene_events.append({
+            "type": "battle_show_battle_scene_started",
+            "method": "Battle.showBattleScene",
+            "attacker": attacker_name,
+            "opponent": opponent_name,
+        })
+        self.state.scene_events.append({
+            "type": "battle_save_player_status_called",
+            "method": "Battle.savePlayerStatus",
+            "attacker": attacker_name,
+        })
+        if player_pilot_save:
+            self.state.scene_events.append({
+                "type": "field_screen_player_pilot_save_requested",
+                "method": "FieldScreen.savePlayerPilot:",
+                "pilot": attacker.pilot_name,
+                "source": "Battle.savePlayerStatus",
+                "persisted": False,
+            })
+
+        primary = self.resolve_primary_battle_attack(
+            field_grid,
+            hit_die_roll=primary_hit_die_roll,
+            critical_die_roll=primary_critical_die_roll,
+            counter_weapon=counter_weapon,
+        )
+        if primary.result != preview_primary or primary.resources != preview_primary_resources:
+            raise AssertionError("primary Battle.showBattleScene result differs from preflight")
+
+        counter = None
+        skipped_reason = None
+        if should_counter:
+            # At this point the actual primary usedWeapon: has run, matching
+            # the native ordering before the reverse AttackResult calculation.
+            counter = self.resolve_counter_battle_attack(
+                field_grid,
+                hit_die_roll=counter_hit_die_roll,
+                critical_die_roll=counter_critical_die_roll,
+            )
+            if counter is None:
+                raise AssertionError("preflight selected a counter but runtime skipped it")
+            if (
+                counter.result != preview_counter
+                or counter.resources != preview_counter_resources
+            ):
+                raise AssertionError("counter Battle.showBattleScene result differs from preflight")
+        else:
+            self.resolve_counter_battle_attack(
+                field_grid,
+                hit_die_roll=0,
+                critical_die_roll=None,
+            )
+            skipped_reason = (
+                "primary_attack_destroyed_target"
+                if preview_primary.destroyed
+                else "no_opponent_weapon_selected"
+            )
+
+        self.state.scene_events.append({
+            "type": "battle_animation_requested",
+            "method": "Battle.showBattleAnimation",
+            "attacker": attacker_name,
+            "opponent": opponent_name,
+            "primary_result_ready": True,
+            "counter_result_ready": True,
+            "rendered": False,
+            "battle_scene_finished": False,
+        })
+        return BattleShowSceneReport(
+            attacker_unit=attacker_name,
+            opponent_unit=opponent_name,
+            player_pilot_save_requested=player_pilot_save,
+            primary_attack=primary,
+            counter_attack=counter,
+            counter_skipped_reason=skipped_reason,
+            animation_requested=True,
+            awaiting_battle_scene_finish=True,
         )
 
     def finish_turn_combat_branch(
