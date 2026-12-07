@@ -354,7 +354,6 @@ GlyphRows bitmapGlyph(char32_t cp) {
         case U'/': return {{1,1,2,4,8,16,16}};
         case U'+': return {{0,4,4,31,4,4,0}};
         case U'=': return {{0,31,0,31,0,0,0}};
-        case U':': return {{0,6,6,0,6,6,0}};
         default: return {{14,17,1,2,4,0,4}};
     }
 }
@@ -363,7 +362,7 @@ std::vector<std::u32string> wrapParagraph(std::u32string_view paragraph, std::si
     std::vector<std::u32string> lines;
     std::u32string line;
     std::u32string word;
-    const auto emitWord = [&]() mutable {
+    auto emitWord = [&]() {
         if (word.empty()) return;
         std::size_t offset = 0;
         while (offset < word.size()) {
@@ -475,7 +474,7 @@ std::vector<UiButton> makeButtons(
     const float x = (logicalWidth - width) * 0.5F;
     const float gap = 7.0F;
 
-    const auto add = [&](std::u32string_view label, bool enabled = true) mutable {
+    auto add = [&](std::u32string_view label, bool enabled = true) {
         const float y = (logicalHeight * 0.5F - 82.0F) +
             static_cast<float>(buttons.size()) * (height + gap);
         buttons.push_back({SDL_FRect{x, y, width, height}, label, enabled});
