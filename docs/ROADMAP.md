@@ -429,3 +429,13 @@ At this earlier player-attack checkpoint, the remaining blockers were selected `
 - Both fixtures are synthetic and do not load original encrypted `Stage01.isn` or complete early-mission replay.
 - CI [#47828315519](https://github.com/metastigma-translations/Eustrath/actions/runs/47828315519) passed **737 tests**, one expected external-archive skip and `python -m compileall -q tools tests`.
 - No weighted score change: **37.2% overall / Stage 2 63.60%**; full early-mission integration remains 0%.
+
+
+### 2026-12-07 checkpoint — native BattleSetup counter selection replay
+
+- Strengthened `run_npc_reverse_counter_replay()` to execute `prepare_focused_player_battle_setup()` instead of assigning the counter slot manually. This invokes the existing `native_weapon_for_attack()` selector for both sides; the defender/NPC uses `moved=False, is_counter=True`.
+- The selected index is recorded and carried through `enter_battle()` into `Battle.counterWeapon`; a regression assertion checks this handoff. The next steps create primary and reverse Battle results, consume both Units' weapon resources and apply the result pair at `battleSceneFinished`.
+- The native selector implementation itself was already present: ascending weapon-slot scan, `isWeaponAvailable` gate, area-weapon exclusion, normal damage/hit/energy comparison and good/excellent accuracy tie-breaking. This update adds deterministic end-to-end replay coverage, not another selector implementation.
+- Distinction retained: NPC `runNonPlayerTurn` still writes `GameStage.opponentWeapon=-1` after its own target/defensive-PP selection. The new selector replay is the player BattleSetup context against an NPC defender; it does not rewrite the NPC AI callback.
+- CI push [#47828974980](https://github.com/metastigma-translations/Eustrath/actions/runs/47828974980) and PR validation [#47828984550](https://github.com/metastigma-translations/Eustrath/actions/runs/47828984550) passed **737 tests**, one expected external-archive skip and `python -m compileall -q tools tests`.
+- No weighted score change: **37.2% overall / Stage 2 63.60%**; full early-mission replay remains open.

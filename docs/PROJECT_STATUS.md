@@ -705,3 +705,35 @@ passed **737 tests**, one expected external-archive skip, and
 `python -m compileall -q tools tests`. Weighted progress remains
 **37.2% overall / Stage 2 63.60%**; the complete early-mission integration
 work area remains 0%.
+
+
+## 2026-12-07 — native BattleSetup counter selection covered by replay
+
+Strengthened `run_npc_reverse_counter_replay()` so the Battle counter slot
+is no longer injected. The replay now calls the existing
+`prepare_focused_player_battle_setup()`, which executes the recovered native
+weapon selector for both sides. The active Unit scan uses the actual
+`didMove` flag / `isCounter=False`; the NPC defender scan uses
+`moved=False` / `isCounter=True`. The selected counter index is captured,
+passed through the real headless `enter_battle()` adapter, and checked against
+`Battle.counterWeapon` before primary and reverse Battle results are built.
+
+This closes replay coverage for the native counter weapon choice itself in
+the player BattleSetup context. It does not add another selector: the
+ascending-slot availability / non-area / damage-hit-energy / accuracy
+selection is already implemented by `native_weapon_for_attack()` in
+`tools/ai_expectation.py`. The separate NPC `runNonPlayerTurn` continuation
+still sets `GameStage.opponentWeapon=-1` after selected-target defensive
+evaluation; it must not be described as selecting a counter attack.
+
+The full reverse-counter test now has three recorded steps:
+native BattleSetup selection + `enterBattle`, primary/reverse result and
+resource creation, then `battleSceneFinished` application. Two independent
+runs must produce byte-identical JSONL and identical full RuntimeState hashes.
+
+CI push [#47828974980](https://github.com/metastigma-translations/Eustrath/actions/runs/47828974980)
+and PR validation [#47828984550](https://github.com/metastigma-translations/Eustrath/actions/runs/47828984550)
+passed **737 tests**, one expected external-archive skip, and
+`python -m compileall -q tools tests`. Weighted progress remains
+**37.2% overall / Stage 2 63.60%**; replay coverage does not add functional
+completion.

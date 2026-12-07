@@ -209,3 +209,40 @@ CI push run [#47828315519](https://github.com/metastigma-translations/Eustrath/a
 passed **737 tests** with one expected external-archive skip and
 `python -m compileall -q tools tests`. No weighted functional-progress
 increase is claimed for replay instrumentation.
+
+
+## Fifth regression slice — native BattleSetup counter selection
+
+The reverse-counter replay has been strengthened: it no longer assigns
+`GameStage.opponentWeapon` / `Battle.counterWeapon` by hand. Its first
+recorded callback now executes the actual
+`prepare_focused_player_battle_setup()` path, which invokes
+`native_weapon_for_attack()` twice:
+
+- Active Unit against the selected opponent with the native `didMove` value
+  and `isCounter=False`.
+- Opponent/NPC against the active Unit with `moved=False` and
+  `isCounter=True`.
+
+The existing selector scans weapon slots in ascending order, applies native
+weapon availability, excludes area weapons, calculates candidate damage/hit
+and energy, then applies the recovered good/excellent-accuracy preference
+tree; equal candidates preserve the earlier slot. The test records the
+selector's chosen counter index, calls `enter_battle()`, and asserts that
+the same index reaches `Battle.counterWeapon`. The next callback builds
+primary and reverse attack results with the selected weapons, consumes both
+resource sets, and finishes the battle result handoff.
+
+This verifies the actual native counter-weapon selection path in the player
+BattleSetup context against an NPC defender. It does not imply the
+`runNonPlayerTurn` callback chooses a counter weapon: that separate AI
+continuation deliberately writes `GameStage.opponentWeapon = -1`. Its
+incoming weapon slot remains an input to Elude/Fortify defensive evaluation
+only. Also, the native scan/ranking algorithm itself was already implemented
+in `tools/ai_expectation.py`; this replay adds end-to-end execution coverage
+rather than a second selector implementation.
+
+CI push [#47828974980](https://github.com/metastigma-translations/Eustrath/actions/runs/47828974980)
+and PR validation [#47828984550](https://github.com/metastigma-translations/Eustrath/actions/runs/47828984550)
+both passed **737 tests** with one expected external-archive skip and
+`python -m compileall -q tools tests`.
