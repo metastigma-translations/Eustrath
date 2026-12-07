@@ -288,7 +288,7 @@ passed **737 tests**, one expected external-archive skip, and
 increase is claimed for replay instrumentation.
 
 
-## Seventh regression slice — native targetless MovePattern fallback
+## Seventh regression slice — native no-Battle-target MovePattern fallback
 
 Added `run_npc_targetless_move_pattern_replay()` and
 `test_npc_targetless_move_pattern_replays_byte_identically()`. The five
@@ -305,7 +305,7 @@ The fixture uses Legnus / Tiana at (2,2), Inishiard / Luke at (27,27), and
 a 30×30 all-Plain field grid with the native `FIELD_MOVEMENT_COSTS` table.
 The active Unit has MovePattern 4 with targetRegion (23,23,2,2), but the
 opponent is outside its ordinary-weapon range. The native per-Unit scorer
-therefore returns no selected opponent. The targetless continuation selects
+therefore returns no attackable Battle opponent. MovePattern still selects
 the region point (23,23); the approach router selects the actor's current
 cell (2,2), so it does not call `Map.moveUnit:toCell:` or invent movement
 waypoints. `maybeDoBattle` takes the nil-opponent arm and synchronously
