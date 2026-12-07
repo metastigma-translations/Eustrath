@@ -20,7 +20,7 @@ from tools.ai_expectation import (
 from tools.mobility_map import MobilityMap
 from tools.pilot_info import resolve_pilot_info
 from tools.unit_movement_stats import calculate_max_hp, resolve_unit_info
-from tools.runtime_state import Position, Region
+from tools.runtime_state import AttackResult, BattleState, Position, Region
 from tools.validate_maps import FieldTypeGrid
 from tools.runtime_state import RuntimeState, UnitState
 from tools.scenario_parser import parse_scenario
@@ -449,6 +449,146 @@ def run_npc_defensive_pp_replay() -> tuple[str, RuntimeState]:
     return recorder.to_jsonl(), runtime.state
 
 
+def run_npc_reverse_counter_replay() -> tuple[str, RuntimeState]:
+    """Replay ordinary Battle.showBattleScene with an NPC reverse counter."""
+    runtime = HeadlessScenarioRuntime()
+    attacker = runtime.state.unit("Tianerx Optimus")
+    attacker.unit_info_name = "Tianerx Optimus"
+    resolve_unit_info(attacker)
+    attacker.weapon_info_set = "tianerx_optimus"
+    attacker.num_weapons = 6
+    attacker.attack_adjust = 17
+    attacker.ammo = (9, 8, 7, 6, 5, -1)
+    attacker.current_energy = 300
+    attacker.current_hp = 2500
+    attacker.min_hp = 0
+    attacker.cell_position = Position(0, 0)
+    attacker_pilot = runtime.state.pilot("Tiana")
+    resolve_pilot_info(attacker_pilot)
+    attacker_pilot.level = 11
+    attacker_pilot.experience = 850
+    attacker_pilot.will_power = 113
+    attacker_pilot.will_power_change = 0
+    attacker_pilot.unit_name = attacker.name
+    attacker_pilot.player_controlled = True
+    attacker.pilot_name = attacker_pilot.name
+
+    defender = runtime.state.unit("Inishiard")
+    defender.unit_info_name = "Tianerx Optimus"
+    resolve_unit_info(defender)
+    defender.weapon_info_set = "tianerx_optimus"
+    defender.num_weapons = 6
+    defender.attack_adjust = 11
+    defender.ammo = (4, 4, 4, 4, 4, -1)
+    defender.current_energy = 300
+    defender.current_hp = 2500
+    defender.min_hp = 0
+    defender.cell_position = Position(1, 0)
+    defender_pilot = runtime.state.pilot("Luke")
+    resolve_pilot_info(defender_pilot)
+    defender_pilot.level = 8
+    defender_pilot.experience = 700
+    defender_pilot.will_power = 91
+    defender_pilot.will_power_change = 0
+    defender_pilot.unit_name = defender.name
+    defender_pilot.player_controlled = False
+    defender.pilot_name = defender_pilot.name
+
+    stage = runtime.state.stage
+    stage.active_unit = attacker.name
+    stage.active_weapon = 0
+    stage.opponent_unit = defender.name
+    stage.opponent_weapon = 0
+    stage.did_attack = True
+    stage.did_move = False
+    stage.did_repair = False
+    stage.turn_finished_condition_signaled = False
+    stage.battle = BattleState(
+        attack_unit=attacker.name,
+        attack_weapon=0,
+        opponent_unit=defender.name,
+        counter_weapon=0,
+        attack_result=AttackResult(),
+        counter_result=AttackResult(damage=-1),
+        is_event=False,
+    )
+
+    grid = FieldTypeGrid(
+        path="<npc-reverse-counter-replay>",
+        width=2,
+        height=1,
+        field_types=(1, 1),
+    )
+    recorder = DeterministicReplayRecorder(
+        runtime.state,
+        metadata={
+            "scenario": "ordinary Battle with NPC reverse counter",
+            "fixture": "synthetic fixed-state Battle callback",
+            "counter_choice": "explicit GameStage.opponentWeapon slot 0",
+            "random_policy": "fixed primary/counter hit=0 and critical=99",
+        },
+    )
+
+    def show_battle_scene() -> dict[str, object]:
+        report = runtime.execute_battle_show_battle_scene(
+            grid,
+            primary_hit_die_roll=0,
+            primary_critical_die_roll=99,
+            counter_hit_die_roll=0,
+            counter_critical_die_roll=99,
+        )
+        battle = stage.battle
+        if battle is None:
+            raise AssertionError("ordinary Battle state disappeared during showBattleScene")
+        if report.counter_attack is None:
+            raise AssertionError("NPC reverse counter was not built")
+        return {
+            "primary_hit": report.primary_attack.result.hit,
+            "counter_hit": report.counter_attack.result.hit,
+            "primary_damage": report.primary_attack.result.damage,
+            "counter_damage": report.counter_attack.result.damage,
+            "primary_ammo_after": attacker.ammo[0],
+            "counter_ammo_after": defender.ammo[0],
+            "primary_resources_consumed": battle.primary_weapon_resources_consumed,
+            "counter_resources_consumed": battle.counter_weapon_resources_consumed,
+            "animation_requested": report.animation_requested,
+        }
+
+    recorder.record_step(
+        "ordinary-battle-build-primary-and-npc-counter",
+        {
+            "attack_unit": attacker.name,
+            "opponent_unit": defender.name,
+            "primary_weapon": 0,
+            "counter_weapon": 0,
+            "primary_dice": [0, 99],
+            "counter_dice": [0, 99],
+        },
+        show_battle_scene,
+    )
+
+    def finish_scene() -> dict[str, object]:
+        report = runtime.finish_battle_scene()
+        return {
+            "opponent_countered": report.results.opponent_countered,
+            "primary_hp_after": defender.current_hp,
+            "counter_hp_after": attacker.current_hp,
+            "did_attack": stage.did_attack,
+            "turn_finished": stage.turn_finished_condition_signaled,
+            "primary_counter_resource_guards": [
+                stage.battle.primary_weapon_resources_consumed,
+                stage.battle.counter_weapon_resources_consumed,
+            ],
+        }
+
+    recorder.record_step(
+        "battle-scene-finished-apply-both-results",
+        {},
+        finish_scene,
+    )
+    return recorder.to_jsonl(), runtime.state
+
+
 def run_npc_single_target_battle_replay() -> tuple[str, RuntimeState]:
     """Replay the selected-target NPC ordinary-weapon path through turn finish."""
     runtime = HeadlessScenarioRuntime()
@@ -820,6 +960,40 @@ class DeterministicReplayTests(unittest.TestCase):
         self.assertTrue(records[1]["events"])
         self.assertIsNone(records[1]["error"])
 
+
+
+    def test_npc_reverse_counter_replays_byte_identically(self):
+        first_log, first_state = run_npc_reverse_counter_replay()
+        second_log, second_state = run_npc_reverse_counter_replay()
+
+        self.assertEqual(first_log, second_log)
+        self.assertEqual(
+            runtime_state_sha256(first_state),
+            runtime_state_sha256(second_state),
+        )
+        self.assertLess(first_state.units["Tianerx Optimus"].current_hp, 2500)
+        self.assertLess(first_state.units["Inishiard"].current_hp, 2500)
+        self.assertTrue(first_state.stage.did_attack)
+        self.assertTrue(first_state.stage.turn_finished_condition_signaled)
+        battle = first_state.stage.battle
+        self.assertIsNotNone(battle)
+        self.assertTrue(battle.primary_weapon_resources_consumed)
+        self.assertTrue(battle.counter_weapon_resources_consumed)
+        self.assertGreaterEqual(battle.counter_result.damage, 0)
+
+        records = [json.loads(line) for line in first_log.splitlines()]
+        self.assertEqual(records[0]["step_count"], 2)
+        scene_result = dict(records[1]["result"]["$mapping"])
+        finish_result = dict(records[2]["result"]["$mapping"])
+        self.assertTrue(scene_result["primary_hit"])
+        self.assertTrue(scene_result["counter_hit"])
+        self.assertTrue(scene_result["primary_resources_consumed"])
+        self.assertTrue(scene_result["counter_resources_consumed"])
+        self.assertTrue(finish_result["opponent_countered"])
+        self.assertLess(finish_result["counter_hp_after"], 2500)
+        self.assertLess(finish_result["primary_hp_after"], 2500)
+        self.assertTrue(all(record["error"] is None for record in records[1:]))
+        self.assertTrue(all(record["events"] for record in records[1:]))
 
     def test_npc_defensive_pp_choice_replays_byte_identically(self):
         first_log, first_state = run_npc_defensive_pp_replay()
