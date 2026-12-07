@@ -189,6 +189,19 @@ class FinishTurnPresentationReport:
     event_flush: EventFlushReport
 
 
+@dataclass(frozen=True)
+class FinishTurnBeforeUserTouchReport:
+    """Composed finishTurn prefix through the external user-touch wait."""
+
+    combat: FinishTurnCombatExecutionReport
+    unit_effects: FinishTurnUnitEffects | None
+    turn_results: TurnResultsFlushReport | None
+    awaiting_user_touch: bool
+    completed: bool
+    unsupported_reason: str | None = None
+
+
+
 @dataclass
 class EventFlushReport:
     dispatched_events: list[dict[str, object]] = field(default_factory=list)
@@ -4472,6 +4485,81 @@ class HeadlessScenarioRuntime:
             temporary_item_added=temporary_item_added,
             will_adjustment=will_adjustment,
             pp_usage=pp_usage,
+        )
+
+    def finish_turn_before_user_touch(
+        self,
+        document: ScenarioDocument,
+    ) -> FinishTurnBeforeUserTouchReport | None:
+        """Execute the verified GameStage.finishTurn path up to user input.
+
+        Native order after turnFinishedCondition is signaled:
+          1. finishAreaAttack / Battle.finishBattle when didAttack is set;
+          2. active-Unit finish effects (final-cell moved events / PP10,
+             idle Will trigger 10, and action-gauge decrement);
+          3. prepareWaitingUserTouch, then showTurnResults / Will flush;
+          4. stop at waitForUserTouch. The external UI callback must signal
+             userTouchCondition before finish_turn_presentation() is called.
+
+        Existing leaves remain the source of truth; this method only connects
+        them in native order. It never blocks or fabricates a touch event.
+        """
+        if not wait_for_turn_finished_signal(self.state):
+            return None
+
+        stage = self.state.stage
+        if (
+            stage.user_touch_wait_prepared is True
+            or stage.turn_results_shown is True
+            or stage.turn_presentation_completed is True
+        ):
+            raise ValueError("finishTurn user-touch phase has already been prepared")
+
+        combat = self.finish_turn_combat_branch(document)
+        if combat is None:
+            return None
+        if combat.unsupported_reason is not None or not combat.branch.supported_here:
+            reason = combat.unsupported_reason or combat.branch.unsupported_reason or (
+                "native finishTurn combat branch is not supported by the headless runtime"
+            )
+            self.state.scene_events.append({
+                "type": "finish_turn_pipeline_stopped",
+                "reason": reason,
+                "after_combat_branch": True,
+                "unit_accounting_applied": False,
+                "turn_results_shown": False,
+            })
+            return FinishTurnBeforeUserTouchReport(
+                combat=combat,
+                unit_effects=None,
+                turn_results=None,
+                awaiting_user_touch=False,
+                completed=False,
+                unsupported_reason=reason,
+            )
+
+        unit_effects = self.apply_signaled_finish_turn_accounting()
+        if unit_effects is None:
+            raise RuntimeError(
+                "turnFinishedCondition became unsignaled during finishTurn execution"
+            )
+
+        self.prepare_waiting_user_touch()
+        turn_results = self.show_turn_results()
+        awaiting_user_touch = not self.wait_for_user_touch()
+        self.state.scene_events.append({
+            "type": "finish_turn_waiting_for_user_touch",
+            "method": "waitForUserTouch",
+            "condition": "userTouchCondition",
+            "blocking_wait_simulated": False,
+            "awaiting_user_touch": awaiting_user_touch,
+        })
+        return FinishTurnBeforeUserTouchReport(
+            combat=combat,
+            unit_effects=unit_effects,
+            turn_results=turn_results,
+            awaiting_user_touch=awaiting_user_touch,
+            completed=True,
         )
 
     def prepare_waiting_turn_finished(self) -> None:
