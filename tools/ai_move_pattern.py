@@ -1,17 +1,16 @@
-"""Native Map.moveAsMovePattern: target selection (ARMv7 IMP 0xabed).
-
-This module reconstructs the first half of the operation: Map's cleared
-pathfinding buffers, the AI mobility map (+0x2710), and MovePattern target
-selection. It deliberately does not claim the later placeAllUnits / queue /
-approach-cell / moveUnit:toCell: path is complete.
-"""
+"""Native Map.moveAsMovePattern: target selection and approach routing (IMP 0xabed)."""
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
 from typing import Literal
 
 from tools.ai_expectation import native_unit_is_enemy
-from tools.mobility_map import MobilityMap, build_mobility_map
+from tools.mobility_map import (
+    MobilityMap, build_mobility_map, build_unit_placement_grid,
+    empty_cell_near_cell,
+)
+from tools.movement_path import reconstruct_backpointer_path
 from tools.runtime_state import Position, Region, RuntimeState
 from tools.unit_movement_stats import calculate_mobility, calculate_movement_type
 from tools.validate_maps import FieldTypeGrid
@@ -266,4 +265,150 @@ def select_native_ai_move_pattern_target(
         selected_unit_name=selected_unit_name,
         selection_score=score,
         mobility_map=mobility_map,
+    )
+
+
+@dataclass(frozen=True)
+class NativeAIMovePatternRoute:
+    """Second native phase: occupied-cell queue, approach point and move path."""
+
+    unit_name: str
+    target_position: Position
+    unit_placed_after_place_all: bytes
+    queue_positions: tuple[Position, ...]
+    selected_approach_position: Position | None
+    move_unit_requested_position: Position | None
+    resolved_destination: Position | None
+    movement_waypoints: tuple[Position, ...]
+
+
+def route_native_ai_move_pattern(
+    state: RuntimeState,
+    selection: NativeAIMovePatternSelection,
+) -> NativeAIMovePatternRoute:
+    """Reconstruct placeAllUnits -> PointQueue -> Map.moveUnit:toCell:.
+
+    ARMv7 recheck of Map.moveAsMovePattern: (0xabed):
+    * placeAllUnits marks Map.unitList cells; the active origin is then cleared.
+    * PointQueue is FIFO. The origin is seeded; each popped point examines
+      right, down, left, up. Only occupied neighbours with cellMobility > 10000
+      are queued; their unitPlaced byte is cleared at enqueue time.
+    * Each popped free/visited point competes as an approach point. Prefer
+      greater cellMobility; on a tie prefer the smaller
+      abs(abs(dx) - abs(dy)) relative to the selected target. A complete tie
+      keeps the first queue point.
+    * Map.moveUnit:toCell: receives that point. It places only enemies for
+      empty-cell resolution, then follows the existing backpointer grid.
+    """
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    if not isinstance(selection, NativeAIMovePatternSelection):
+        raise ValueError("selection must be a NativeAIMovePatternSelection")
+    active_name = state.stage.active_unit
+    if active_name != selection.unit_name:
+        raise ValueError("selection does not match GameStage.activeUnit")
+    active = state.units.get(active_name)
+    if active is None or active.cell_position != selection.origin:
+        raise ValueError("active Unit position changed after target selection")
+    target = selection.selected_position
+    mobility = selection.mobility_map
+    area = mobility.width * mobility.height
+    if target is None:
+        return NativeAIMovePatternRoute(
+            active_name, selection.origin, bytes(area), (), None, None, None, ()
+        )
+    mobility.index(target)
+
+    # Map.clearUnitPlacement + Map.placeAllUnits, preserving Map.unitList order.
+    mapped_positions: list[Position] = []
+    for mapped_name in state.stage.map_units:
+        if not isinstance(mapped_name, str) or not mapped_name:
+            raise ValueError("Map.unitList contains an invalid Unit reference")
+        mapped = state.units.get(mapped_name)
+        if mapped is None or not isinstance(mapped.cell_position, Position):
+            raise ValueError(f"Map.unitList Unit {mapped_name!r} has no resolved cellPosition")
+        mapped_positions.append(mapped.cell_position)
+    placed = bytearray(build_unit_placement_grid(
+        mobility.width, mobility.height, mapped_positions
+    ))
+    placed[mobility.index(selection.origin)] = 0
+
+    # PointQueue.addPoint: is tail insertion; removePoint pops the head.
+    queue: deque[Position] = deque((selection.origin,))
+    queue_positions: list[Position] = []
+    best_position: Position | None = None
+    best_remaining = 0
+    best_axis_delta = 0x270F
+    directions = ((1, 0), (0, 1), (-1, 0), (0, -1))
+
+    while queue:
+        current = queue.popleft()
+        queue_positions.append(current)
+        current_index = mobility.index(current)
+        current_remaining = mobility.cell_mobility[current_index]
+
+        if placed[current_index] == 0:
+            dx = abs(current.x - target.x)
+            dy = abs(current.y - target.y)
+            axis_delta = abs(dx - dy)
+            if (
+                current_remaining > best_remaining
+                or (
+                    current_remaining == best_remaining
+                    and axis_delta < best_axis_delta
+                )
+            ):
+                best_position = current
+                best_remaining = current_remaining
+                best_axis_delta = axis_delta
+
+        for dx, dy in directions:
+            x, y = current.x + dx, current.y + dy
+            if not (0 <= x < mobility.width and 0 <= y < mobility.height):
+                continue
+            index = y * mobility.width + x
+            if mobility.cell_mobility[index] <= 10000 or placed[index] == 0:
+                continue
+            queue.append(Position(x, y))
+            placed[index] = 0
+
+    if best_position is None:
+        return NativeAIMovePatternRoute(
+            active_name, target, bytes(placed), tuple(queue_positions),
+            None, None, None, ()
+        )
+
+    # Map.moveUnit:toCell: calls the enemy-placement path before resolving an
+    # occupied requested cell. Allies do not block that helper.
+    enemy_positions: list[Position] = []
+    for mapped_name in state.stage.map_units:
+        if mapped_name == active_name:
+            continue
+        if native_unit_is_enemy(state, active_name, mapped_name):
+            enemy = state.units[mapped_name]
+            if not isinstance(enemy.cell_position, Position):
+                raise ValueError(f"enemy Unit {mapped_name!r} cellPosition is unresolved")
+            enemy_positions.append(enemy.cell_position)
+    enemy_placed = build_unit_placement_grid(
+        mobility.width, mobility.height, enemy_positions
+    )
+    destination = empty_cell_near_cell(
+        enemy_placed, mobility.width, mobility.height, best_position
+    )
+    waypoints = reconstruct_backpointer_path(
+        mobility.backpointers,
+        mobility.width,
+        mobility.height,
+        selection.origin,
+        destination,
+    )
+    return NativeAIMovePatternRoute(
+        unit_name=active_name,
+        target_position=target,
+        unit_placed_after_place_all=bytes(placed),
+        queue_positions=tuple(queue_positions),
+        selected_approach_position=best_position,
+        move_unit_requested_position=best_position,
+        resolved_destination=destination,
+        movement_waypoints=tuple(waypoints),
     )
