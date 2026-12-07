@@ -517,3 +517,10 @@ At this earlier player-attack checkpoint, the remaining blockers were selected `
 - [x] Verify BattleSetupController.beginWithStage:attacker:, commandEngage, engageBattle and GameStage.maybeDoBattle against ARMv7: none checks GameStage.battle. Remove the corresponding headless non-nil-Battle guards from the player setup / engage / maybeDoBattle callbacks.
 - [x] Add a regression that begins player BattleSetup with a previous BattleState still stored, keeps that object through processProvoking, and proves enterBattle replaces it with a fresh Battle for the current selected opponent.
 - Boundary: this fixes stale-Battle lifetime state only. It adds no new weapon selection, damage formula or mission outcome and does not increase weighted progress.
+
+
+### 2026-12-07 checkpoint — original Stage01 Section 4 and defeat handoff
+
+- [x] Parse the full remainder of movepattern=specificunit NAME as one Unit name so original multiword names such as Huben Draknir are retained.
+- [x] Add an opt-in original-data Section 4 test and an original-data defeat Battle test. The seeded PyroKnight-versus-Huben lethal result dispatches Section 4, sets Defender's specificUnit target, completes Battle.finishTurn and presentation, matches allied Luke in checkGameOver, and stops the scheduler with activeUnit=nil.
+- Boundary: the loss test seeds the already-selected Battle and does not replay every preceding Stage01 player/NPC turn in one continuous session. A complete uninterrupted original-data mission replay through win/loss with regression coverage remains open. Weighted progress is unchanged.
