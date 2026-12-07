@@ -775,6 +775,7 @@ class HeadlessScenarioRuntime:
         self.state = state or RuntimeState()
         self.allow_placeholders = allow_placeholders
         self.map_directory = Path(map_directory) if map_directory is not None else None
+        self._active_scenario_document: ScenarioDocument | None = None
 
     def _unit(self, name: str, *, newly_created: list[bool] | None = None) -> UnitState:
         existed = name in self.state.units
@@ -6399,7 +6400,14 @@ class HeadlessScenarioRuntime:
         return report
 
     def find_next_active_unit(self) -> ActiveUnitSelectionReport:
-        """Run the verified GameStage queue sort and global time step."""
+        """Run findNextActiveUnit, Unit.timeElapsed: and GameStage.timeElapsed.
+
+        Native GameStage.findNextActiveUnit updates every live Unit with the
+        selected timeTick, then sends GameStage.timeElapsed before returning.
+        That method decrements registered $time event predicates and flushes
+        any due scene events synchronously. Keep the event dispatch here rather
+        than requiring a test or caller to invoke the timer collector manually.
+        """
         report = select_next_active_unit(self.state)
         self.state.scene_events.append({
             "type": "active_unit_selection",
@@ -6411,6 +6419,36 @@ class HeadlessScenarioRuntime:
             "game_over": report.game_over,
             "stage_over": report.stage_over,
         })
+        if report.time_tick is not None:
+            matches = self.collect_timeelapsed_events(report.time_tick)
+            self.state.scene_events.append({
+                "type": "game_stage_time_elapsed_completed",
+                "method": "GameStage.timeElapsed",
+                "time_tick": report.time_tick,
+                "matched_event_lines": [
+                    event.get("source_line") for event in matches
+                ],
+                "matched_count": len(matches),
+            })
+            if self.state.stage.scene_event_queue:
+                document = self._active_scenario_document
+                if document is None:
+                    raise RuntimeError(
+                        "GameStage.timeElapsed queued scene events without an active ScenarioDocument"
+                    )
+                flush = self.flush_scene_events(document)
+                self.state.scene_events.append({
+                    "type": "time_elapsed_scene_events_flushed",
+                    "method": "GameStage.flushSceneEvents",
+                    "completed": flush.completed,
+                    "dispatched_event_count": len(flush.dispatched_events),
+                    "stopped_reason": flush.stopped_reason,
+                })
+                if not flush.completed:
+                    raise RuntimeError(
+                        "GameStage.timeElapsed scene-event flush failed: "
+                        + "; ".join(flush.diagnostics or [flush.stopped_reason or "unknown reason"])
+                    )
         return report
 
     def prepare_waiting_user_touch(self) -> None:
@@ -7077,6 +7115,7 @@ class HeadlessScenarioRuntime:
         if section is None:
             report.diagnostics.append(f"{document.source}: section {section_label!r} not found")
             return report
+        self._active_scenario_document = document
         # Do not reject semantic warnings in branches that the native
         # conditional interpreter will skip. Active commands are validated at
         # their own dispatch point below.
