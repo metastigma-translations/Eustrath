@@ -152,7 +152,9 @@ No `signalTurnFinished`, weapon resource use, or attack is issued by this cancel
 
 `OpenMapUiStateAttackSetup.cancelActionWithController:` (Thumb `0x492b0`) delegates to `OpenMapUiController.cancelAttackSetupMode`. That method (Thumb `0x47fa4`) reads the controller's `lastState` ivar at **+32** and calls `changeToUiState:` with that state. It does not itself issue `signalTurnFinished`, create a Battle, or set attack results.
 
-The controller's `changeToUiState:` (Thumb `0x48670`) writes the supplied state into the current `uiState` ivar at **+28**, then calls `beginWithController:self` on the new state. The body does not update `lastState`; the code that populates that separate ivar has not yet been identified. Do not assume that `lastState` is always Default.
+**The writer of `lastState` is `OpenMapUiController.tryAttackOnCell:` (Thumb `0x482b4`).** After `canAttackCell:` succeeds, it focuses the active Unit, resolves the tapped cell through `Map.unitAtCell:`, and stores the selected Unit into `GameStage.opponentUnit`. Immediately before entering AttackSetup, it loads the current `uiState` from ivar **+28** and stores that object into `lastState` at **+32** (instruction at Thumb **`0x4831a`**). It then obtains `[OpenMapUiState stateAttackSetup]` and calls `changeToUiState:`. The snapshot therefore captures the state from which the attack was requested; cancellation restores that exact state (for example UnitMenu vs UnitMoved), rather than always returning to Default.
+
+`OpenMapUiController.changeToUiState:` (Thumb `0x48670`) only writes the supplied state into current `uiState` ivar at **+28**, then calls `beginWithController:self` on the new state. It does not overwrite `lastState`; the snapshot belongs to the attack-selection entry path.
 
 `OpenMapUiController.setAttackSetupMode` (Thumb `0x47fc0`) hides the Tactics button and UnitMenu, then asks `FieldMapScreen.showAttackPanel:NO` to begin the attack setup UI. That call is a panel/setup request, not the actual battle-confirmation action.
 
