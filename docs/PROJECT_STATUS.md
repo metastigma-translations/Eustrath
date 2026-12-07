@@ -1023,3 +1023,26 @@ The first original-data player Battle advances the evidence for Stage01,
 but full original-mission execution through a verified win or loss, remaining
 NPC/player action coverage, and subsequent Stage01 sections remain
 outstanding.
+
+## 2026-12-07 — native NPC opponent reset and post-kill Stage01 response
+
+Fresh ARMv7 disassembly of GameStage.runNonPlayerTurn (IMP 0x1dc21) showed a direct nil store to GameStage.opponentUnit at ivar offset 0x78, instruction 0x1dc46, before the repair/area/Map expectation decision chain. The one-call headless NPC composer now clears this stale field at entry, including when repair or generic area branches return early. A trace entry records the previous value for deterministic replay inspection.
+
+This fixes an original Stage01 bug found after the first real player Battle: Huben Draknir destroys Swordsman and Section 2 dispatches, but the next NPC turn could reuse the previous opponentUnit = Swordsman and schedule another Battle against a Unit already removed from liveUnits. The native entry reset now leaves opponentUnit nil when the Map scorer finds no attackable target; maybeDoBattle then follows the targetless MovePattern path and signals turnFinishedCondition.
+
+A second native boundary was corrected at the same time. processProvoking does not inspect or clear GameStage.battle, so the prior Battle object can remain stored through a later targetless turn. enterBattle allocates a fresh Battle and unconditionally replaces the old pointer through setBattle:. The incorrect adapter guards were removed, with a regression verifying the previous Battle remains during provoking and is replaced by the next enter callback.
+
+The opt-in original-data Stage01 combat replay now goes one turn farther than the Swordsman kill: the scheduler selects Defender next, Defender's native post-PP path chooses targetless MovePattern, stale opponentUnit is cleared, no new processProvoking request occurs, and normal finish-turn presentation completes. This is still not a full mission or a repeated byte-identical original-data replay.
+
+Original file hashes are unchanged:
+- Stage01.isn: df90a125f56fac07a5d4d028edd51895c0cf6649c3647356c5f56c641808c130
+- Stage01.fd: 42bbd0bfe17421c2fcd41da76e5adcf676b36a61db8aeb8fbe75753f91eaced4
+
+Validation on code/test HEAD 6ac2783350e0ddd5dbe867c191774e22feffae7f:
+- Focused local subset (test_deterministic_replay, test_ai_turn_area_branch, test_headless_runtime): 167 tests passed, one expected skip.
+- Local compileall: passed.
+- Opt-in original Stage01 combat replay, including the first post-kill Defender response: passed with the original archive configured.
+- Public push CI #47878606882: 756 tests, three expected external-data skips, compileall passed.
+- Public PR CI #47878621912: same result.
+
+A full local unittest discover with the original archive configured was attempted but did not finish within the command limit; no full-local-suite pass is claimed. Weighted progress remains 37.2% overall / Stage 2 63.60%. The complete original-data Stage01 run from startup through a verified win or loss remains the Stage 2 exit condition.
