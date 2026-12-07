@@ -497,7 +497,7 @@ std::vector<UiButton> makeButtons(
     } else if (screen == Screen::Opening) {
         const float rowY = logicalHeight - 58.0F;
         add(logicalWidth * 0.5F - 250.0F, rowY, U"\u0414\u0430\u043b\u0435\u0435");
-        add(logicalWidth * 0.5F + 10.0F, rowY, U"\u041d\u0430\u0437\u0430\u0434");
+        add(logicalWidth * 0.5F + 20.0F, rowY, U"\u041d\u0430\u0437\u0430\u0434");
     } else if (screen == Screen::Options) {
         const float firstY = logicalHeight * 0.5F - 10.0F;
         add(centeredX, firstY, fullscreen
@@ -587,7 +587,7 @@ void renderMenu(
             y += 8.0F;
         }
         drawTextLine(renderer, 32.0F, logicalHeight - 82.0F,
-            U"ВОЙНА МЕЖДУ ВЕФРАДОМ И КРАДИОНОМ", 1, 151, 185, 183);
+            U"\u0412\u041e\u0419\u041d\u0410 \u041c\u0415\u0416\u0414\u0423 \u0412\u0415\u0424\u0420\u0410\u0414\u041e\u041c \u0418 \u041a\u0420\u0410\u0414\u0418\u041e\u041d\u041e\u041c", 1, 151, 185, 183);
         const std::u32string pageLabel = openingPage == 0 ? U"1 / 3" :
             (openingPage == 1 ? U"2 / 3" : U"3 / 3");
         drawCenteredText(renderer, logicalWidth * 0.5F, logicalHeight - 82.0F,
