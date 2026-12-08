@@ -2591,3 +2591,53 @@ enemyStatus rebind at 0x5136e/0x51382); updateBattleStatus
 0x511b8–0x51264; updateAiPsychic 0x510c8–0x51178;
 GameStage setters setOpponentWeapon: 0x16410 and setActiveWeapon:
 0x16440; GameStage.enterBattle 0x18070–0x18148.
+
+
+## 2026-12-08 — direct Evade / Defend selection also leaves Battle weapon fields unchanged
+
+The panel/GameStage split also exists when Evade or Defend is chosen and the
+target is not subsequently changed; it is not caused by changeOpponentUnit:.
+
+commandEvade and commandDefend send -2/-3 to
+allyStatus.setWeapon: and enemyStatus.setOpponentWeapon: respectively.
+BattleUnitStatusPanel.setWeapon: (Thumb 0x4c2e4–0x4c488) stores the
+integer in the status panel's own weapon ivar and updates the weapon label /
+layout. Its call sequence contains no GameStage setter or callback to the
+setup controller.
+
+updateBattleStatus then reads the two panel weapon getters into the
+BattleSetupController-local allyWeapon/enemyWeapon caches. These are the
+values used by updateAiPsychic and by the status-panel expectation display.
+The Evade/Defend command handlers themselves contain no
+GameStage.setActiveWeapon: or GameStage.setOpponentWeapon: calls.
+
+The previously selected ordinary weapon indices remain in GameStage from
+selectWeapons / selectWeapon. commandEngage only calls updateAiPsychic and
+schedules engageBattle. engageBattle calls finishBattleSetup and schedules
+GameStage.maybeDoBattle; the base finishBattleSetup only unloads views and
+restores the FieldMap information panels. GameStage.enterBattle then passes
+GameStage.activeWeapon and GameStage.opponentWeapon into
+Battle.initWithUnit:weapon:againstUnit:counterWeapon:.
+
+Therefore the verified Evade/Defend behavior at this point is:
+- panel weapon values become -2/-3 and the ordinary expectation display is
+  hidden;
+- the status-panel values feed the controller-local AI counter-psychic
+  decision (negative incoming / own weapon branches);
+- the GameStage weapon fields retain the ordinary selected indices, and
+  those ordinary indices are the values passed to Battle initialization;
+- Evade/Defend do not directly replace the Battle constructor's weapon
+  arguments in the traced command → engage → enterBattle route.
+
+This is a stronger statement than the previous "not yet proven to be Battle
+arguments" caveat: the direct handoff is now traced and shows ordinary
+GameStage indices. It remains a description of original code, not a claim
+that Evade/Defend are necessarily defective; their full intended tactical
+semantics are still not established.
+
+Thumb ranges: commandEvade 0x50e04–0x50e84; commandDefend
+0x50eb8–0x50f38; BattleUnitStatusPanel.setWeapon: 0x4c2e4–0x4c488;
+updateBattleStatus 0x511b8–0x51264; updateAiPsychic
+0x510c8–0x51178; commandEngage 0x50f6c–0x50fb4; engageBattle
+0x5107c–0x510ac; base finishBattleSetup 0x51294–0x512bc;
+GameStage.enterBattle 0x18070–0x18148.
