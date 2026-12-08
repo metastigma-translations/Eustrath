@@ -2,7 +2,7 @@
 
 ## Result
 
-The original NIB archives contain **240 explicit image placeholders with 173 distinct resource filenames**. Every one of those 173 names is present in the recovered executable resource-name inventory. The complete object-level mapping is committed as [NIB_RESOURCE_INDEX.csv](NIB_RESOURCE_INDEX.csv): each record gives the exact NIB, placeholder object index, and referenced filename.
+The original NIB archives contain **240 explicit image placeholders with 173 distinct resource filenames**. Every one of those 173 names is present in the recovered executable resource-name inventory. The complete object-level mapping is committed as [NIB_RESOURCE_INDEX.csv](NIB_RESOURCE_INDEX.csv): each record gives the exact NIB, placeholder object index, and referenced filename. The aggregated unique-name-to-NIB mapping is also committed as [ASSET_REFERENCE_INDEX.csv](ASSET_REFERENCE_INDEX.csv).
 
 The index is derived from the compiled NIB object graph:
 `UIImageNibPlaceholder.UIResourceName` → `NSString.NS.bytes`, plus the incoming OBJECT_REF consumers. Across the 240 placeholders there are **361 consumer-property edges** in 39 NIB files. The consuming properties are `UIImageView.UIImage`, `UIButtonContent.UIImage`, and `UIButtonContent.UIBackgroundImage`. See [NIB_ARCHIVE_FORMAT.md](NIB_ARCHIVE_FORMAT.md) for the binary encoding and validation procedure.
