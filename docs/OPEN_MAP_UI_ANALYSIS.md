@@ -926,6 +926,46 @@ There are now four distinct, evidence-backed methods:
 
 The predicates report visibility; the `make*` methods may move the FieldMapScreen. Their similarly named pairs do not use the same inset dimensions.
 
+## Automatic scrolling for one Unit vs a group of Units
+
+The two higher-level visibility helpers use different lower-level paths and different margins.
+
+### `makeUnitVisible:` — one Unit delegates to `makeCellVisible:`
+
+`FieldMapScreen.makeUnitVisible:` (Thumb `0x3058c`) sends `cellPosition` to the supplied Unit, then forwards the returned CGPoint to `FieldMapScreen.makeCellVisible:`. It does not construct its own rectangle, does not call `makeCellWellVisible:`, and does not union any other Unit positions.
+
+The effective path is:
+
+`Unit.cellPosition → makeCellVisible: → _mapRectOfCell → CGRectInset(-240,-240) → makeRectVisible:`
+
+Thus one Unit uses the 528×528 target rectangle established in the previous section.
+
+### `makeUnitsVisible:` — union every Unit cell, then one scroll request
+
+`FieldMapScreen.makeUnitsVisible:` (Thumb `0x31850`) accepts an NSArray-like collection:
+
+1. If the collection argument is nil, return without work.
+2. Send `count`; if the count is zero, return without work.
+3. Read the Unit at index 0, send `cellPosition`, and convert that cell to a 48×48 CGRect with `_mapRectOfCell`. This is the initial accumulated rectangle.
+4. Iterate indices **1 through count−1** using `objectAtIndex:`. For each Unit, obtain `cellPosition`, convert it to a cell CGRect, and combine it with the accumulated rectangle using `CGRectUnion`.
+5. Expand the final union with `CGRectInset(unionRect, -96, -96)`.
+6. Send `makeRectVisible:` once with that expanded group rectangle.
+
+The `-96) values are the same float literal **−96.0** (`0xc2c00000`) written to both inset arguments. The helper does not call `makeUnitVisible:` or `makeCellVisible:` once per Unit; it computes one bounding rectangle and issues one shared scroll request.
+
+For a one-Unit array, the nominal rectangle passed onward is 48×48 expanded by 96 on every edge, i.e. **240×240**. For multiple Units, the starting rectangle is the minimal axis-aligned union of all their 48×48 cells, then expanded outward by 96 points on every edge. The final rectangle can include empty cells between separated Units because it is a bounding union, not a per-cell target list.
+
+### Compared with the single-cell helpers
+
+| API | Input | Rectangle passed to `makeRectVisible:` |
+|---|---|---|
+| `makeUnitVisible:` | one Unit | 48×48 cell expanded by 240 → 528×528. |
+| `makeUnitsVisible:` | Unit collection | Union of all 48×48 cell rects, expanded by 96 on every edge. |
+| `makeCellVisible:` | one cell coordinate | 48×48 cell expanded by 240 → 528×528. |
+| `makeCellWellVisible:` | one cell coordinate | 48×48 cell expanded by 240, then height +48 → 528×576. |
+
+These helpers all end at `makeRectVisible:`, but they do not share one universal inset or one iteration strategy.
+
 ## Important boundaries / still not claimed
 
 - This analysis reconstructs tap routing, eligibility gates, and target-selection transitions from the original ARMv7 code.
