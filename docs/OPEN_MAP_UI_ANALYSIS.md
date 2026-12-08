@@ -2985,3 +2985,57 @@ Evidence: Unit.aiUseAimAgainstUnit:withWeapon:isFirst: Thumb
 Pilot.tempActPP: 0xcd10–0xcd52; aggregate selector
 0x27864–0x278bc. Original Mach-O SHA-256:
 495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
+
+
+## 2026-12-08 — selecting a normal player weapon after Evade / Defend leaves the GameStage counter sentinel stale
+
+A second sentinel desynchronization exists without changing the target. It
+happens when the player selects Evade/Defend and then chooses a normal weapon
+from the weapon list before pressing Engage.
+
+BattleSetupController.selectWeapon: (Thumb 0x50d10–0x50dc2) first rejects
+attackerType == 2 and rejects an index whose weaponUsable byte is false. For
+a valid slot it then:
+1. Sends setSelected:NO to the Evade button (0x50d5e–0x50d6c).
+2. Sends setSelected:NO to the Defend button (0x50d70–0x50d7a).
+3. Branches on attackerType. For the ordinary player path attackerType == 0,
+   it calls GameStage.setActiveWeapon: with the selected slot
+   (0x50d86–0x50d8e). Only the nonzero attackerType branch calls
+   GameStage.setOpponentWeapon: (0x50d90–0x50d98).
+4. Calls allyStatus.setWeapon: with the selected ordinary slot
+   (0x50da0–0x50daa).
+5. Calls updateBattleStatus (0x50db4–0x50dba).
+
+There is no GameStage.setOpponentWeapon: call in the attackerType == 0
+branch. Therefore, after commandEvade/commandDefend has written -2/-3 into
+GameStage.opponentWeapon, selecting a normal player weapon clears both mode
+button highlights and replaces allyStatus.weapon / controller.allyWeapon,
+but leaves GameStage.opponentWeapon at the previous sentinel. updateBattleStatus
+then refreshes the panel caches from the now-normal allyStatus.weapon and
+the enemyStatus.weapon. This means the UI/controller and AI pre-battle
+counter-psychic inputs now reflect the ordinary weapon selection, while
+GameStage.enterBattle still passes the stale -2/-3 into Battle.counterWeapon.
+
+At Engage, updateAiPsychic reads the refreshed controller caches; the enemy
+AI therefore evaluates against the newly selected normal ally weapon. The
+subsequent GameStage.enterBattle path separately reads GameStage.opponentWeapon,
+which remains negative. In Battle.showBattleScene the stale sentinel selects
+the corresponding accuracy/damage branch and suppresses the separate enemy
+counterattack, even though the Evade/Defend buttons have been deselected and
+the status panel has returned to an ordinary weapon forecast.
+
+This is a statically confirmed state mismatch, not a live-device reproduction.
+It is stronger than the previously documented target-change case because
+the player can create it solely through the in-panel Evade/Defend → ordinary
+weapon selection sequence. It should be treated as a likely original UI/state
+bug until an alternate callback or runtime guard is found. Re-selecting
+Evade/Defend explicitly writes its sentinel again; the normal player
+selectWeapon: branch does not restore the real GameStage.opponentWeapon.
+
+Evidence: commandEvade 0x50e04–0x50e84; commandDefend
+0x50eb8–0x50f38; BattleSetupController.selectWeapon:
+0x50d10–0x50dc2; updateBattleStatus 0x511b8–0x51264;
+BattleSetupController.updateAiPsychic 0x510c8–0x51178;
+GameStage.enterBattle 0x18070–0x18148; Battle.showBattleScene
+0x28988–0x28aa2. Original Mach-O SHA-256:
+495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
