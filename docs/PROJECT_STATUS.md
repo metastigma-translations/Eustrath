@@ -1,7 +1,8 @@
 # Eustrath — project status and cross-chat handoff
 
 **Status snapshot:** 2026-12-08  
-**Overall port completion:** **37.5% (weighted estimate; 38% rounded)**  
+**Overall port completion:** **37.5% (weighted estimate; 38% rounded)**
+**Documentation coverage:** **70.1% (weighted estimate; 70% rounded)** — tracked independently from port completion  
 **Current development target:** native C++17/SDL3 Windows/Linux executable slice, alongside headless-core completion  
 **Canonical roadmap:** [ROADMAP.md](ROADMAP.md)  
 **Runtime evidence and limitations:** [HEADLESS_RUNTIME.md](HEADLESS_RUNTIME.md)  
@@ -27,6 +28,27 @@ The overall percentage measures progress toward a portable, playable game on the
 
 Formula: sum(`stage weight × stage completion`). Round the final result to the nearest whole percentage point. Keep the stage weights fixed unless the project scope itself is deliberately revised; record any such change here and explain it.
 
+## Documentation coverage — separate progress metric
+
+**Current documentation coverage: 70.1% (70% rounded).** This is separate from the **37.5% port completion** above. In particular, Stage 3's **1%** is the implementation progress of the Windows/Linux desktop prototype, **not** the documentation percentage.
+
+A project work area receives documentation credit only when its current state is recorded with the relevant source/evidence or derivation, the observed behavior or interface, and explicit limitations/open questions. A code change, test count, number of pages, file size, or an unsupported assumption does not earn credit by itself. The percentages below are engineering estimates of how much of each stage's required behavior and evidence is durably documented; they are not automatically copied from the implementation percentages.
+
+For a comparable project-wide roll-up, documentation uses the same fixed stage weights as the port calculation above, but has its own independent completion values:
+
+| Stage | Documentation scope | Project weight | Documentation coverage | Weighted contribution | Main remaining documentation gaps |
+|---|---|---:|---:|---:|---|
+| 0 | Original evidence, archive, executable and provenance | 5% | 95% | 4.75 points | Complete hash/provenance inventory for every investigated input |
+| 1 | Scenario/map formats, parser, metadata and portable schemas | 10% | 90% | 9.00 points | Remaining command-specific value types, dialogue metadata and NIB/scenario asset-reference index |
+| 2 | Headless runtime, game rules, combat, AI, turns and map UI | 40% | 92% | 36.80 points | Remaining NPC weapon/defend policy, unresolved callback branches, broader mission outcomes and complete early-mission integration |
+| 3 | Native Windows/Linux client, build, input, rendering and media | 30% | 65% | 19.50 points | Full gameplay loop, complete input/UI behavior, original art/audio mapping, save/load and release/platform details |
+| 4 | Android platform adapter and device integration | 15% | 0% | 0 points | Android-specific architecture, input/lifecycle/media integration and validation documentation not started |
+| **Total** | | **100%** | | **70.05 → 70.1 → 70%** | |
+
+Formula: sum(`stage weight × documentation coverage`). Keep these stage weights fixed. Re-score a stage only when a requirement is documented to the evidence standard above, or when newly discovered scope changes the denominator; explain any denominator change here. Explicitly recording an unresolved limitation counts as documentation of that limitation, but it does not count as completion of the underlying game feature.
+
+
+
 ### Why Stage 2 is 63.60%, not the raw checklist ratio
 
 The roadmap currently has 80 of 87 Stage 2 checkboxes complete (about 92.0%). That is useful task tracking, but it overstates completion of the game core because checklist entries are not equal in size and do not prove that the systems work together as a playable mission.
@@ -45,6 +67,15 @@ The Stage 2 estimate uses these functional work areas:
 These are explicit engineering estimates, not measured percentages emitted by the software. Raise them only when behavior is implemented and supported by original-binary evidence, focused tests, and integrated scenario validation. Do not count a parser or helper as a finished subsystem when its native caller, required branches, or end-to-end integration are still missing.
 
 ### Progress change record
+
+### Documentation baseline — separate metric established
+
+- Established a separate documentation-coverage metric at **70.1% (70% rounded)**, independent of **37.5% port completion**.
+- The 1% previously shown for Stage 3 is explicitly the native desktop implementation estimate, not documentation coverage.
+- Fixed documentation stage scores: Stage 0 **95%**, Stage 1 **90%**, Stage 2 **92%**, Stage 3 **65%**, Stage 4 **0%**. The project stage weights remain **5/10/40/30/15**; weighted total is **70.05%**.
+- The scoring rule requires durable evidence/derivation, observed behavior/interface and explicit limits. Page count, code existence and unsupported guesses do not count.
+- Future updates must report both metrics and only change the documentation score when a stage's documented evidence coverage changes, or the documented project scope/denominator is explicitly revised.
+
 
 - **2026-12-08 — Touch responder forwarding boundary closed.** Inspected complete Thumb bodies for all four MapTouchView touch-phase overrides: `touchesCancelled:` (0x15dc8–0x15e00), `touchesBegan:` (0x15e1c–0x15e5a), `touchesEnded:` (0x15f38–0x16010), and `touchesMoved:` (0x16044–0x161c6). None calls `objc_msgSendSuper2`; `awakeFromNib` (0x15e98) does call super at 0x15eae. The four input overrides therefore handle their callbacks locally and communicate through the explicit MapUiController callbacks rather than calling UIView's default responder-forwarding implementation. This agrees with the NIB's full-screen MapTouchView and non-interactive image/effect/label children. Full ranges and UIKit reference are recorded in [OPEN_MAP_UI_ANALYSIS.md](OPEN_MAP_UI_ANALYSIS.md). Analysis-only; weighted progress unchanged (**37.5% overall**, Stage 0 **86%**, Stage 1 **75%**, Stage 2 **63.60%**, Stage 3 **1%**, Stage 4 **0%**).
 
