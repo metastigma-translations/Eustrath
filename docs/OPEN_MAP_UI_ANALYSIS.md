@@ -4356,3 +4356,51 @@ activatePP: cost enters accumulateWillPowerChange:.
 Evidence: Pilot.activatePP: 0xbe04–0xbec0; abilityCost: selref
 0x7988c; adjustWillPower: selref 0x79478; Pilot.adjustWillPower:
 0xcca4–0xccfc; Unit(Battle).aiUseFullForce 0x293c0–0x2944a.
+
+
+## 2026-12-08 — live NPC PP order: accepted PP9/10/12 precede PP5; PP5 Will deduction precedes PP0–PP4 decisions
+
+The instruction order in the real selected-opponent runNonPlayerTurn path
+establishes a consequential interaction between the two PP groups:
+
+1. The accepted Map expectation is used for PP9 / PP10 / PP12 probes at
+   Thumb 0x1de72, 0x1de92 and 0x1deaa. An accepted candidate is reactivated
+   by unit:mayUsePP:minWill:expectation: after its trial cancellation and
+   remains set; PP9 success short-circuits the later PP10/PP12 calls, while
+   PP10 success persists into the PP12 comparison.
+2. If the Map expectation has an opponent, runNonPlayerTurn sends
+   aiUseFullForce to activeUnit at 0x1debe. On a successful probability roll,
+   Full Force calls Pilot.activatePP:5.
+3. Pilot.activatePP:5 obtains AbilityManager.abilityCost: and sends the
+   negative cost to Pilot.adjustWillPower: (Thumb 0xbe04–0xbec0, cost call
+   0xbe9a–0xbeb4). adjustWillPower: mutates the Pilot's current Will
+   immediately (Thumb 0xcca4–0xccfc); it is not merely an accumulator write.
+4. Only later, after weapon write and the movement/focus branch, the live
+   runNonPlayerTurn sends aiUsePsychicsAgainst:opponentWeapon:withWeapon:
+   to the active Unit at 0x1df44. This aggregate makes the PP4 Veto, PP0
+   Aim, PP2 Strengthen and conditional PP1/PP3 Elude/Fortify decisions.
+
+The PP9/10/12 accepted temporary flags therefore exist before the PP5
+activation. PP5's direct Will reduction occurs before the PP0–PP4 decision
+helpers run. Those later helpers use current Pilot.canUsePP: (WillPower > 49,
+learned PP level > 0, ppDisabled false) and additional Will / attackType
+thresholds; their temporary additions can consequently be affected by
+the reduced post-PP5 Will. This is a confirmed ordering dependency, not a
+claim that PP5 always pushes Will below 50 or always prevents a later PP.
+The exact consequence for a Pilot depends on its current Will and PP5's
+AbilityManager cost.
+
+This order also separates two kinds of PP state at the point of battle:
+accepted PP9/10/12 are temporary flags left by the forecast-improvement
+helper; successful PP5 is an ordinary activated PP whose cost has already
+been applied; PP0–PP4 are selected afterward through the AI tactical
+temporary-PP helpers. The unresolved caller for
+Pilot.consumeTempActPPsCost remains a separate post-Battle issue.
+
+Evidence: PP9/10/12 calls 0x1de72 / 0x1de92 / 0x1deaa;
+PP5 selector send 0x1debe; activeWeapon store 0x1deca;
+psychic selector send 0x1df44; mayUsePP helper
+0x1d980–0x1da3c; Pilot.canUsePP: 0xbf00–0xbf3e;
+Pilot.activatePP: 0xbe04–0xbec0; Pilot.adjustWillPower:
+0xcca4–0xccfc; aiUsePsychicsAgainst:opponentWeapon:withWeapon:
+0x28024–0x280c4.
