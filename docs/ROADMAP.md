@@ -31,6 +31,7 @@ The project-wide progress calculation and persistent handoff instructions live i
 - [x] Recover and document all 20 native `#set` attribute branches, movement-pattern compound forms, and the supported Unit/Pilot attribute-qualified `#if` predicates; preserve the unknown `hpinsbelow` spelling without aliasing it.
 - [x] Add a lossless parser and tests for speaker/dialogue prefixes and opaque choice-option IDs; retain the full original `TextLine` raw line and leave speaker identity, portrait lookup, anchor resolution and body interpolation as separate runtime questions.
 - [x] Characterize Stage38 `equipable=false` as a two-occurrence raw UI-facing marker with no verified Unit setter; do not invent its consumer or effect.
+- [x] Trace the similarly named `ItemListViewController.showEquipablePane` callback to its `UpgradePanel.selectEquipmentsTab` target and prove it is only a tab switch, not a Unit/ScriptInterpreter attribute consumer.
 - [ ] Identify the exact native consumer and visible effect, if any, of the Stage38 `equipable=false` marker.
 - [x] Build a byte-level NIBArchive specification and object-level image-reference index: 42 parsed NIBs, 240 placeholders, 173 filenames and 361 consumer edges; cross-reference the 260-name resource inventory and preserve the 87 runtime/name-only entries separately.
 - [x] Document the `.fd` text-grid format, all 37 native `fieldType` records, the 33 codes used by the 55 original maps, and their Walk/Hover/Fly movement-cost columns.
