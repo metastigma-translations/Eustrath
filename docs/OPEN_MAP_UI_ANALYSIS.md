@@ -3039,3 +3039,52 @@ BattleSetupController.updateAiPsychic 0x510c8–0x51178;
 GameStage.enterBattle 0x18070–0x18148; Battle.showBattleScene
 0x28988–0x28aa2. Original Mach-O SHA-256:
 495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
+
+
+## 2026-12-08 — target change keeps the selected Evade / Defend button while replacing the Battle sentinel
+
+The target-change case has a visible button-state consequence in addition to
+the already documented panel-cache / GameStage split.
+
+BattleSetupController.changeOpponentUnit: (Thumb 0x512fc–0x51398)
+stores the new enemy Unit and calls selectWeapons. It then refreshes the
+enemy-side status panel for the newly selected opponent and calls
+updateBattleStatus. Neither changeOpponentUnit: nor selectWeapons sends
+setSelected: to the Evade or Defend UIButton.
+
+A selector-reference scan of the complete selectWeapons body
+(Thumb 0x51658–0x5186a) resolves these decision calls:
+- weaponForAttackAgainst:hasMoved:isCounter:usability:;
+- GameStage.setActiveWeapon:;
+- GameStage.setOpponentWeapon:;
+- isAllyUnit;
+- getWeaponsUsable:forAttackAgainst:hasMoved:isCounter:.
+
+There is no setSelected: selector reference in selectWeapons. The only
+button deselection path in this interaction family is selectWeapon:
+(0x50d5e–0x50d7a), which is not called by changeOpponentUnit:.
+
+Therefore, after choosing Evade/Defend and then tapping a different target
+while the panel remains open:
+- the Evade/Defend button's selected visual state is retained;
+- allyStatus.weapon and the controller allyWeapon cache retain -2/-3;
+- selectWeapons recomputes and writes a normal GameStage.activeWeapon and
+  GameStage.opponentWeapon for the new target;
+- enemyStatus is rebound to the new target and its own weapon is updated;
+- updateBattleStatus redraws the ally-side sentinel forecast and the
+  enemy-side forecast against that sentinel, even though Battle construction
+  now receives the ordinary GameStage counter-weapon.
+
+This is the mirror image of selecting a normal weapon after Evade/Defend:
+- normal weapon selection clears the mode button / ally panel sentinel but
+  leaves GameStage.opponentWeapon at -2/-3;
+- target change preserves the mode button / ally panel sentinel but
+  replaces GameStage.opponentWeapon with an ordinary counter-weapon.
+
+Both paths can make the displayed mode/forecast diverge from the
+Battle.counterWeapon passed to the actual battle. This is a statically
+confirmed state-consistency defect candidate in the original UI flow; no
+device-level reproduction is claimed. Thumb ranges:
+changeOpponentUnit: 0x512fc–0x51398; selectWeapons
+0x51658–0x5186a; selectWeapon: 0x50d10–0x50dc2;
+updateBattleStatus 0x511b8–0x51264.
