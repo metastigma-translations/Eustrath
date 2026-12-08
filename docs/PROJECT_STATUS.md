@@ -1810,3 +1810,22 @@ or Aim/Strengthen necessarily skipped. The direct GameStage.opponentWeapon
 sentinel write and the target-change-specific panel/GameStage split remain
 valid. Exact call receivers and Thumb ranges are in
 docs/OPEN_MAP_UI_ANALYSIS.md. No runtime change or progress increase.
+
+
+## 2026-12-08 — enemy Aim / Strengthen AI decision gates clarified
+
+With the corrected Evade/Defend arguments, the enemy AI receives its own
+ordinary counter weapon as withWeapon. If nonnegative, the aggregate
+counter-psychic selector reaches Aim (PP0) and Strengthen (PP2), but neither
+is unconditional. Aim requires learned PP0 and a positive tactical accuracy
+comparison before tempActPP:0. Strengthen requires learned PP2, compares the
+weapon result with the Strengthen-adjusted result and adds tempActPP:2 only
+when the predicted improvement passes; if PP2 was already temporarily active,
+the AI cancels that selection instead. Both additions then pass the shared
+canUsePP gate: WillPower > 49, learned PP > 0 and ppDisabled == false.
+When enemyWeapon is negative, the aggregate withWeapon gate skips Aim and
+Strengthen entirely. Thus pressing Evade/Defend does not inherently disable
+the enemy's own counter abilities; it supplies a negative incoming weapon
+while preserving the independently selected enemy counter weapon. Exact
+Thumb ranges and boundaries are in docs/OPEN_MAP_UI_ANALYSIS.md. No runtime
+implementation or progress increase.
