@@ -2792,3 +2792,69 @@ Thumb ranges: Battle.initWithUnit:weapon:againstUnit:counterWeapon:
 0x277cc–0x27814; Battle.showBattleScene 0x28988–0x28aa2;
 Unit(Battle).calculationWithWeapon:againstUnit:counterWeapon:
 0x28cf8–0x29078; GameStage.enterBattle 0x18070–0x18148.
+
+
+## 2026-12-08 — correction: Evade / Defend directly write GameStage.opponentWeapon
+
+Correction to the earlier conclusion that the two button handlers only
+update the status panels and controller-local caches. The original Thumb
+bodies contain a direct GameStage setter call that was missed in the previous
+cross-reference pass.
+
+### Evade writes -2
+
+BattleSetupController.commandEvade (Thumb 0x50e04–0x50e84) computes
+r6 = mvn r6, #1, which is **-2**. After updating the Evade/Defend button
+selection and the ally status panel / temporary ability state, instructions
+0x50e5a–0x50e66 load the controller's GameStage receiver, load the
+setOpponentWeapon: selector and send the -2 argument. The selector resolves
+to GameStage.setOpponentWeapon: (IMP 0x16411).
+
+### Defend writes -3
+
+BattleSetupController.commandDefend (Thumb 0x50eb8–0x50f38) computes
+r6 = mvn r6, #2, which is **-3**. Its mirrored setter call is at
+0x50f0e–0x50f1a: the controller's GameStage receives setOpponentWeapon:
+with -3.
+
+GameStage.setOpponentWeapon: (Thumb 0x16410–0x16416) stores the argument
+through the GameStage opponentWeapon ivar offset **+124**. Neither command
+changes GameStage.activeWeapon; the sentinel is committed specifically as
+the opponent/counter weapon.
+
+### Consequence for the normal Battle handoff
+
+The direct button-selection path therefore does commit the selected sentinel
+into GameStage before commandEngage / engageBattle / maybeDoBattle.
+GameStage.enterBattle passes that current opponentWeapon field to
+Battle.initWithUnit:weapon:againstUnit:counterWeapon:. Battle.showBattleScene
+then passes Battle.counterWeapon into the primary attack calculation. For
+-2/-3 this activates the respective accuracy/damage branch, and because
+counterWeapon is negative the separate opponent counterattack is skipped.
+The status-panel forecast and the actual Battle calculation therefore use
+the same sentinel for the direct Evade/Defend selection path.
+
+### Target-change caveat remains valid
+
+The separate target-change trace still matters. While AttackSetup remains
+open, changeOpponentUnit: invokes selectWeapons, which recomputes and writes
+the ordinary weapon indices to GameStage.activeWeapon/opponentWeapon. The
+method rebinds/refreshes enemyStatus but does not replace the ally-side
+Evade/Defend panel value. This can leave the local panel/controller cache
+showing the sentinel while GameStage.opponentWeapon has been overwritten
+with the newly selected target's ordinary counter weapon. That is a
+target-change-specific split; it must not be generalized to the direct
+button path before a target change.
+
+This correction supersedes the earlier note titled
+"Evade / Defend sentinels are not written to GameStage weapon fields" and
+the status statement that direct button selection does not replace Battle
+weapon arguments. Those earlier negative conclusions should not be used.
+
+Evidence: commandEvade 0x50e04–0x50e84; commandDefend
+0x50eb8–0x50f38; GameStage.setOpponentWeapon: 0x16410–0x16416;
+GameStage.opponentWeapon ivar +124; GameStage.enterBattle
+0x18070–0x18148; Battle.initWithUnit:weapon:againstUnit:counterWeapon:
+0x277cc–0x27814; Battle.showBattleScene 0x28988–0x28aa2.
+Original Mach-O SHA-256:
+495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
