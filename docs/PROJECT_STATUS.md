@@ -2165,3 +2165,18 @@ called only twice inside Battle.finishBattle. Thus the used-PP flag clear
 must remain distinct from temporary PP Will-cost payment, and AreaAttack
 does not establish the latter. The normal Battle.finishBattle caller is
 still unresolved. See docs/OPEN_MAP_UI_ANALYSIS.md.
+
+
+### 2026-12-08 — ordinary finishTurn Will change is not temporary PP cost payment
+
+After Battle.battleSceneFinished signals turn completion,
+GameStage.finishTurn performs ordinary action accounting, Action Gauge /
+move-PP handling, the applicable Pilot.triggerWillPowerChange: call,
+the user-touch wait, result-panel presentation, battle-music stop and
+scene-event flush. It does not call consumeTempActPPsCost or battlePPUsed.
+This triggerWillPowerChange: path is distinct from the per-ability
+AbilityManager.abilityCost deductions inside consumeTempActPPsCost. Thus
+the actual normal battle completion chain still has no identified route to
+the only known temporary-PP Will-cost consumer (Battle.finishBattle).
+Do not conflate ordinary turn Will changes with temporary PP cost payment.
+See docs/OPEN_MAP_UI_ANALYSIS.md for exact ranges and selector checks.
