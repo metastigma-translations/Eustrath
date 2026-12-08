@@ -122,6 +122,20 @@ The numeric values above are input types and observed counts, not a closed range
 
 Exactly two `equipable=false` assignments occur in Stage38 section 1: line 44 after mounting Zeeyown, or line 47 after mounting Wiveather, according to the `sys_Stage34` branch. The string `equipable` is absent from the recovered native Unit attribute names and the selector body has no matching verified attribute path. The binary separately contains `ItemListViewController.showEquipablePane` (Thumb body `0x326cc`) and NIB resource names such as `EquipableItems_Pane.png`; that proves an equipable-items UI pane exists, but does **not** prove that these two script assignments control it. Therefore `equipable=false` remains a losslessly preserved unknown/UI-facing annotation. The exact consumer and visible effect remain open; the value is not converted into a fabricated Unit property.
 
+### Stage38 equipability marker — UI selector xref checked
+
+The two similarly named concepts must be kept separate. The original Mach-O confirms that `ItemListViewController.showEquipablePane` exists, but its actual Thumb body is a tab-selection callback, not a Unit attribute consumer:
+
+- `ItemListViewController.showEquipablePane`: IMP `0x326cd`, body `0x326cc–0x3270a`. It obtains `SoundManager.soundManager`, plays sound `0x16`, reads its `panel` ivar, and schedules `selectEquipmentsTab` on that panel using `performSelector:withObject:afterDelay:` with nil object and zero delay.
+- Objective-C class metadata identifies `ItemListViewController.panel` as type `UpgradePanel`, stored at instance offset **+132**. The associated class exposes `showEnhancingPane` (body `0x32674`), which similarly schedules `selectExpendablesTab`.
+- `UpgradePanel` independently implements `selectEquipmentsTab` at body `0x2c684` and `selectExpendablesTab` at body `0x2c640`; its ivars include separate `equipmentList`, `expendableList`, and `currentList` ItemListViewControllers.
+
+This establishes that `showEquipablePane` is the equipment-tab action in the intermission/upgrade item-list UI. It takes no Unit argument, does not inspect a Unit property, and does not receive a ScriptInterpreter or `$attr` value. The parallel `showEnhancingPane` → `selectExpendablesTab` path confirms the paired tab-switch role. The similarly named `EquipableItems_Pane.png` is an NIB resource, not evidence that the scenario attribute controls this tab.
+
+A second cross-check is negative but bounded: the original `Unit(ScriptInterpreting).setAttribute:value:withInterpreter:` implementation (Thumb body `0x7694–0x7cda`) contains the recovered native attribute-dispatch chain; neither the executable string inventory nor the recovered setter branches contain an `equipable` attribute key. The only relevant name match is the unrelated UI selector `showEquipablePane`. No direct caller/data edge from either Stage38 `equipable=false` assignment to this tab callback was found.
+
+**Conclusion:** the UI tab selector is explained, but it is **not** the missing Stage38 script consumer on current evidence. Keep both Stage38 assignments lossless and unresolved; do not model them as a Unit flag or as a request to hide/show the equipment tab. A different consumer or an original-script no-op remains possible, and neither has been proven.
+
 ## Event triggers
 
 There are 317 active `#when` directives across the 57 scenarios:
