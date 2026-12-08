@@ -2858,3 +2858,88 @@ GameStage.opponentWeapon ivar +124; GameStage.enterBattle
 0x277cc–0x27814; Battle.showBattleScene 0x28988–0x28aa2.
 Original Mach-O SHA-256:
 495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
+
+
+## 2026-12-08 — correction: Evade / Defend set only the ally panel weapon; enemyWeapon stays ordinary
+
+Correction to the earlier descriptions that said both status-panel weapon
+values become negative and that the AI therefore skips Aim/Strengthen. The
+instruction-by-instruction receiver trace shows a different state:
+
+### Exact receiver and argument sequence
+
+In BattleSetupController.commandEvade (Thumb 0x50e04–0x50e84):
+- 0x50e44–0x50e4c sends the BattleSetupController allyStatus getter;
+- 0x50e50–0x50e56 sends setWeapon: to the returned allyStatus panel with
+  the value -2;
+- 0x50e5a–0x50e66 sends GameStage.setOpponentWeapon: with -2;
+- 0x50e6a–0x50e76 resolves allyStatus again and calls
+  cancelAllBattleAbilities on that panel only;
+- 0x50e7a–0x50e80 calls updateBattleStatus.
+
+commandDefend mirrors the same receivers at 0x50ef8–0x50f00,
+0x50f04–0x50f0a, 0x50f0e–0x50f1a and 0x50f1e–0x50f2a, with value -3.
+
+There is no enemyStatus.setWeapon: call and no enemyStatus
+cancelAllBattleAbilities call in either method. The ally-side player panel's
+own weapon value becomes the sentinel; the enemy panel's own selected weapon
+remains the real enemy counter-weapon candidate already chosen by
+selectWeapons.
+
+### updateBattleStatus reads both panels independently
+
+BattleSetupController.updateBattleStatus (Thumb 0x511b8–0x51264) reads
+allyStatus.weapon into the controller allyWeapon cache (+44) and
+enemyStatus.weapon into enemyWeapon (+48). It then updates both panels'
+forecasts, passing each panel the other participant and the opposing
+weapon-index argument. Consequently:
+- allyStatus.weapon / controller.allyWeapon = -2 or -3;
+- enemyStatus.weapon / controller.enemyWeapon = the ordinary current enemy
+  counter-weapon index, unless that weapon is independently unavailable
+  (-1);
+- GameStage.activeWeapon remains the ordinary selected player weapon;
+- GameStage.opponentWeapon is the selected sentinel -2/-3 until a later
+  target-change path overwrites it.
+
+The enemy panel therefore calculates its forecast with its own real weapon
+and the player's -2/-3 as counterWeapon, so the distinct Evade/Defend
+forecast formula is displayed there. The ally panel has a negative own
+weapon and hides its own ordinary attack forecast.
+
+### Corrected AI temporary-PP argument direction
+
+For attackerType 0, updateAiPsychic (Thumb 0x510c8–0x51178) clears
+temporary PP selections on enemyUnit.pilot and calls
+enemyUnit.aiUsePsychicsOnCounterAgainstUnit:opponentWeapon:withWeapon:
+with:
+- target Unit = allyUnit;
+- opponentWeapon = controller.allyWeapon (-2 / -3);
+- withWeapon = controller.enemyWeapon (the enemy's ordinary counter weapon).
+
+Thus the withWeapon < 0 branch is **not** taken merely because Evade or
+Defend was selected. If the enemy's counter weapon is available
+(enemyWeapon >= 0), the method proceeds to its Aim and Strengthen decision
+callbacks after Veto and Elude/Fortify. They remain subject to their own
+learned-PP, Will, range and damage-gain gates; this does not assert that
+either ability is necessarily selected. If the enemy has no usable counter
+weapon and enemyWeapon is -1, the later Aim/Strengthen calls are skipped.
+
+Elude/Fortify still receives the player's -2/-3 as a negative weapon index;
+its two-argument wrapper supplies counterWeapon=-1 and weaponInfo uses the
+same fallback for all negative indices. Veto remains its separate PP4
+decision. The ally player's selected PP0–PP4 are cleared by the command's
+allyStatus.cancelAllBattleAbilities call; enemy PP decisions are made
+separately by updateAiPsychic after that enemy Pilot's temporary flags are
+reset.
+
+This correction supersedes the earlier notes claiming commandEvade /
+commandDefend set the enemy panel's own weapon negative or that their
+negative mode necessarily skips AI Aim/Strengthen. The direct GameStage
+opponentWeapon sentinel write remains confirmed. The target-change caveat
+also remains: selectWeapons can replace GameStage.opponentWeapon while the
+ally panel's local sentinel persists.
+
+Evidence: commandEvade 0x50e04–0x50e84; commandDefend
+0x50eb8–0x50f38; updateBattleStatus 0x511b8–0x51264;
+updateAiPsychic 0x510c8–0x51178; retained Mach-O SHA-256
+495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
