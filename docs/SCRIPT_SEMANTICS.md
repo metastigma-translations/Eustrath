@@ -204,16 +204,18 @@ The original GameStage class retains scenario name, stage title, map-image/map-d
 
 The Python records model these fields only. They are not yet a simulation and do not invent initial HP, movement, attack, AI, or event-timing rules.
 
-## Remaining unknowns before a real interpreter
+## Remaining format and interpreter questions
 
-1. Formal grammar and types for each `$attr` value, including enum and compound movement-pattern forms.
-2. Attribute-qualified `#if` values (the `hpisbelow`, `side`, and `levelisabove` forms); `#when` wildcard Unit noun matching is implemented.
-3. Event registration timing, event queue ordering, and edge cases for missing targets.
-4. Exact effects and preconditions for each `#set` modifier and each unit/pilot lifecycle command.
-5. Whether the original interpreter accepts duplicate/reordered weapon and damage nouns; all ten decoded `#attack` instances use one `$weapon` followed by one `$hit`.
-6. Whether the Stage09 `foughtwithdb` and Stage61 `isdestoryed` misspellings were intended as unreachable legacy lines or parser errors; neither has a matching native token or collector.
+The broad data-format pass is now documented. The remaining items are specifically bounded questions; they should not be used to reopen already verified schemas:
 
-The next implementation milestone is scenario `#attack` execution through the recovered native event route, followed by actual player/AI callback dispatch. The event-area generic weapon path remains distinct from the already implemented active-turn Arch Thunder caller.
+1. **Stage38 UI marker:** the two `equipable=false` assignments are preserved and tested as an unknown annotation. The exact native consumer and whether they alter `ItemListViewController.showEquipablePane` remain unproven.
+2. **Raw directive payloads:** the 57-file corpus now has a complete directive/reference census in [DIRECTIVE_REFERENCE_CENSUS.md](DIRECTIVE_REFERENCE_CENSUS.md). For commands such as `#win`, `#lose`, `#transition`, `#flash`, and `#retreat`, the observed payload forms are catalogued, but unobserved accepted variants and every native side effect are not claimed.
+3. **Event continuation:** event registration objects and supported collectors are reconstructed, but edge cases around absent `go N` sections, duplicate targets, and all original event timing/queue interleavings are not fully established.
+4. **Legacy spellings:** `#endchaat`, `foughtwithdb`, `isdestoryed`, and `hpinsbelow` remain preserved raw/unresolved. None is silently aliased to a similarly spelled supported token.
+5. **Command reference variants:** all ten original `#attack` lines use one `$weapon` followed by one `$hit`; whether the original interpreter accepts duplicate or reordered references is unproven.
+6. **Media payloads:** 260 resource names are indexed, including dynamic/runtime-only names, but the original image/audio bytes are absent. Audio file extensions, codecs, bundle paths and the exact mapping from BGM/sound symbols to payload files remain unknown.
+
+The ordinary scripted `#attack`, generic event-area `#attack`, and active-turn area-weapon routes are implemented as separate callers. Remaining gameplay integration and rendering/audio behavior are tracked in [PROJECT_STATUS.md](PROJECT_STATUS.md) and [ROADMAP.md](ROADMAP.md); they are not missing parser tokenization or missing NIB/.fd format specifications.
 
 ## Additional native command-body evidence
 
