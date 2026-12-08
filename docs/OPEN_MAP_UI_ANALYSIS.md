@@ -3681,3 +3681,21 @@ Battle.finishBattle 0x279e4–0x27c7c; Pilot.tempActPP:
 Pilot.consumeTempActPPsCost 0xbd10–0xbd7e.
 Original ARMv7 Mach-O SHA-256:
 495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
+
+
+### Panel rebinding does not clear Pilot temporary PP state
+
+The panel's participant-binding method was checked as an additional possible
+reset point. BattleUnitStatusPanel.setUnit: (Thumb
+0x4c4f8–0x4c622) stores the incoming Unit, refreshes the pilot/status/weapon
+presentation and the battle-ability button state. Its selector call sequence
+does not include cancelTempActPP:, cancelTempActPPs, tempActPP: or
+cancelAllBattleAbilities.
+
+Therefore binding a Pilot to a status panel at beginWithStage:attacker: or
+re-binding the target panel during changeOpponentUnit: does not itself clear
+that Pilot's temporary battle-PP flags. This closes the panel-entry reset
+question for the traced setter: the flag changes are from explicit panel
+toggle/ability decisions or the explicit Evade/Defend ally-panel clear, not
+from setUnit:.
+Thumb range: BattleUnitStatusPanel.setUnit: 0x4c4f8–0x4c622.
