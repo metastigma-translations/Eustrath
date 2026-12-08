@@ -1208,6 +1208,61 @@ No local class pointer or external bind in this complete section resolves to `Fo
 This closes the raw `UIView` classref question and removes the ambiguity between a pre-bind zero slot and an absent reference. It is a static loader/metadata audit only; no gameplay code or weighted progress has changed.
 
 
+## NIB outlet → FieldMapScreen controller → MapTouchView setter: complete binding chain — 2026-12-08
+
+The original `FieldMapScreen.nib` was decoded as a NIBArchive using the same record model as the bundled `nibarchive 0.1.0` decoder (50-byte header, varint object/key/value/class records). The archive is 2,675 bytes and decodes to 69 objects, 45 keys, 215 values and 12 class names; all four block boundaries match the header offsets and parsing ends exactly at EOF.
+
+### The NIB wires the screen, not the controller
+
+The relevant object graph is:
+
+- Object #56 is the `IBFilesOwner` proxy.
+- Object #65 is the custom `MapTouchView` (`UIClassSwapper`, original class `UIView`).
+- Object #7 is the root `UIView`; its `UISubviews` array (object #45) contains #65 and the `stageTimeLabel` UILabel (#54).
+- Object #65's own `UISubviews` array (object #13) contains the field image view (#3) and `MapEffectView` (#14).
+
+The NIB runtime connections explicitly include:
+
+| Connection | Source → destination | Result |
+|---|---|---|
+| #60 | File's Owner → object #65, outlet `touchView` | `FieldMapScreen.touchView = MapTouchView` |
+| #53 | object #65 → File's Owner, outlet `mapScreen` | `MapTouchView.mapScreen = FieldMapScreen` |
+| #25 | File's Owner → object #3, outlet `fieldView` | `FieldMapScreen.fieldView = UIImageView` |
+| #30 | File's Owner → object #14, outlet `effectView` | `FieldMapScreen.effectView = MapEffectView` |
+| #17 | File's Owner → object #7, outlet `view` | `FieldMapScreen.view = root UIView` |
+
+The other FieldMapScreen outlets connect its UnitStatusPanel (#66), PilotStatusPanel (#9), StageTitlePanel (#43), FieldInfoController (#36), SystemPanel (#47) and stage-time label (#54). In total the NIB has 14 `UIRuntimeOutletConnection` objects.
+
+Crucially, **there is no NIB connection for `MapTouchView.uiController`**. The archive connects `MapTouchView.mapScreen`, which is the indirection used by the runtime code below.
+
+### `MapTouchView.awakeFromNib` obtains and installs the controller
+
+The original ARMv7 method `MapTouchView.awakeFromNib` starts at Thumb `0x15e98`. After its superclass `awakeFromNib` call, the method executes this sequence:
+
+1. Calls `[self resetTracking]` (selector reference `0x79d5c`).
+2. Loads the `MapTouchView.mapScreen` ivar at offset **+36** (the literal at `0x15ef0` resolves to the ivar-offset slot `0x7f6d4`, whose value is `0x24`).
+3. Sends `uiController` (selector reference `0x79d54`) to that FieldMapScreen object.
+4. Sends `setUiController:` (selector reference `0x79d58`) to the MapTouchView itself, passing the returned controller.
+
+The relevant instructions are `0x15eb2–0x15ed4`: `ldr r0,[r4,r3]` reads the mapScreen ivar; `objc_msgSend` with `uiController` retrieves the controller; the result is then moved to argument register r2 and passed to `[self setUiController:]`.
+
+This is the missing binding step: the NIB establishes the owner reference, and `awakeFromNib` follows that reference to retrieve the already-created controller. There is no need for a `uiController` NIB outlet or a later `FieldMapScreen.viewDidLoad` assignment.
+
+### The getter returns the same controller allocated by FieldMapScreen's initializer
+
+The `FieldMapScreen.uiController` getter is present in the class method list (method-list entry at VA `0x8426c`); its IMP is `0x2eec9`, Thumb body `0x2eec8`. The two-instruction getter loads the ivar-offset pointer from literal VA `0x2eed0`, obtains offset **0xd4 (212)**, and returns `self + 212`.
+
+The previously decoded `FieldMapScreen.initWithNibName:bundle:` (Thumb `0x302b8`) allocates `OpenMapUiController`, calls `initWithMapScreen:`, and stores the result into that exact `FieldMapScreen.uiController` ivar at **+212**. Therefore the values line up end-to-end:
+
+`FieldMapScreen.initWithNibName:` → allocate/store OpenMapUiController at FieldMapScreen +212 → NIB connects MapTouchView.mapScreen to File's Owner → MapTouchView.awakeFromNib sends `uiController` → MapTouchView.setUiController:.
+
+### The setter completes the drag-policy setup
+
+`MapTouchView.setUiController:` (Thumb `0x15e6c`) stores the supplied controller in its own `uiController` ivar at **+40**, sends `wantsRelativeDrag` to it (selector reference `0x79d50`), then stores the returned BOOL in `relativeDrag` at **+60**. This confirms why OpenMap's relative-drag policy is cached before the first touch-move event.
+
+**Conclusion:** the controller binding is now fully explained by an actual serialized NIB outlet plus the original `awakeFromNib` message sequence and the FieldMapScreen getter/ivar writer. This closes the previously open MapTouchView → MapUiController wiring question; it is not an inferred UIKit convention or a guess from class names.
+
+
 ## Important boundaries / still not claimed
 
 - This analysis reconstructs tap routing, eligibility gates, and target-selection transitions from the original ARMv7 code.
