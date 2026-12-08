@@ -2055,3 +2055,18 @@ ordinary weapon choice therefore all determine the Battle counterWeapon;
 the primary attack weapon was prepared outside this panel's manual chooser.
 Exact Thumb ranges are in docs/OPEN_MAP_UI_ANALYSIS.md. No runtime change
 or weighted-progress increase.
+
+
+## 2026-12-08 — player-controlled type-1 gate is independent from ally-panel faction binding
+
+The type-1 branch checks the separate Pilot.playerControlled byte
+(ivar +44) through Pilot.isPlayerControlled. The status panels, however,
+are bound through Unit.isAllyUnit, which resolves Pilot.faction (ivar +40)
+and applies the faction/ally predicate; it does not call
+isPlayerControlled. Therefore attackerType 1 does not alone prove that
+GameStage.activeUnit is the Unit shown by allyStatus. Since Evade/Defend
+write allyStatus.weapon as well as GameStage.opponentWeapon, the exact
+Pilot receiving the panel-local sentinel depends on the encounter's
+Unit faction mapping. Do not equate player-controlled with ally faction
+without Stage-specific data. Full IMP / ivar evidence is in
+docs/OPEN_MAP_UI_ANALYSIS.md. No runtime change or progress increase.
