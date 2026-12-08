@@ -1555,3 +1555,18 @@ are forwarded into these attack calculations, Unit.weaponInfo:againstUnit:
 uses its negative-index fallback record in all three simulations. The field
 meaning and final decision outcomes remain partially open. Exact Thumb
 sequence is in docs/OPEN_MAP_UI_ANALYSIS.md. No runtime/progress change.
+
+
+## 2026-12-08 — exact Evade/Defend counter-psychic branch behavior
+
+updateAiPsychic passes BattleSetup's enemyWeapon as opponentWeapon and
+allyWeapon as withWeapon into aiUsePsychicsOnCounterAgainstUnit:. With
+Evade/Defend, both are negative. The method first calls Veto with only the
+opponent Unit (no weapon parameter), then Elude/Fortify with the negative
+opponentWeapon value (the negative-index WeaponInfo fallback), and checks
+withWeapon. Since it is negative, the method returns without calling Aim or
+Strengthen. This closes the precise PP-selection split: Veto and Elude/
+Fortify remain eligible; Aim/Strengthen are skipped. It is still a
+pre-battle temporary-PP path, not a GameStage/Battle constructor weapon
+transfer. Full Thumb range evidence is in docs/OPEN_MAP_UI_ANALYSIS.md.
+No runtime implementation or progress increase.
