@@ -442,6 +442,74 @@ The tap consumer is independently implemented. `OpenMapUiController.tryHealCell:
 
 This is a concrete functional distinction between **Repair** (adjacent ally, `repairUnit:`, ends the turn) and **PP11 Heal** (map-wide eligible ally mask, `healUnit:`, dedicated PP11 target-selection state). The note records the selection path only; it does not implement either UI path in the native client.
 
+## SystemPanel Quit / Quick Load / Quick Save / Settings command callbacks
+
+The `SystemPanel` actions use the native `ActionPanel` modal delegate, rather than a generic confirmation popup. The exact callback path explains the `shouldQuitGame` flag that is checked later in `SystemPanel.panelDidClose:`.
+
+### The ActionPanel selection contract
+
+`ActionPanel` is a subclass of `AlertPanel`. Its native metadata exposes:
+
+- Class method `+[ActionPanel runModalWithTitle:delegate:buttonTitles:]` (Thumb `0x4ed90`).
+- Instance method `runModalWithTitle:buttonTitles:` (Thumb `0x4efc8`).
+- `setSelection:` (Thumb `0x4ed38`).
+- `panelDidClose:` (Thumb `0x4ecf8`).
+- `delegate` ivar at **+152** and integer `selection` ivar at **+156**.
+
+The class method allocates an ActionPanel, initializes it with nil NIB name/bundle, autoreleases it, assigns the requested delegate and invokes the instance modal setup with the title/button array.
+
+When a button is pressed, `setSelection:` plays sound **0x16**, reads the button's `tag`, subtracts **1000**, stores the resulting zero-based integer in `selection`, then calls `closePanel`. After the closing callback, `ActionPanel.panelDidClose:` sends `actionPanel:selectedButtonAtIndex:` to its delegate with the ActionPanel object and that stored index; it then clears the delegate and autoreleases itself. Therefore button-array position 0 is callback index 0, position 1 is index 1, etc. The SystemPanel branches below are based on that stored native selection index.
+
+### Quit Game confirmation
+
+`SystemPanel.quitGame` (Thumb `0x2b118`) plays sound **0x16**, constructs the button array:
+
+1. `Quit Game And Return To Title`
+2. `Cancel`
+
+and calls `[ActionPanel runModalWithTitle:delegate:buttonTitles:]` with title `Quit Game` and `self` as delegate.
+
+`SystemPanel.actionPanel:selectedButtonAtIndex:` (Thumb `0x2afd4`) first reads `actionPanel.panelTitle`:
+
+- When title is `Quit Game` and selected index is **0**, it stores byte **YES** into `SystemPanel.shouldQuitGame` (ivar +156 / +0x9c).
+- When title is `Quit Game` and index is **1** (`Cancel`), it does not set that flag.
+- In either case it then calls `SystemPanel.closePanel`.
+
+The flag writer is thus the delegate callback, not the modal creation method. The existing `panelWillOpen:` resets it to NO every time SystemPanel opens. Once the SystemPanel closing animation completes, `panelDidClose:` clears selected troops, resumes map input and tests that flag. Only the confirmed index-0 branch calls `FieldMapScreen.quitGame`; Cancel returns to the map.
+
+### Quick Load selection
+
+`SystemPanel.quickLoad` (Thumb `0x2b1e4`) plays sound **0x16**, opens an ActionPanel titled `Quick Load` with these buttons in order:
+
+1. `Load Saved Game`
+2. `Continue Current Game`
+
+and uses SystemPanel as delegate.
+
+In `actionPanel:selectedButtonAtIndex:`, title `Quick Load` plus index **0** obtains the owning `FieldMapScreen` and schedules its `quickLoad` selector through `performSelectorOnMainThread:withObject:waitUntilDone:`, passing nil and `NO`. Index **1** is the continue-current-game option and does not send the quickLoad selector. The delegate callback then closes SystemPanel in either case.
+
+`FieldMapScreen.quickLoad` (Thumb `0x2f810`) calls `endUserTurn`, then sends `stopBattleField:2` to its owning GameStage. By contrast, the confirmed quit path is `FieldMapScreen.quitGame` (Thumb `0x2f50c`): it calls `endUserTurn`, then schedules `GameStage.quitGame` with `performSelector:withObject:nil afterDelay:0`. `GameStage.quitGame` (Thumb `0x188ac`) calls `stopBattleField:1`.
+
+`GameStage.stopBattleField:` (Thumb `0x188c0`) only applies while `GameStage.phase == 2` (the current phase ivar is +40). It stores the supplied value in `stopCommand` (+56), then signals `userTouchCondition` and `turnFinishedCondition`. Thus the original caller distinguishes the two requests: **1 = quit/return-to-title route**, **2 = load-screen route**. The downstream stage runner consumes the command; this UI callback does not synchronously instantiate a save slot or replace the active scenario.
+
+### Quick Save action and failure alert
+
+`SystemPanel.quickSave` (Thumb `0x2b258`) plays sound **0x16**, calls `quickSave` directly on its owning FieldMapScreen, then closes SystemPanel. It does not show the Quick Load / Quit Game ActionPanel and does not ask for a separate confirmation.
+
+`FieldMapScreen.quickSave` (Thumb `0x2f840`) asks `[DarkTouch darkTouch]` to perform `quickSave`. When that call reports failure (NO), FieldMapScreen allocates a UIKit `UIAlertView`, initializes it with:
+
+- Title: `Quick Save`
+- Message: `Failed saving game data.`
+- Delegate: nil
+- Cancel button: `Close`
+- Other buttons: nil
+
+then calls `show` and releases it. On success, the failure alert is skipped. The DarkTouch implementation delegates to its own `saveToFile:` path; the SystemPanel action itself does not directly write scenario/map state.
+
+### Settings screen
+
+`SystemPanel.changeSettings` (Thumb `0x2b18c`) plays sound **0x1a**, calls `closePanel`, obtains `[PreferencePanel screen]`, then sends `presentAsModalScreen` to that screen. The settings route is a separate modal screen transition, not a SystemPanel tab and not an in-place toggle of the map.
+
 ## Important boundaries / still not claimed
 
 - This analysis reconstructs tap routing, eligibility gates, and target-selection transitions from the original ARMv7 code.
