@@ -2246,3 +2246,27 @@ playerControlled byte; the expected player-ally mapping is not claimed
 universal without mission data. This correction supersedes earlier text
 saying the type selector checks activeUnit.pilot. Exact Thumb/register
 evidence is in docs/OPEN_MAP_UI_ANALYSIS.md.
+
+
+## 2026-12-08 — correction: showAttackPanelForAIAttack has no proven static caller
+
+The implementation of GameStage.showAttackPanelForAIAttack exists, and
+its internal code checks opponentUnit.pilot.isPlayerControlled before
+choosing type 1 or type 2. However, a binary-wide selector-reference and
+instruction scan found no actual caller. Its only selector LDR is at
+Thumb 0x1df4a inside runNonPlayerTurn; the following instructions only
+store opponentUnit and opponentWeapon=-1. No objc_msgSend uses that loaded
+selector. The actual call at 0x1df86 in that method is moveAsMovePattern:,
+followed by maybeDoBattle at 0x1df92. No direct branch to the
+showAttackPanelForAIAttack IMP was found.
+
+Therefore the type-1/type-2 panel implementation and its previously
+documented conditional behavior are real, but their normal NPC-turn
+reachability is not established. Do not claim that runNonPlayerTurn
+opens the Evade/Defend interactive panel; the one apparent selector
+reference is not a call. The directly verified player OpenMap attack
+route remains attackerType 0. Type-1/type-2 analysis is conditional on
+an external/dynamic caller or runtime invocation that has not yet been
+located. This supersedes prior status text treating type 1 as the proven
+incoming-AI-attack UI. Full xref evidence is in
+docs/OPEN_MAP_UI_ANALYSIS.md.
