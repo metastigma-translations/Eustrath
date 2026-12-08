@@ -2358,3 +2358,18 @@ Pilot.consumeTempActPPsCost for its special cost loop. The ordinary
 finishTurn Will flush is not evidence that the separate temporary-PP cost
 consumer runs. This distinction and instruction ranges are in
 docs/OPEN_MAP_UI_ANALYSIS.md.
+
+
+## 2026-12-08 — correction: PP5 activatePP: subtracts Will immediately
+
+Correction to the previous status statement that PP5 Full Force writes its
+cost to accumulateWillPowerChange:. The native Pilot.activatePP: method
+calls AbilityManager.abilityCost: and then directly sends
+Pilot.adjustWillPower: with the negative cost (Thumb 0xbe9a–0xbeb4).
+Pilot.adjustWillPower: (Thumb 0xcca4–0xccfc) applies/clamps the WillPower
+field immediately. PP5 therefore charges Will at activation time and does
+not rely on the later finishTurn Will accumulator flush. This is separate
+from PP9/10/12 temporary flags and their unresolved
+consumeTempActPPsCost caller. The earlier accumulator wording is withdrawn;
+exact selector references and IMPs are recorded in
+docs/OPEN_MAP_UI_ANALYSIS.md.
