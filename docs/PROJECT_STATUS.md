@@ -1539,3 +1539,19 @@ The fallback structure fields and exact Elude/Fortify outcome are still
 under investigation, so no zero-damage or committed Battle-result claim is
 made. See docs/OPEN_MAP_UI_ANALYSIS.md for exact Thumb ranges. No runtime or
 weighted-progress change.
+
+
+## 2026-12-08 — Elude / Fortify are evaluated by three temporary calculations
+
+The counter-psychic method now has an exact call sequence: it checks whether
+the active Pilot learned PP1 Elude or PP3 Fortify; calculates the opponent's
+incoming attack with the current opponentWeapon; temporarily enables PP1 and
+recalculates, clears PP1; temporarily enables PP3 and recalculates, clears
+PP3; then compares the three result records and evaluates the remaining
+Pilot/Unit conditions before leaving the selected temporary battle-ability
+flag(s) for the later BattleSetup handoff. tempActPP: checks canUsePP: and
+sets a temporary flag; it is not a committed activatePP: call. Since -2/-3
+are forwarded into these attack calculations, Unit.weaponInfo:againstUnit:
+uses its negative-index fallback record in all three simulations. The field
+meaning and final decision outcomes remain partially open. Exact Thumb
+sequence is in docs/OPEN_MAP_UI_ANALYSIS.md. No runtime/progress change.
