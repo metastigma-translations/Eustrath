@@ -1334,6 +1334,46 @@ Combining this setting with the already-decoded callback state machine gives the
 This explains why the source must be described as a callback-set-count state machine, not a robust all-active-touches recognizer. The exact interaction visible to the user still depends on UIKit's event grouping and the movement phases delivered after each finger change; no simulator/device trace is claimed here.
 
 
+## Multi-touch transition matrix and drag interruption consequences — 2026-12-08
+
+With the NIB's `UIMultipleTouchEnabled = true` now confirmed on object #65, the two distinct callback delivery patterns can be followed through the original methods.
+
+### A. Two fingers begin in separate UIKit callbacks
+
+UIKit's `touchesBegan:withEvent:` parameter contains the touches in the began phase for that callback. If the second finger begins later, its callback set can contain just that newly-began touch (count 1), even while the first finger is still down.
+
+The original code then does this:
+
+1. First finger: `touchesBegan` stores 1 and calls `startTrackingSingleTouch:`; initial origin/lastPosition are captured, `inDrag` becomes NO.
+2. Second finger: another `touchesBegan` stores 1 again and calls `startTrackingSingleTouch:` again. It overwrites the origin/lastPosition with the second finger's location and writes `inDrag = NO`.
+3. If the first finger was already dragging, this second call clears the drag flag without sending `dragEnded` and without calling the controller's terminal drag path.
+4. Subsequent one-touch move callbacks still see saved `numTouches == 1`. The handler may start a fresh drag from the most recently stored touch origin; because it uses `anyObject` from the current moved set, the touch whose movement is processed need not be the same touch that established the new origin.
+
+The reset at step 2 is unconditional for a one-touch began callback; there is no guard for an already active drag and no cleanup callback before clearing it.
+
+### B. Two fingers begin in one callback set
+
+If both fingers enter in the same began-phase callback set, its count is 2:
+
+1. `touchesBegan:` stores `numTouches = 2`.
+2. It skips `startTrackingSingleTouch:`; no fresh origin is captured and that branch does not clear a pre-existing `inDrag` byte.
+3. Before drag has started, `touchesMoved:` raises but never lowers the saved count. Its single-touch processing gate requires saved count == 1, so it remains blocked while the value is 2.
+4. `touchesEnded:` does not inspect its own set count; if no drag is active, it still requires saved `numTouches == 1` before dispatching a tap. With the saved value 2 it sends no tap, then calls `resetTracking`.
+
+### C. Multi-touch arrives after a drag has begun
+
+The result depends on the began-callback grouping:
+
+- **Separate one-touch began callback:** follows A. `startTrackingSingleTouch:` clears `inDrag` directly. No `dragBy:`/zero-delta or `dragEnded` is sent for the interrupted drag. On a later one-touch ended callback, the now-false `inDrag` plus saved count 1 takes the tap path, so the released touch may be treated as a cell tap rather than a drag completion.
+- **A began callback containing two touches:** stores 2 but leaves `inDrag` unchanged. The active-drag branch of `touchesMoved:` checks saved count and returns when it is not one; it does not call `count` or update the saved value. When `touchesEnded:` arrives while `inDrag` remains true, it uses `anyObject` from the ended set for the final delta and sends `dragEnded`, then resets tracking.
+
+### D. What the code does not do
+
+No method in this touch path asks `UIEvent.allTouches` for the full current touch set, tracks individual `UITouch` identities, or maintains a stable set of active fingers. `numTouches` is overwritten from began-set cardinality and may be raised from moved-set cardinality only before drag starts; it is not decremented on end/cancel. `touchesEnded:` performs the eventual reset, while `touchesCancelled:` does not.
+
+These are static conclusions from the NIB flag, Apple's phase-specific touch callback contract, and the original Thumb branches. They explain the native control flow but are not a claim that every OS/device will coalesce touch events in one particular way; no physical-device trace has been run.
+
+
 ## Important boundaries / still not claimed
 
 - This analysis reconstructs tap routing, eligibility gates, and target-selection transitions from the original ARMv7 code.
