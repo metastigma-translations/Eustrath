@@ -4250,3 +4250,36 @@ Evidence: runNonPlayerTurn call frame 0x1df32–0x1df5a; Map report selected
 weapon fields +0x08 / +0x18; activeUnit ivar +112, opponentUnit +120,
 opponentWeapon +124; Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon:
 0x28024–0x280c4; showAttackPanelForAIAttack 0x177d8–0x1788a.
+
+
+## 2026-12-08 — live PP5 Full Force call site occurs only on the selected-opponent branch
+
+The existing Unit(Battle).aiUseFullForce implementation at Thumb
+0x293c0 is called by the live GameStage.runNonPlayerTurn method, not just
+by a headless adapter.
+
+At Thumb 0x1deae the method reads the selected-opponent slot retained from
+the accepted Map.battleExpectation report and tests it for nil:
+- If nil, it branches directly to the targetless Map.moveAsMovePattern:
+  path at 0x1df5e / 0x1df72. The PP5 Full Force call is skipped.
+- If non-nil, it loads the aiUseFullForce selector reference at the LDR
+  instruction 0x1deb8, resolves GameStage.activeUnit as the receiver and
+  sends objc_msgSend at **0x1debe**. The Unit method checks canUsePP:5,
+  calculates the modulo-10 probability and calls Pilot.activatePP:5
+  when accepted.
+- Only after this call does runNonPlayerTurn write the accepted
+  expectation's primary weapon index to GameStage.activeWeapon at
+  **0x1deca**, then continue into optional movement / focus and the
+  actual opponent-weapon psychic evaluation.
+
+The PP5 decision is consequently conditional on a selected Battle opponent.
+A targetless actor does not perform the Full Force roll before moving via
+MovePattern. When PP5 succeeds, it is a committed Pilot.activatePP:5
+operation, unlike PP9/PP10/PP12 which use the temporary probe / conditional
+re-activation helper. It is an actual PP activation before the later
+Veto/Aim/Strengthen/Elude-Fortify temporary selection sequence.
+
+Evidence: GameStage.runNonPlayerTurn nil-opponent gate 0x1deae–0x1deb2;
+selector LDR 0x1deb8 and objc_msgSend 0x1debe;
+activeWeapon store 0x1deca; Unit(Battle).aiUseFullForce
+0x293c0–0x2944a; Pilot.activatePP: selector ref 0x79fa4.
