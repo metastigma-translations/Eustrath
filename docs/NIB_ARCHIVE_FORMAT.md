@@ -83,7 +83,7 @@ The strict parser was run against all 42 original NIB files. All table offsets a
 
 The three NIB files with no `UIResourceName` image placeholder are `BattleTestScreen.nib`, `FieldMapScreen.nib`, and `OpeningScreen.nib`. This says nothing about images created dynamically at runtime; it only describes the archived placeholder graph.
 
-See [ASSET_REFERENCE_INDEX.md](ASSET_REFERENCE_INDEX.md) and [NIB_RESOURCE_INDEX.csv](NIB_RESOURCE_INDEX.csv) for the application-specific resource inventory. The CSV has one row per NIB placeholder object, so repeated filenames remain distinguishable by their source object.
+See [ASSET_REFERENCE_INDEX.md](ASSET_REFERENCE_INDEX.md), [ASSET_REFERENCE_INDEX.csv](ASSET_REFERENCE_INDEX.csv), and [NIB_RESOURCE_INDEX.csv](NIB_RESOURCE_INDEX.csv) for the application-specific resource inventory. The CSV has one row per NIB placeholder object, so repeated filenames remain distinguishable by their source object.
 
 ## Payload availability boundary
 
