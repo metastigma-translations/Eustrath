@@ -878,6 +878,54 @@ Therefore:
 
 A target can be logically valid and partially on-screen while still failing `isVisibleCell:`; it can pass `isVisibleCell:` while failing the stricter `isWellVisibleCell:`. Neither result should be substituted for `FieldMapScreen.isValidCell:`.
 
+## Automatic scrolling to a cell: makeCellVisible vs makeCellWellVisible
+
+The original binary contains two active scrolling commands that both construct a CGRect and pass it to `FieldMapScreen.makeRectVisible:` (Thumb `0x31274`). They are not the same as the viewport predicates `isVisibleCell:` / `isWellVisibleCell:` above. In particular, the similar "well visible" names have different margins.
+
+### makeCellVisible:
+
+`FieldMapScreen.makeCellVisible:` (Thumb `0x31760`) performs:
+
+1. Build the cell's 48×48 map rectangle using `_mapRectOfCell`.
+2. Call `CGRectInset(cellRect, -240, -240)`.
+3. Pass the resulting CGRect to `makeRectVisible:`.
+
+A negative inset expands the rectangle by 240 points on every edge. For a 48×48 cell, the target rectangle passed to `makeRectVisible:` is therefore **528×528**: x/y origin shifted 240 points toward the upper-left, width/height increased by 480.
+
+### makeCellWellVisible:
+
+`FieldMapScreen.makeCellWellVisible:` (Thumb `0x316f8`) starts with the same 48×48 `_mapRectOfCell` and the same `CGRectInset(cellRect, -240, -240)`. Before calling `makeRectVisible:`, however, it adds another **48 points to the expanded CGRect height** (the stored height field at stack offset +40). It leaves the expanded x/y origin and width unchanged.
+
+The actual rectangle passed onward is therefore **528×576**, rather than 528×528. The extra 48 points are on the rectangle's height; the disassembly does not justify reinterpreting this as an additional horizontal margin or a symmetric one-cell border.
+
+This is an observed implementation difference, not a guessed semantic explanation. Keep the two helper names and their exact generated rectangles separate.
+
+### makeRectVisible: — minimal viewport correction and animation policy
+
+`FieldMapScreen.makeRectVisible:` (Thumb `0x31274`) first builds the current visible viewport by converting the `touchView.bounds` rectangle into `MapEffectView` coordinates through `convertRect:fromView:`. It compares that viewport against the supplied target rectangle with `CGRectContainsRect`. If the complete target rectangle is already contained, it returns without moving the view.
+
+When the target is not fully contained, the method checks its min/max X and Y edges against the viewport edges and derives the required correction on each axis. It reads the current `fieldView.center` and adds the correction to obtain the new center. This is a minimal edge correction for the supplied target rectangle; it does not change the active focus cell or call `setFocusOnCell:`.
+
+The final application path depends on the FieldMapScreen `inAnimation` integer ivar (+216):
+
+- If `inAnimation != 0`, it sends `setFieldCenter:` directly with the corrected center.
+- If `inAnimation == 0`, it uses the UIView animation class methods `beginAnimations:context:`, `setAnimationDuration:` with **0.1 seconds**, calls `setFieldCenter:` with the corrected center, then `commitAnimations`. It follows this with `_DLWaitTime` for **0.105 seconds**.
+
+The screen's `setFieldCenter:` remains the shared layer-position propagation method documented above. This path uses it directly; it does not route through the relative-drag `moveViewBy:` method.
+
+### Do not conflate visibility tests with automatic scrolling
+
+There are now four distinct, evidence-backed methods:
+
+| Method | Question / action | Rectangle rule |
+|---|---|---|
+| `isVisibleCell:` | Is the complete cell currently on-screen? | 48×48 cell rectangle must fit in viewport. |
+| `isWellVisibleCell:` | Is there one full cell of visible margin? | `CGRectInset(cellRect,-48,-48)` → 144×144 must fit. |
+| `makeCellVisible:` | Scroll if necessary to reveal this cell. | Passes 528×528 expanded target rect to `makeRectVisible:`. |
+| `makeCellWellVisible:` | Scroll if necessary using the stricter target rectangle. | Passes 528×576 target rect to `makeRectVisible:`. |
+
+The predicates report visibility; the `make*` methods may move the FieldMapScreen. Their similarly named pairs do not use the same inset dimensions.
+
 ## Important boundaries / still not claimed
 
 - This analysis reconstructs tap routing, eligibility gates, and target-selection transitions from the original ARMv7 code.
