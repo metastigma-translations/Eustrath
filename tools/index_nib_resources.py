@@ -111,7 +111,7 @@ def parse_nib(data: bytes) -> dict[str, object]:
             raise ValueError("truncated class name")
         raw_name = data[offset:end]
         offset = end
-        if not raw_name.endswith(b"\\0"):
+        if not raw_name or raw_name[-1] != 0:
             raise ValueError("class name is not NUL terminated")
         classes.append(raw_name[:-1].decode("utf-8"))
     if offset != len(data):
