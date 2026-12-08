@@ -1728,3 +1728,28 @@ are committed into GameStage fields for Battle construction; the separately
 documented target-change split remains the current boundary. Exact Thumb
 ranges and argument routing are in docs/OPEN_MAP_UI_ANALYSIS.md. No runtime
 implementation or progress increase.
+
+
+## 2026-12-08 — real Battle result path supports -2/-3 when stored as counterWeapon
+
+Battle.initWithUnit:weapon:againstUnit:counterWeapon: stores attackUnit,
+attackWeapon, opponentUnit and counterWeapon in the Battle object at offsets
++4, +8, +12 and +16. Battle.showBattleScene uses those stored values to call
+the three-argument Unit calculation for the primary attack, passing the
+Battle.counterWeapon field as the calculation's counterWeapon parameter.
+Therefore -2/-3 do reach the separate native calculation branches if they
+are actually committed into the Battle object: -2 halves accuracy and
+increases damage/critical damage by 5/4; -3 doubles accuracy and halves
+damage/critical damage. Accuracy is clamped to 5–95. The ordinary non-event
+showBattleScene path builds the opponent's counterattack only when the
+stored counterWeapon is nonnegative, so a negative sentinel skips that
+separate response attack.
+
+This verifies the Battle consumer, not the BattleSetup commit. The status
+forecast already passes opposing-panel -2/-3 into the same calculation
+parameter, but the traced GameStage.enterBattle constructor arguments come
+from GameStage fields; the commandEvade/commandDefend local panel sentinels
+have not yet been proven to be copied into those fields. This transfer
+remains open and must not be reported as completed. Full offsets and Thumb
+ranges are in docs/OPEN_MAP_UI_ANALYSIS.md. No runtime change or progress
+increase.
