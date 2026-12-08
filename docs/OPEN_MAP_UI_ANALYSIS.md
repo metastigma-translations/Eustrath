@@ -1741,3 +1741,51 @@ The two weapon indices are controller ivars allyWeapon (+44) and enemyWeapon (+4
 Cancel's delayed return to the saved OpenMap state does not itself need to zero the weapon list. Once the player selects an attack target again and the screen opens AttackSetup, the begin path reinitializes the participant/status presentation and recomputes both weapon choices and all seven usability entries from the new current state. Therefore the previous target's selected weapon/availability presentation is not carried forward as a trusted setup.
 
 Evidence: retained ARMv7 Mach-O, SHA-256 495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148; class ivars and IMPs are cross-checked against the Objective-C metadata dump. This is static binary analysis, not a runtime UI test.
+
+
+## 2026-12-08 — AttackSetup cancel timer precedes panel unload by 0.1 seconds
+
+The Cancel path has two distinct asynchronous completion points. They are not a
+single close operation:
+
+1. BattleSetupController.commandCancel (Thumb 0x50fd0–0x51044) schedules
+   FieldMapScreen.cancelAttack using performSelector:withObject:afterDelay:.
+   Its 64-bit ARMv7 CGFloat argument is assembled from words 0x3fc99999 and
+   0x9999999a, i.e. **0.2 seconds**.
+2. OpenBattleSetupController.finishBattleSetup (Thumb 0x4a6ac–0x4a6ca) calls
+   hideViews and FieldMapScreen.hideAiming. hideViews starts a UIKit animation
+   and passes the 64-bit CGFloat 0x3fd3333333333333 to
+   setAnimationDuration:, i.e. **0.3 seconds**. It registers
+   hideAnimationDisStop:finished:context: as the animation completion
+   selector and commits the animation.
+3. At the 0.2-second callback, FieldMapScreen.cancelAttack forwards to
+   OpenMapUiController.cancelAttack; the AttackSetup state restores its
+   saved lastState.
+4. At the hide-animation completion, OpenBattleSetupController.hideAnimationDisStop:finished:context:
+   stops the two panel animations, sends viewDidDisappear: to the relevant
+   panel views, then invokes [super finishBattleSetup].
+5. BattleSetupController.finishBattleSetup calls unloadViews,
+   FieldMapScreen.showActiveUnitInfo and FieldMapScreen.updateBasicInfoPanels.
+   OpenBattleSetupController.unloadViews removes/releases the four button
+   objects and detaches the panel views, clearing the associated retained
+   references.
+
+Therefore the state rollback callback is scheduled **0.1 seconds before**
+the visual hide animation's completion/unload callback. The ordinary completed
+cycle does clean up the old panel before a later fully completed panel setup:
+beginWithStage:attacker: calls prepareViews, and the old Cancel teardown
+eventually reaches unloadViews. The source establishes this ordering and
+the two timer values; it does **not** by itself establish whether UIKit/map
+input can be accepted during the final 0.1-second interval, nor whether a
+rapid second target tap can race the old animation. No live-device interaction
+test is claimed.
+
+Evidence is from the retained ARMv7 Mach-O
+(SHA-256 495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148).
+Thumb ranges: commandCancel 0x50fd0–0x51044;
+OpenBattleSetupController.finishBattleSetup 0x4a6ac–0x4a6ca;
+hideViews 0x4ab1c–0x4aeb8 (duration / animation completion setup
+0x4acf8–0x4ad30, commit 0x4aea4);
+hideAnimationDisStop:finished:context: 0x4a6d8–0x4a724;
+base finishBattleSetup 0x51294–0x512bc;
+OpenBattleSetupController.unloadViews 0x4a7d8–0x4ab1c.
