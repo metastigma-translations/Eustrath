@@ -2040,3 +2040,18 @@ the separate counterattack is skipped. This is separate from type-1
 interactive Evade/Defend, which directly commits -2/-3. Full Thumb ranges
 and argument mapping are in docs/OPEN_MAP_UI_ANALYSIS.md. No runtime change
 or weighted-progress increase.
+
+
+## 2026-12-08 — type-1 BattleSetup selects the counter weapon
+
+The attackerType 1 weapon-list path is a response selection, not the primary
+attacker weapon selection. selectWeapons reads GameStage.opponentUnit,
+calculates that Unit's weapon against GameStage.activeUnit and writes
+GameStage.opponentWeapon; it does not overwrite GameStage.activeWeapon.
+selectWeapon: mirrors that ownership: type 0 writes activeWeapon, while
+type 1 (nonzero and not 2) writes opponentWeapon. Type 2 rejects manual
+weapon selection. In the visible type-1 panel, Evade (-2), Defend (-3) and
+ordinary weapon choice therefore all determine the Battle counterWeapon;
+the primary attack weapon was prepared outside this panel's manual chooser.
+Exact Thumb ranges are in docs/OPEN_MAP_UI_ANALYSIS.md. No runtime change
+or weighted-progress increase.
