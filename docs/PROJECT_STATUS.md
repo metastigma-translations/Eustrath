@@ -1829,3 +1829,26 @@ the enemy's own counter abilities; it supplies a negative incoming weapon
 while preserving the independently selected enemy counter weapon. Exact
 Thumb ranges and boundaries are in docs/OPEN_MAP_UI_ANALYSIS.md. No runtime
 implementation or progress increase.
+
+
+## 2026-12-08 — stale Evade / Defend counter sentinel after selecting a normal weapon
+
+A new original-binary state mismatch is confirmed for the ordinary player
+path. After Evade/Defend writes -2/-3 into GameStage.opponentWeapon,
+BattleSetupController.selectWeapon: for attackerType 0 deselects both
+Evade/Defend buttons, writes the newly selected slot to GameStage.activeWeapon,
+sets allyStatus.weapon to that ordinary slot and refreshes updateBattleStatus.
+It does **not** call GameStage.setOpponentWeapon: in this branch (the setter
+exists only in the nonzero attackerType branch). Consequently the UI and
+controller caches return to ordinary weapon values, while GameStage retains
+the old -2/-3 counter sentinel. commandEngage's updateAiPsychic then plans
+enemy temporary PP against the refreshed local normal weapon cache, but
+GameStage.enterBattle later passes the stale negative counter value to Battle.
+The real Battle therefore still applies the Evade/Defend accuracy/damage
+formula and skips the separate opponent counterattack even though the mode
+buttons are no longer selected and the panel shows a normal attack forecast.
+
+This is static original-binary evidence, not a device-tested reproduction;
+it is classified as a likely original UI/state bug pending an alternate
+reset/guard audit. Thumb ranges and argument sequence are documented in
+docs/OPEN_MAP_UI_ANALYSIS.md. No port change or weighted-progress increase.
