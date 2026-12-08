@@ -158,6 +158,42 @@ No `signalTurnFinished`, weapon resource use, or attack is issued by this cancel
 
 `OpenMapUiController.setAttackSetupMode` (Thumb `0x47fc0`) hides the Tactics button and UnitMenu, then asks `FieldMapScreen.showAttackPanel:NO` to begin the attack setup UI. That call is a panel/setup request, not the actual battle-confirmation action.
 
+## UnitMenu composition and area-weapon button gating
+
+The controller builds the standard UnitMenu and post-move UnitMenu with different action-button policies. These are native presentation flags, not inferred action enablement.
+
+### Before movement: `showBasicUnitMenu`
+
+`OpenMapUiController.showBasicUnitMenu` (Thumb `0x48441`, body `0x48440`) performs the following configuration:
+
+- `setWaitButtonHidden:NO` — Wait is shown.
+- `setDoneButtonHidden:YES` — Done is hidden.
+- `setUseAbilityButtonHidden:NO` — Use Ability is shown.
+- It computes `activeUnit.hasAreaWeapon` and passes the inverse as `setAreaAttackButtonHidden:`: the Area Attack button is hidden when no area weapon slot exists and shown when one exists.
+- It calls `activeUnit.isAreaWeaponAvailable` and passes that result to `setAreaAttackButtonEnabled:`.
+- It resets `setAreaAttackButtonSelected:NO`, then calls `showUnitMenu` and `showTacticsButton`.
+
+The two Unit predicates are separate native gates:
+
+- `Unit.hasAreaWeapon` (Thumb `0xeb4c`) calls `areaWeaponIndex`, inverts the signed result and returns true exactly when the index is nonnegative. It answers whether the Unit has an area-weapon slot.
+- `Unit.isAreaWeaponAvailable` (Thumb `0xeb18`) calls `areaWeaponIndex`. A negative index returns NO. Otherwise it calls `isWeaponAvailable:distance:moved:isCounter:` with the selected area slot, distance **0**, moved **NO**, counter **NO**, and returns that result. The latter is the current ammo / EN / Will / native availability gate.
+
+Thus an area weapon may exist but its button can still be disabled because its current resources or availability conditions fail. Visibility and enabled state must not be collapsed into one boolean.
+
+### After movement: `showAfterMoveUnitMenu`
+
+`OpenMapUiController.showAfterMoveUnitMenu` (Thumb `0x480e9`, body `0x480e8`) applies a restricted set:
+
+- Hide Tactics.
+- `setWaitButtonHidden:YES` — Wait hidden.
+- `setDoneButtonHidden:NO` — Done shown.
+- `setUseAbilityButtonHidden:YES` — Use Ability hidden.
+- `setAreaAttackButtonHidden:YES` — Area Attack hidden regardless of the weapon slot.
+- `setAreaAttackButtonSelected:NO`.
+- Show UnitMenu.
+
+This is why the post-move controller state does not expose a second move, Area Attack, or PP panel through the standard menu. The separate post-move cell-tap path remains Attack → Repair.
+
 ## Cell eligibility is represented by MapEffectView.cellState bits
 
 `MapUiController` composes high-level map ownership checks with per-cell flags:
