@@ -2190,3 +2190,20 @@ subsequently schedules battleSceneFinished. When disabled, it skips the
 screen and invokes battleSceneFinished directly. These are mutually
 exclusive branches, not evidence that the callback fires twice for one
 battle. See docs/OPEN_MAP_UI_ANALYSIS.md for exact Thumb branch points.
+
+
+## 2026-12-08 — correction: type-2 BattleSetup preselects PP through aiUsePsychicsOnCounter
+
+Correction to the previous status statement that type-2 BattleSetup uses
+Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon:. The false branch of
+GameStage.showAttackPanelForAIAttack calls
+Unit.aiUsePsychicsOnCounterAgainstUnit:opponentWeapon:withWeapon: at
+Thumb 0x17850, then opens FieldMapScreen.showAttackPanel:2 at 0x1787e.
+Its internal order is Veto → Elude/Fortify → conditional Aim/Strengthen.
+The separate aiUsePsychicsAgainst: method is called from a different
+GameStage.runNonPlayerTurn branch at 0x1df44, which writes opponentWeapon=-1
+and goes to maybeDoBattle without the BattleSetup panel; its
+Veto → Aim → Strengthen → conditional Elude/Fortify sequence must not be
+attributed to type 2. The exact type-2 caller argument ownership remains
+under review. This correction supersedes the earlier type-2 method-order
+description. See docs/OPEN_MAP_UI_ANALYSIS.md.
