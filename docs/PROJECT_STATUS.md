@@ -2150,3 +2150,18 @@ until the actual caller or alternate cost path is found. The actual
 completion method is battleSceneFinished. Full call sequence and Thumb
 ranges are in docs/OPEN_MAP_UI_ANALYSIS.md.
 No runtime implementation or progress increase.
+
+
+### 2026-12-08 — AreaAttack clears used-PP flags but does not call temporary PP Will-cost settlement
+
+The second static call site for Pilot.battlePPUsed is
+GameStage.finishAreaAttack (Thumb 0x1b1dc–0x1b2ec, call 0x1b2cc).
+After processing AreaAttack results and clearing the WillPowerChange
+accumulator, it calls battlePPUsed and clears the result collection. It does
+not call consumeTempActPPsCost. A binary-wide call-site scan now finds
+battlePPUsed only in Battle.finishBattle (once for each combatant Pilot)
+and GameStage.finishAreaAttack (active Pilot); consumeTempActPPsCost is
+called only twice inside Battle.finishBattle. Thus the used-PP flag clear
+must remain distinct from temporary PP Will-cost payment, and AreaAttack
+does not establish the latter. The normal Battle.finishBattle caller is
+still unresolved. See docs/OPEN_MAP_UI_ANALYSIS.md.
