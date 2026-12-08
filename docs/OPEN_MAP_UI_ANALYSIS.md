@@ -597,6 +597,80 @@ This establishes an implementation asymmetry: the save method writes five keys, 
 
 The `viewDidAppear:` branch uses `DarkTouch.gameStage` and its numeric `phase` to configure the Language and Map Control settings differently during a running stage than when there is no GameStage or the phase equals **4**. The original code restores the normal tint using the captured `defaultTintColor` in the alternate branch and uses the brown tint in the running-stage branch. Keep the condition as `gameStage == nil || phase == 4` versus `gameStage != nil && phase != 4`; do not rename phase 4 without separate evidence.
 
+## Runtime consumers of saved settings — verified call sites
+
+The PreferencePanel's controls have materially different runtime effects. This section follows their selectors / ivar reads into the original ARMv7 callers and distinguishes real consumers from values that are only displayed or serialized.
+
+### Startup defaults in `DarkTouch.init`
+
+`DarkTouch.init` (Thumb `0x3198`) initializes several fields before the application later invokes `loadPreferences`:
+
+| Setting | DarkTouch ivar | Default written in init |
+|---|---:|---:|
+| `gameLanguage` | +44 | 0 |
+| `mapControlScheme` | +48 | 0 |
+| `showBattle` | +52 | YES |
+| `testMode` | +53 | NO |
+| `autoPlayMode` | +56 | 0 |
+
+The previously documented `loadPreferences` method reads only the two volume keys. Therefore the language, map-control scheme, show-battle and auto-play defaults above remain the values on a fresh process start; their saved values are not restored by that loader.
+
+### `gameLanguage` — localized resource filename prefix
+
+`DarkTouch.localizedFilename:` (Thumb `0x3650`) reads the DarkTouch `gameLanguage` ivar directly. Values above **2** produce the log message `Game language is set to unsupported value. Language = %d` and are normalized to 0 before lookup.
+
+The three-entry constant table at VA `0x6d2a0` contains CFStrings:
+
+| Index | Prefix |
+|---:|---|
+| 0 | empty string |
+| 1 | `jp` |
+| 2 | `kr` |
+
+The method sends `stringByAppendingString:` to the selected prefix with the supplied filename, so the returned localized filename is `prefix + filename` (for example, index 1 prepends `jp`; it does not append a suffix).
+
+Two direct call sites were found:
+
+- `ScenarioInterpreter.loadScenario` (Thumb `0x7e51`) calls `DarkTouch.localizedFilename:` before `NSBundle.mainBundle pathForResource:ofType:` and reading the scenario data.
+- The About-panel loading path (caller at Thumb `0x4e29a`) passes its About resource name through the same helper before asking the main bundle for the localized file.
+
+The game-language setting therefore has a concrete consumer: it selects the filename prefix for scenario resources and the About content. It is not, however, restored by `loadPreferences`; the initialized default index 0 is used again after relaunch unless some other startup code changes it.
+
+### `mapControlScheme` — stored but no gameplay/input consumer found
+
+The only external selector call to `DarkTouch.mapControlScheme` is from `PreferencePanel.setValues`, where the value is copied into the segmented control's selected index. The setter only writes the integer to DarkTouch ivar +48; `savePreferences` serializes it under `mapControlScheme`.
+
+A complete scan of the Mach-O text for the `mapControlScheme` getter selector and the corresponding ivar-offset global found no call site in map touch handling, movement, controller input, or other gameplay methods. Outside the synthesized getter/setter, initializer default write and preference serialization, the field has no consumer in this executable. This is stronger than merely not finding a named configuration method: no runtime read of the setting was found in the ARMv7 code. It appears to be a UI/persistence field that is not wired into the shipped input path.
+
+### `showBattle` — full battle-screen presentation toggle
+
+`Battle.showBattleAnimation` (Thumb `0x27f09`) reads `DarkTouch.showBattle`:
+
+- When **YES**, it resolves `DarkTouch.currentGameStage.fieldScreen` and calls `FieldMapScreen.showBattleScreenForBattle:` with the current Battle.
+- When **NO**, it skips that full FieldMapScreen battle-screen callback and continues through its direct per-Unit `showEffectWithAttackResult:` path. The alternate path is not a no-op: it still processes the attacker and, where the native result/counter conditions permit, the defender's individual attack-result effects.
+
+The initialized default is YES. Although `savePreferences` writes `showBattle`, `loadPreferences` does not read that key, so a user change is not restored by the observed startup loader and the initializer's YES default is used again on a fresh launch.
+
+### `autoPlayMode` — setter works, getter is a constant zero
+
+`DarkTouch.setAutoPlayMode:` stores the selected unsigned integer in ivar +56 and sets `UIApplication.setIdleTimerDisabled:` to YES for a nonzero selection and NO for zero. But `DarkTouch.autoPlayMode` (Thumb `0x2a60`) consists only of `movs r0,#0; bx lr`: it returns **zero unconditionally** and never reads the ivar.
+
+The getter is consumed by all of the following original methods:
+
+| Consumer | Thumb IMP | Nonzero Auto Play branch |
+|---|---:|---|
+| `GameStage.pause` | `0x16b8c` | Skips `prepareWaitingUserTouch`, the script's `maybeWaitForTap` execution, and `waitForUserTouch`. |
+| `GameStage.playATurn` | `0x17ded` | For a player-controlled active Unit, dispatches `nonPlayerTurn` instead of `playerTurn`. |
+| `ChatPanel.talkByCharacter:face:position:side:content:onScreen:` | `0x210e0` | Schedules `continueScenario` after 0.1 seconds. |
+| `SelectPanel.runModalWithName:answers:` | `0x2c230` | Waits 1 second, closes the selection panel, then supplies `autoPlayMode - 1` to `setPromptSelection:` (selecting a numbered answer). |
+| `FieldMapScreen.showTurnResult` | `0x2f694` | When GameStage.showResult is true, schedules `signalUserTouch` after the native delay instead of waiting for a tap. |
+| `TutorialPanel.maybeShowTutorial:` | `0x4fe90` | Returns before the tutorial display path. |
+| `BattleSetupController.beginWithStage:attacker:` | `0x513cc` | Schedules `commandEngage` after 0.5 seconds instead of waiting for manual engagement. |
+
+Because every one of these callers uses the getter that unconditionally returns zero, none of those nonzero Auto Play branches can be reached through the original getter in this binary. The panel's `setAutoPlayMode:` still changes the UIApplication idle-timer policy, but it does not make the game-side getter return the selected value. `PreferencePanel.setValues` also reads this getter, so the segmented control is reset to index 0 whenever the panel is populated. Auto Play is not one of the serialized preference keys either.
+
+This is a binary-level implementation defect/asymmetry, not evidence that the option was intentionally designed to be permanently off: the setter, UI control, and multiple nonzero consumer branches all exist, while the getter masks the stored value.
+
 ## Important boundaries / still not claimed
 
 - This analysis reconstructs tap routing, eligibility gates, and target-selection transitions from the original ARMv7 code.
