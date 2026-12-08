@@ -2223,3 +2223,26 @@ type-2 BattleSetup PP producer. The separate
 runNonPlayerTurn → aiUsePsychicsAgainst: selector remains a different
 automatic branch. Full register/stack evidence is in
 docs/OPEN_MAP_UI_ANALYSIS.md.
+
+
+## 2026-12-08 — correction: type-1/type-2 decision checks opponentUnit.pilot.isPlayerControlled
+
+Correction to the previous status statements attributing the
+isPlayerControlled check to activeUnit.pilot. The original
+GameStage.showAttackPanelForAIAttack loads GameStage.opponentUnit (+120),
+sends pilot, then checks that Pilot.isPlayerControlled. If YES, it opens
+attackerType 1: the interactive Evade/Defend/response-weapon panel for an
+incoming AI attack against a player-controlled target. If NO, it asks
+opponentUnit to choose counter-psychics against activeUnit and opens
+attackerType 2, whose controls are hidden. The primary attacking Unit is
+activeUnit; opponentUnit is the incoming target.
+
+This aligns type-1 weapon setup with the counter-weapon field:
+selectWeapons type 1 chooses the opponentUnit weapon against activeUnit
+and writes GameStage.opponentWeapon, while activeWeapon remains the
+primary attacker weapon. The ally/enemy status-panel binding remains
+faction-based through Unit.isAllyUnit/Pilot.faction, not the
+playerControlled byte; the expected player-ally mapping is not claimed
+universal without mission data. This correction supersedes earlier text
+saying the type selector checks activeUnit.pilot. Exact Thumb/register
+evidence is in docs/OPEN_MAP_UI_ANALYSIS.md.
