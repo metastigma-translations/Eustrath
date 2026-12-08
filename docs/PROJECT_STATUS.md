@@ -1458,3 +1458,13 @@ This remains static binary research, not a live-device test. No runtime
 implementation or weighted progress increase is claimed. Detailed IMP
 ranges and the corrected ivar-offset table are in
 docs/OPEN_MAP_UI_ANALYSIS.md.
+
+
+An additional direct check closes the normal player-turn flag assumption:
+GameStage.playATurn zeroes didMove (+144), didAttack (+145) and didRepair
+(+146) at Thumb 0x17e4e, 0x17e54 and 0x17e5a respectively. AttackSetup Cancel
+does not write didAttack. Thus, for the ordinary player turn entered through
+playATurn, an unconfirmed/cancelled attack leaves didAttack false, and
+finishTurn skips its activeWeapon-dependent didAttack branch. This is now
+explicitly supported by the turn-entry instructions, not just inferred from
+the Cancel callback's lack of a setter. See docs/OPEN_MAP_UI_ANALYSIS.md.
