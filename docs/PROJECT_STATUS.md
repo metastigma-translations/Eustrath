@@ -1321,3 +1321,19 @@ The original `MapTouchView.touchesCancelled:withEvent:` sends a zero-delta `drag
 A later one-touch began callback clears this state through `startTrackingSingleTouch:`. A later multi-touch began callback (count greater than one) only overwrites `numTouches` and skips that initializer, leaving a previously true `inDrag` and old `lastPosition` intact. Moves are then blocked by the active-drag single-touch gate, but `touchesEnded:` still takes its drag branch based on `inDrag` alone, can compute a delta from the old gesture's last position to a new gesture's ended touch, and calls `dragEnded` a second time before resetting.
 
 For OpenMap this can apply an unintended cross-gesture pan delta and another normalize/snap. The result is a statically derived conditional path, not a device-tested claim about UIKit callback delivery. Exact Thumb ranges and the state sequence are added to `docs/OPEN_MAP_UI_ANALYSIS.md`. This remains research only; no runtime behavior, implementation, or weighted progress change is claimed.
+
+
+## 2026-12-08 — exact OpenMap boundary correction and 24-point snap equations
+
+Resolved the complete Thumb data flow for `FieldMapScreen.normalizeViewWithMargin:` and `snapToGrid` in the original ARMv7 executable.
+
+For normalization, the code computes `E = CGRectInset(fieldView.frame, -mx, -my)`, expanding the field-view frame by the supplied margins, then compares E against `touchView.bounds`. It chooses x and y translations independently. When E already contains the viewport, or is contained within it, that axis receives zero. For one-sided/offset intervals, the original branches compare widths/heights and align either the minimum-edge pair or maximum-edge pair. The resulting `(dx,dy)` is passed once to `moveViewBy:` only when at least one component is nonzero. The OpenMap caller supplies (144,144).
+
+The exact horizontal edge-delta choices and symmetric y-axis paths, plus Thumb instruction ranges, are recorded in `docs/OPEN_MAP_UI_ANALYSIS.md`. This makes explicit that normalization is not a simple fixed-center clamp.
+
+For the final snap pass, the original binary calculates:
+`rx = fmodf(fieldView.frame.maxX + 24, 24)`
+`ry = fmodf(fieldView.frame.maxY + 24, 24)`
+then passes `(dx,dy) = (rx, 24 - ry)` to `moveViewBy:`. This is an asymmetric modulo-based translation, not conventional nearest-grid rounding. For example, a maximum edge of 100 produces x delta 4 and y delta 20; an exactly divisible y coordinate produces a 24-point delta, not zero. `moveViewBy:` adds the vector to the current center and propagates it via `setFieldCenter:`.
+
+These are binary-derived equations and branch paths; no runtime/device test or input implementation change is claimed. Weighted project progress is unchanged.
