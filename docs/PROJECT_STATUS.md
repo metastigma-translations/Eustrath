@@ -1337,3 +1337,14 @@ For the final snap pass, the original binary calculates:
 then passes `(dx,dy) = (rx, 24 - ry)` to `moveViewBy:`. This is an asymmetric modulo-based translation, not conventional nearest-grid rounding. For example, a maximum edge of 100 produces x delta 4 and y delta 20; an exactly divisible y coordinate produces a 24-point delta, not zero. `moveViewBy:` adds the vector to the current center and propagates it via `setFieldCenter:`.
 
 These are binary-derived equations and branch paths; no runtime/device test or input implementation change is claimed. Weighted project progress is unchanged.
+
+
+## 2026-12-08 — original OpenMap Wait and Done callbacks fully mapped
+
+Resolved the OpenMap's five-entry `PopUpMenu` table from the original ARMv7 binary. The static label/action pairs are: MassAttack → `commandAreaAttack:`; Ability → `commandUseAbility`; Wait → `commandFinishTurn`; Done → `commandFinishTurn`; Cancel → `commandCancel`. `PopUpMenu.setItems:count:target:` confirms that the second string is converted to a selector and installed as each button's action. The Wait and Done entries therefore use distinct display keys but the same actual controller callback.
+
+The controller's visibility wrappers address fixed menu indices: Area Attack 0, Ability 1, Wait 2, Done 3. The pre-move menu shows Wait and hides Done; the post-move menu hides Wait and shows Done. There is no separate Wait-versus-Done engine action.
+
+The shared `commandFinishTurn` callback plays sound 0x16, calls `FieldMapScreen.endUserTurn`, then `GameStage.signalTurnFinished`. The screen method pauses interaction, hides FieldInfo and UnitInfo, and forwards `endUserTurn` to its UI controller; the OpenMap override changes to `OpenMapUiStateNoControl`. GameStage's signal method waits 0.1 seconds and signals its `turnFinishedCondition` (ivar offset 152).
+
+The exact menu descriptor table, PopUpMenu selector conversion and all Thumb method ranges are recorded in `docs/OPEN_MAP_UI_ANALYSIS.md`. This is original-binary research; no runtime/UI implementation or weighted progress change is claimed.
