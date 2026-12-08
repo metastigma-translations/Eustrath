@@ -2015,3 +2015,28 @@ getter and always sees zero. This is an incomplete original preference
 implementation, not a port change; the intended nonzero auto-play behavior
 is not inferred. Full Thumb ranges are in docs/OPEN_MAP_UI_ANALYSIS.md.
 No weighted-progress increase.
+
+
+
+## 2026-12-08 — type-2 AI PP selection order and incoming-weapon handoff clarified
+
+The type-2 AI route uses Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon:,
+not the type-0 BattleSetupController.updateAiPsychic routine. It evaluates
+Veto first, then Aim with isFirst=YES, then Strengthen; if the incoming
+opponentWeapon is negative it skips Elude/Fortify, otherwise it forecasts
+its own weapon against the target and applies further HP / pilot-class
+thresholds before asking Elude/Fortify. The method does not bulk-clear all
+temporary PP selections; individual PP routines manage their own toggle,
+level and tactical gates.
+
+In GameStage.runNonPlayerTurn, the call at Thumb 0x1df34 passes the selected
+target, its incoming weapon candidate and the AI Unit's own chosen weapon
+to that selector. After the PP decision, the routine writes the selected
+target to GameStage.opponentUnit (+120) and explicitly writes
+GameStage.opponentWeapon = -1 at 0x1df50–0x1df5a before maybeDoBattle.
+Thus the incoming weapon candidate affects AI defensive PP choice but is
+not carried into the actual Battle counterWeapon on this type-2 route;
+the separate counterattack is skipped. This is separate from type-1
+interactive Evade/Defend, which directly commits -2/-3. Full Thumb ranges
+and argument mapping are in docs/OPEN_MAP_UI_ANALYSIS.md. No runtime change
+or weighted-progress increase.
