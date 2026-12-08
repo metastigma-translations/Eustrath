@@ -1417,3 +1417,19 @@ Enemy status panel are refreshed. The player's manual selectWeapon: callback
 uses GameStage.setActiveWeapon: when attackerType is 0 and the slot is usable.
 Full original Thumb ranges and selection criteria are recorded in
 docs/OPEN_MAP_UI_ANALYSIS.md. No runtime implementation or progress increase.
+
+
+## 2026-12-08 — Cancel preserves GameStage opponent/weapon values
+
+AttackSetup Cancel restores the saved OpenMap UI state but does not clear
+GameStage.opponentUnit, GameStage.activeWeapon or GameStage.opponentWeapon.
+The cancelAttackSetupMode callback only reads lastState and calls
+changeToUiState:. The asynchronous panel completion unloads UI objects and
+refreshes map info panels, but does not write nil/-1 to those GameStage fields.
+Temporary PP selections for both Pilots are cleared separately by
+commandCancel. On the next ordinary attack target tap, tryAttackOnCell writes
+the new opponentUnit before the panel reopens; selectWeapons then recomputes
+the weapon indices. This is a confirmed retained-state fact, not a claim that
+other turn actions consume the stale fields; that cross-call-site audit remains
+open. Exact Thumb evidence is in docs/OPEN_MAP_UI_ANALYSIS.md. No runtime or
+weighted-progress change.
