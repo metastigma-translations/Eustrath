@@ -3493,3 +3493,30 @@ UIApplication.setIdleTimerDisabled:); PreferencePanel.autoPlayModeChanged:
 0x51598–0x515c6; GameStage.playATurn call 0x17e8c–0x17eb4.
 Original ARMv7 Mach-O SHA-256:
 495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
+
+
+
+## 2026-12-08 — type-2 AI psychic preparation order and Battle counter field
+
+The type-2 preparation is performed by Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon: (Thumb 0x28024–0x280c4), called directly by the GameStage AI-turn path before the final Battle handoff. Its order differs from the type-0 counter routine:
+
+1. aiUseVetoAgainstUnit: with the target Unit.
+2. aiUseAimAgainstUnit:withWeapon:isFirst: with the target, the Unit's own selected weapon, and isFirst = YES.
+3. aiUseStrengthenAgainstUnit:withWeapon: with the same target and own weapon.
+4. If the incoming opponentWeapon argument is negative, return without evaluating Elude/Fortify.
+5. If it is nonnegative, calculate the Unit's own weapon result against the target, compare the predicted damage against the target's HP and the native class-specific thresholds, and only then call aiUseEludeAndFortifyAgainstUnit:opponentWeapon:.
+
+The method contains no bulk Pilot.cancelTempActPPs call. The PP routines make their own decisions through learned PP level, activePPLevel, tactical comparison and the Pilot.tempActPP / cancelTempActPP operations. Do not copy the type-0 updateAiPsychic sequence (Veto → Elude/Fortify → Aim/Strengthen) into type 2.
+
+### runNonPlayerTurn handoff
+
+The runNonPlayerTurn call site at Thumb 0x1df34 invokes the aggregate selector on the active Unit with:
+- target Unit from the local selected opponent slot at stack +0x2c;
+- incoming opponent weapon candidate from stack +0x30;
+- own selected weapon from stack +0x20.
+
+After this AI PP-selection call, the routine stores the selected target into GameStage.opponentUnit (+120) and stores **-1** into GameStage.opponentWeapon (+124) at Thumb 0x1df50–0x1df5a, before the later maybeDoBattle handoff at 0x1df92. The actual incoming weapon candidate is therefore an input to the AI's defensive PP decision, but it is not retained as Battle.counterWeapon on this type-2 runNonPlayerTurn path. A -1 Battle counter field means the ordinary Battle path does not generate a separate opponent counterattack.
+
+This distinction is specific to the type-2 AI action route. It does not change the separate type-1 interactive Evade/Defend path where commandEvade/commandDefend explicitly write -2/-3 into GameStage.opponentWeapon.
+
+Evidence: Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon: 0x28024–0x280c4; Unit.aiUseVetoAgainstUnit: 0x28ad0–0x28c0c; Unit.aiUseEludeAndFortifyAgainstUnit:opponentWeapon: 0x280e4–0x28440; Unit.aiUseAimAgainstUnit:withWeapon:isFirst: 0x2864c–0x28824; Unit.aiUseStrengthenAgainstUnit:withWeapon: 0x28478–0x28620; GameStage.runNonPlayerTurn call and field stores 0x1df34–0x1df5a; maybeDoBattle call 0x1df92. Original Mach-O SHA-256: 495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
