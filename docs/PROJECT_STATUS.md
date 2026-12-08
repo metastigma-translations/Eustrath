@@ -1587,3 +1587,23 @@ relationship to the actual battle-effect path remain unresolved. Do not
 conflate that method with the verified cost settlement. Thumb ranges and
 the two Battle.finishBattle call pairs are documented in
 docs/OPEN_MAP_UI_ANALYSIS.md. No runtime/progress change.
+
+
+## 2026-12-08 — temporary BattleSetup PP flags feed actual combat calculations
+
+Pilot.tempActPP: rejects PP7 and PP11, checks canUsePP: for other indices
+and, when allowed, sets two per-index temporary flag bytes. The paired
+Pilot.activePPLevel: getter multiplies the learned PP-level byte by the
+temporary-active byte. Unit.weaponInfo:againstUnit: and
+Pilot.effectivePP:againstPilot: read activePPLevel; the native
+Unit(Battle).calculationWithWeapon:againstUnit:counterWeapon: calls
+effectivePP for PP2/PP3 on both combat participants. Thus manually selected
+BattleSetup PP flags and AI-selected temporary flags feed the actual
+combat-stat/weapon calculations, not just button presentation. Battle
+completion then separately settles their applicable Will cost through
+consumeTempActPPsCost, recorded in the previous checkpoint. The separate
+activateTempActPPs / Unit.setEffect route has no direct static selector
+call site identified and is not needed to explain this calculation path.
+PP7/PP11 are explicitly rejected by tempActPP: and remain dedicated
+activation paths. Full IMP/call-site details are in
+docs/OPEN_MAP_UI_ANALYSIS.md. No runtime/progress change.
