@@ -1679,3 +1679,23 @@ uses real weapon indices. This is a proven split in the original binary, not
 yet classified as an intended tactical behavior or a gameplay defect. No
 runtime fix or progress change is claimed. Exact call sites are in
 docs/OPEN_MAP_UI_ANALYSIS.md.
+
+
+## 2026-12-08 — direct Evade / Defend selection does not replace Battle weapon args
+
+The panel/GameStage split is present even without a target change.
+commandEvade / commandDefend set -2/-3 only in the two
+BattleUnitStatusPanel weapon values; setWeapon: stores the value in the
+panel and updates its display, without writing GameStage. updateBattleStatus
+copies the panel values to controller-local allyWeapon/enemyWeapon caches,
+which updateAiPsychic uses for counter-PP planning and the status panels use
+for the forecast. The ordinary GameStage.activeWeapon/opponentWeapon values
+remain the last selected weapon indices. commandEngage, engageBattle and
+base finishBattleSetup do not transfer the sentinels. GameStage.enterBattle
+passes the ordinary GameStage weapon fields to Battle initialization.
+Thus the -2/-3 modes suppress the ordinary forecast and alter the
+pre-battle AI counter-psychic inputs, but are not the Battle constructor's
+weapon arguments in the traced ordinary route. Their complete intended
+tactical semantics remain undetermined; this is not yet classified as a
+defect. Detailed method ranges are in docs/OPEN_MAP_UI_ANALYSIS.md.
+No runtime implementation or progress increase.
