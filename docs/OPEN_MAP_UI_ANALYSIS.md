@@ -3850,3 +3850,36 @@ Evidence: GameStage.finishAreaAttack 0x1b1dc–0x1b2ec;
 Battle.finishBattle 0x279e4–0x27c7c; selector-call reference scan of the
 retained ARMv7 Mach-O (SHA-256
 495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148).
+
+
+### Actual turn continuation is separate from the unresolved temporary-PP cost callback
+
+Battle.battleSceneFinished sends GameStage.signalTurnFinished after it
+applies the attack result and signals user touch. The ordinary GameStage
+finishTurn continuation (Thumb 0x1da60–0x1dbb0) performs the active Unit's
+turn accounting: it checks didAttack before the activeWeapon-dependent
+area-weapon branch, updates action gauge / move-PP bookkeeping, invokes
+Pilot.triggerWillPowerChange: for the applicable ordinary action path,
+prepares the user-touch wait, displays turn results, waits for input, hides
+the result panel, stops battle music and flushes scene events.
+
+This is a distinct Will mechanism from temporary battle-PP payment:
+- triggerWillPowerChange: applies the accumulated action / attack Will
+  change associated with the turn.
+- consumeTempActPPsCost iterates temporary PP indices 0–14 and applies
+  AbilityManager.abilityCost for selected/eligible slots.
+
+A selector/call-site scan of GameStage.finishTurn found no
+consumeTempActPPsCost or battlePPUsed call. Its triggerWillPowerChange:
+call does not establish that the PP-specific AbilityManager costs were
+paid. Thus the real ordinary completion chain
+Battle.showBattleAnimation → Battle.battleSceneFinished →
+GameStage.signalTurnFinished → GameStage.finishTurn does not, in its
+identified methods, reach the only known consumeTempActPPsCost caller
+(Battle.finishBattle). The caller/alternate path for that PP-specific
+Will settlement remains unresolved.
+
+Evidence: Battle.battleSceneFinished 0x27ccc–0x27d5c;
+GameStage.finishTurn 0x1da60–0x1dbb0; Battle.finishBattle
+0x279e4–0x27c7c; selector reference cross-check for
+consumeTempActPPsCost.
