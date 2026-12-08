@@ -4156,3 +4156,53 @@ Evidence: runNonPlayerTurn 0x1dc20–0x1df9e; Map.battleExpectation:
 Pilot.cancelTempActPP: 0xb7c0–0xb7da.
 Original Mach-O SHA-256:
 495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
+
+
+## 2026-12-08 — correction: mayUsePP cancels the forecast probe, then re-activates an accepted PP
+
+Correction to the previous description of GameStage.unit:mayUsePP:minWill:expectation:.
+The method does cancel the temporary candidate immediately after calculating
+its trial expectation, but on a strict improvement it then calls
+Pilot.tempActPP: a second time before copying the candidate expectation into
+the caller's buffer and returning YES.
+
+Exact order from Thumb 0x1d980–0x1da3c:
+1. Check Pilot.canUsePP: for the candidate index.
+2. Check willPower > minWill.
+3. Call Pilot.tempActPP: to enable the candidate for the trial.
+4. Calculate the candidate Map.battleExpectation:.
+5. Call Pilot.cancelTempActPP: to remove the trial flag.
+6. Compare the candidate score to the accepted expectation.
+7. If candidate score is strictly greater, call Pilot.tempActPP: again,
+   copy the candidate 28-byte result into the supplied expectation buffer
+   and return YES.
+8. Otherwise return NO with that candidate inactive.
+
+Therefore this is a probe + conditional persistent-selection operation,
+not an unconditional probe rollback. A rejected candidate is rolled back;
+an accepted candidate remains selected in the Pilot's temporary PP flags.
+
+The caller's short-circuit / chaining behavior is:
+- PP9 is attempted first. If it returns YES, runNonPlayerTurn branches
+  around the PP10 and PP12 calls; accepted PP9 stays active.
+- If PP9 returns NO, PP10 is attempted.
+- PP12 is then attempted against the current accepted expectation. If PP10
+  returned YES, its PP flag remains active while PP12 is temporarily probed,
+  so the PP12 Map expectation includes the accepted PP10 effect plus the
+  trial PP12 effect. PP12 itself is likewise left active only if it strictly
+  improves the expectation.
+- If PP10 returns NO, PP12 tests against the previous accepted expectation
+  with PP10 inactive.
+
+This matches the recovered headless sequence: PP9 success short-circuits;
+otherwise PP10 can persist into the PP12 evaluation; accepted PP12 can
+remain active for the downstream AI decision/battle path. The earlier
+statement that the helper always cancels the temporary selection before
+return is superseded.
+
+Evidence: mayUsePP body 0x1d980–0x1da3c; temporary-on call
+0x1d9c8; trial expectation 0x1d9dc; temporary-off call 0x1d9ec;
+accepted re-activation call 0x1da0c; return YES at 0x1da24;
+runNonPlayerTurn PP9 branch 0x1de72–0x1de7e, PP10 call 0x1de92,
+PP12 call 0x1deaa. Original Mach-O SHA-256:
+495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
