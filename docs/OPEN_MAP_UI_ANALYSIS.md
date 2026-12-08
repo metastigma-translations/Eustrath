@@ -966,6 +966,42 @@ For a one-Unit array, the nominal rectangle passed onward is 48×48 expanded by 
 
 These helpers all end at `makeRectVisible:`, but they do not share one universal inset or one iteration strategy.
 
+## FocusedMap centralization: fixed map-center formula and UIKit animation
+
+`FieldMapScreen.centralizeCell:` (Thumb `0x305c0`) is a separate positioning primitive from `makeRectVisible:`. It does not test whether a target rect is already visible, does not compute min/max edge overflow, and does not delegate to `makeCellVisible:`.
+
+### Exact center calculation
+
+The method reads the current `Map` through the FieldMapScreen map getter and obtains `Map.size` (the signed integer width/height pair). For the supplied integer cell `(x,y)`, it converts cell dimensions and cell coordinates to 48-point map units and computes the two center components:
+
+`newCenterX = x × 48 − mapWidth × 24 − 488`
+
+`newCenterY = y × 48 − mapHeight × 24 − 360`
+
+The fixed constants **488.0** and **360.0** are loaded as float literals at the centralizeCell body (Thumb `0x305f0` and `0x30632`). The cell-origin multiplications use the same shift/subtract form as the other map helpers (`(n << 6) − (n << 4)`). There is no explicit +24 cell-center addition inside this method; record the formula as emitted rather than replacing it with `mapPositionOfCell:`.
+
+### Animation wrapper and final write
+
+After calculating both float coordinates, the method performs this Objective-C sequence:
+
+1. Resolve the UIKit `UIView` class reference (classref slot **0x7b27c**, bound to `_OBJC_CLASS_$_UIView`).
+2. Call `+[UIView beginAnimations:context:]` with the CFString animation identifier **`Map scroll`** (CFString at VA `0x75ec4`) and nil context.
+3. Call `FieldMapScreen.setFieldCenter:` with the computed CGPoint.
+4. Call `+[UIView commitAnimations]`.
+
+The method body does not call `setAnimationDuration:`, `_DLWaitTime`, `moveViewBy:`, `normalizeViewWithMargin:`, `snapToGrid`, or `makeRectVisible:`. Do not assign a custom animation duration or append the OpenMap drag-end normalization steps to this route.
+
+`setFieldCenter:` remains the shared method that sets the center of each `touchView.subviews` child, as recorded above. The concrete FocusedMap call chain already decoded is `FocusedMapUiController.dragByCell:` → `FieldMapScreen.centralizeCell:` → `FieldMapScreen.setFieldCenter:`, followed by the controller's separate `MapEffectView.setFocusCell:` request.
+
+### Difference from makeRectVisible:
+
+| Operation | Behavior |
+|---|---|
+| `centralizeCell:` | Recomputes a new center directly from map size + target cell, then runs the `Map scroll` UIView animation. |
+| `makeRectVisible:` | Keeps current center when target already fits; otherwise computes only the correction needed to bring the supplied rectangle inside the converted viewport. It uses immediate `setFieldCenter:` when `inAnimation != 0`, otherwise its own 0.1s UIView animation / 0.105s wait path. |
+
+This confirms FocusedMap drag-to-cell behavior is a direct recenter operation, while automatic make-visible helpers are containment-driven scrolling requests. The two paths share `setFieldCenter:` but have different input geometry and animation control flow.
+
 ## Important boundaries / still not claimed
 
 - This analysis reconstructs tap routing, eligibility gates, and target-selection transitions from the original ARMv7 code.
