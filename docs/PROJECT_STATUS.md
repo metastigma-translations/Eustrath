@@ -1488,3 +1488,21 @@ opponentWeapon. The separate transfer of -2/-3 into the GameStage/Battle
 initialization path remains unresolved and is explicitly not claimed.
 See docs/OPEN_MAP_UI_ANALYSIS.md for Thumb ranges and selector order.
 No runtime implementation or weighted-progress increase.
+
+
+## 2026-12-08 — Evade / Defend sentinel-to-Battle handoff audit
+
+A binary-wide call-site and direct-ivar-write scan confirms that Evade (-2)
+and Defend (-3) are not written to GameStage.activeWeapon/opponentWeapon by
+their command handlers or by updateBattleStatus / updateAiPsychic /
+commandEngage / engageBattle. They are stored in the BattleSetupController's
+local allyWeapon/enemyWeapon caches and passed to the counter-psychic helper;
+its negative own-weapon branch skips Aim/Strengthen while Veto and
+Elude/Fortify remain earlier in the selector flow. GameStage.enterBattle
+constructs Battle using the GameStage weapon fields, which are populated
+through the ordinary selectWeapons / selectWeapon paths (with separate
+areaAttack and NPC writers). Therefore -2/-3 are proven inputs to temporary
+pre-battle PP selection, but are not proven Battle constructor weapon
+arguments. Their broader tactical meaning remains open and no defect is
+claimed. Full cross-reference evidence is in docs/OPEN_MAP_UI_ANALYSIS.md.
+No runtime change or weighted-progress increase.
