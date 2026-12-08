@@ -2089,3 +2089,49 @@ updateBattleStatus 0x511b8–0x51264, updateAiPsychic 0x510c8–0x51178,
 commandEngage 0x50f6c–0x50fb4, engageBattle 0x5107c–0x510ac,
 GameStage.enterBattle 0x18070–0x18148. Binary SHA-256:
 495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
+
+
+## 2026-12-08 — Evade / Defend sentinel presentation and forecast behavior
+
+The panel sentinel values have a separate, directly visible effect on the
+BattleUnitStatusPanel display.
+
+BattleUnitStatusPanel.updateDisplayWithEnemyUnit:enemyWeapon: (Thumb
+0x4b8dc–0x4b90c) calls updateWillCost, showExpecatationAgainst:weapon: and
+updateBattleAbilityButtons, in that order. This happens for both the ally and
+enemy status panels when BattleSetupController.updateBattleStatus refreshes
+them.
+
+showExpecatationAgainst:weapon: (Thumb 0x4c14c–0x4c290) reads the panel's own
+weapon value. A nonnegative index follows the normal expectation path:
+builds the attack forecast, obtains damageModificationAgainst:, applies the
+target's elemental adjustment, updates accuracy/damage and shows the
+expectation animation. A negative value branches directly to
+updateAccuracy:damageAdjust: with accuracy **-1** and damage adjustment **0**,
+then stops the expectation animation and hides it. Thus the -2 Evade / -3
+Defend sentinels deliberately suppress the ordinary weapon hit/damage
+forecast; they are not interpreted as weapon-table indexes.
+
+damageModificationAgainst: (Thumb 0x4ba7c–0x4bace) is part of the positive
+weapon forecast. It obtains both Pilots and compares effectivePP indices 2
+and 3 from attacker and defender, returning the scaled adjustment used by
+the forecast. This method is not the committed Battle damage producer.
+
+updateBattleAbilityButtons (Thumb 0x4b920–0x4ba32) iterates the five
+battle-ability buttons. It checks the owning Pilot's ppLevel, the panel
+Unit's canUseComabatAbility: result and activePPLevel, then updates each
+button's selected/enabled/image state; abilities with no learned PP level are
+hidden. Since Evade/Defend first call cancelAllBattleAbilities (indices 0–4)
+and then updateBattleStatus, the five buttons are redrawn from the cleared
+temporary-PP state.
+
+The status refresh therefore has three distinct effects: refresh Will cost,
+remove the normal attack expectation/accuracy display for sentinel weapon
+values, and redraw the five temporary battle-ability buttons. These remain
+BattleSetup presentation effects and do not establish that -2/-3 become
+Battle constructor weapon arguments.
+
+Thumb ranges: updateDisplayWithEnemyUnit:enemyWeapon: 0x4b8dc–0x4b90c;
+updateBattleAbilityButtons 0x4b920–0x4ba32;
+damageModificationAgainst: 0x4ba7c–0x4bace;
+showExpecatationAgainst:weapon: 0x4c14c–0x4c290.
