@@ -421,6 +421,27 @@ An empty cell, a non-ally, or an ally already at max HP returns without invoking
 
 These callbacks establish that OpenMap's Heal target selection ends at `GameStage.healUnit:`; the detailed HP / PP11 semantics are documented separately for the Focused controller and GameStage. No automatic equivalence between the two controller families is assumed here.
 
+### PP11 Heal target mask is global; ordinary Repair highlighting is adjacent
+
+The OpenMap Heal-target highlight is not built by the normal four-neighbour Repair helper.
+
+`FieldMapScreen.highlightHealTargetsOfUnit:` (Thumb `0x2efe1`) obtains the screen's `Map`, calls `Map.healAreaOfUnit:` with the active Unit, passes the returned mask to `MapEffectView.setRepairArea:`, then enables display option **3**. This callback is the source of the Heal-target overlay.
+
+`Map.healAreaOfUnit:` (Thumb `0xaac0`) clears a width × height byte mask, enumerates the Map's `unitList` with Objective-C fast enumeration, and evaluates each listed Unit against the supplied active Unit:
+
+1. Call `isAllyUnit:` using the active Unit relationship.
+2. Reject the candidate when that check returns NO.
+3. Call `isMaxHP` on the candidate and reject it when YES.
+4. Obtain the candidate's `cellPosition` and set the corresponding map-mask byte to 1.
+
+There is no Manhattan-distance, adjacent-cell, range-circle, or four-neighbour test in this method. Its displayed Heal targets are all entries in `Map.unitList` that pass the native ally and not-max-HP checks. It iterates `Map.unitList`, not `GameStage.liveAllyUnits`; do not silently substitute one collection for the other.
+
+This differs from the ordinary repair highlight path, which uses `MapEffectView.setRepairAreaAroundCell:` and checks only the four orthogonal neighbours of the active Unit, then requires an ally that is not at max HP.
+
+The tap consumer is independently implemented. `OpenMapUiController.tryHealCell:` (Thumb `0x47e18`) resolves the tapped cell with `Map.unitAtCell:`, checks `Unit.isAllyUnit` and `Unit.isMaxHP`, then calls `GameStage.healUnit:`. It does **not** call `MapEffectView.canRepairCell:`, inspect the repair-area bit, or recalculate adjacency. The visible Heal mask and the tap callback are therefore separate pieces: the mask is generated from every listed eligible ally; the handler rechecks the occupant's ally/HP predicates but does not read the overlay flag.
+
+This is a concrete functional distinction between **Repair** (adjacent ally, `repairUnit:`, ends the turn) and **PP11 Heal** (map-wide eligible ally mask, `healUnit:`, dedicated PP11 target-selection state). The note records the selection path only; it does not implement either UI path in the native client.
+
 ## Important boundaries / still not claimed
 
 - This analysis reconstructs tap routing, eligibility gates, and target-selection transitions from the original ARMv7 code.
