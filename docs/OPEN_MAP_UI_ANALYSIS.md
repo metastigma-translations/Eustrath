@@ -1453,3 +1453,23 @@ The previous multi-touch matrix identifies the state reset; following its callba
 The trigger and outcome are tied to the callback ordering: a one-touch second-finger began callback clears the active drag; a later one-touch ended callback can then enter the non-drag tap path. If multiple fingers are delivered together in the began callback, the stored count is 2 and this particular false-tap path is not established by the same branch. No UITouch identity is tracked to associate the ended object with the original drag finger.
 
 Evidence points: `MapTouchView.touchesBegan:` `0x15e1c–0x15e5a`; `startTrackingSingleTouch:` `0x161f8–0x1623a`; `touchesEnded:` `0x15f38–0x16010`; `OpenMapUiController.dragBy:` `0x48550–0x48564`; `OpenMapUiController.dragEnded` `0x48518–0x4853e`; `FieldMapScreen.moveViewBy:` `0x30808`; `FieldMapScreen.normalizeViewWithMargin:` `0x31478`; `FieldMapScreen.snapToGrid` `0x3114c`.
+
+
+## Cancellation leaves a stale drag flag that can leak into a later multi-touch sequence — 2026-12-08
+
+The `touchesCancelled:withEvent:` implementation (Thumb `0x15dc8–0x15e00`) reads only the stored `inDrag` and `numTouches` fields. It does not inspect the callback's touches set or event. Its complete active-drag branch is conditional on `inDrag == YES` and `numTouches == 1`; that branch sends `dragBy:` with the zero CGPoint and then `dragEnded`. The method returns without calling `resetTracking`.
+
+The omitted reset matters because `resetTracking` (Thumb `0x15d70–0x15d7e`) is the only method in this path that clears both `inDrag` and `numTouches`. After a single-touch drag is cancelled, the state therefore remains `inDrag = YES, numTouches = 1` even though the controller has already received its terminal callback.
+
+A following one-touch began callback normally repairs this stale state: it overwrites `numTouches = 1` and calls `startTrackingSingleTouch:`, which captures a new origin/lastPosition and clears `inDrag`. A following multi-touch began callback behaves differently:
+
+1. It stores the began-set count (for example 2) in `numTouches`.
+2. Because the count is not exactly one, it skips `startTrackingSingleTouch:`; the stale `inDrag = YES` and old `lastPosition` survive.
+3. `touchesMoved:` enters its active-drag branch but returns at the saved-count check because `numTouches != 1`; it does not refresh `lastPosition`.
+4. `touchesEnded:` chooses its drag branch solely from `inDrag`; that branch does not require `numTouches == 1`. It takes an arbitrary object from the new ended set, compares its location with the previous gesture's `lastPosition`, sends that delta to `dragBy:`, sends `dragEnded` again, and only then calls `resetTracking`.
+
+For the normal OpenMap controller, the final callback sequence means the new multi-touch interaction can be interpreted as a continuation of the cancelled old pan: an unintended delta may be applied using coordinates from two different gesture sequences, followed by another boundary normalization and grid snap. This is a static control-flow consequence, not a claim that UIKit will deliver this exact sequence on every device.
+
+There is a related branch: if cancellation occurs while the saved count is already 2, `touchesCancelled:` does not issue either controller callback and still does not reset state. A subsequent one-touch began callback reinitializes tracking; a multi-touch began callback leaves any previously true `inDrag` untouched. In contrast, a normal ended callback always reaches `resetTracking` at Thumb `0x16000`.
+
+Evidence: `touchesCancelled:` `0x15dc8–0x15e00`; `resetTracking` `0x15d70–0x15d7e`; `startTrackingSingleTouch:` `0x161f8–0x1623a`; active-drag gate and delta path in `touchesMoved:` `0x1613a–0x161b6`; drag-first branch and reset in `touchesEnded:` `0x15f38–0x16010`.
