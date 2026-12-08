@@ -1235,6 +1235,29 @@ The other FieldMapScreen outlets connect its UnitStatusPanel (#66), PilotStatusP
 
 Crucially, **there is no NIB connection for `MapTouchView.uiController`**. The archive connects `MapTouchView.mapScreen`, which is the indirection used by the runtime code below.
 
+### Complete outlet-connection inventory for FieldMapScreen.nib
+
+The NIB contains exactly 14 `UIRuntimeOutletConnection` objects. Each record below is resolved through its actual source/destination object references and its `UILabel` NSString value (not inferred from the outlet names):
+
+| Connection object | Source object | Outlet | Destination object |
+|---:|---|---|---|
+| #4 | `SystemPanel` (#47) | `fieldScreen` | File's Owner (#56) |
+| #15 | File's Owner (#56) | `unitStatusPanel` | `UnitStatusPanel` (#66) |
+| #17 | File's Owner (#56) | `view` | root `UIView` (#7) |
+| #25 | File's Owner (#56) | `fieldView` | `UIImageView` (#3) |
+| #27 | `PilotStatusPanel` (#9) | `gameScreen` | File's Owner (#56) |
+| #30 | File's Owner (#56) | `effectView` | `MapEffectView` (#14) |
+| #40 | File's Owner (#56) | `pilotStatusPanel` | `PilotStatusPanel` (#9) |
+| #49 | File's Owner (#56) | `titlePanel` | `StageTitlePanel` (#43) |
+| #50 | File's Owner (#56) | `fieldInfoController` | `FieldInfoController` (#36) |
+| #53 | `MapTouchView` (#65) | `mapScreen` | File's Owner (#56) |
+| #55 | File's Owner (#56) | `stageTimeLabel` | `UILabel` (#54) |
+| #57 | `UnitStatusPanel` (#66) | `gameScreen` | File's Owner (#56) |
+| #60 | File's Owner (#56) | `touchView` | `MapTouchView` (#65) |
+| #64 | File's Owner (#56) | `systemPanel` | `SystemPanel` (#47) |
+
+This resolves both directions of the touch-view connection: File's Owner receives `touchView` (#60), while MapTouchView receives `mapScreen` (#53). The three nested panel/controller back-references are also explicit: SystemPanel.fieldScreen, PilotStatusPanel.gameScreen and UnitStatusPanel.gameScreen all point back to File's Owner.
+
 ### `MapTouchView.awakeFromNib` obtains and installs the controller
 
 The original ARMv7 method `MapTouchView.awakeFromNib` starts at Thumb `0x15e98`. After its superclass `awakeFromNib` call, the method executes this sequence:
