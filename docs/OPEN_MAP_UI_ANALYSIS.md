@@ -3385,3 +3385,53 @@ five-button mapping to PP0–PP4 is documented above.
 Evidence: maybeNotifyAbility 0x5189c–0x51972; OpenBattleSetupController
 panelsDidAppear 0x4a680–0x4a6a0; BattleSetupController panelsDidAppear
 0x512d0–0x512f0; Pilot.notifyBattleAbilityUsed 0xcd64–0xcda2.
+
+
+## 2026-12-08 — type-1 panel target-change reachability is not established by the binary path
+
+The previous type-1 sentinel target-change section documents a valid callback
+sequence if BattleSetupController.changeOpponentUnit: is invoked. A separate
+call-site audit is needed before treating that sequence as a normal user
+interaction in the attackerType 1 AI-attack panel.
+
+The AI-attack entry is:
+GameStage.runNonPlayerTurn
+→ GameStage.showAttackPanelForAIAttack
+→ FieldMapScreen.showAttackPanel:1
+→ OpenBattleSetupController.beginWithStage:attacker:.
+
+The body of GameStage.showAttackPanelForAIAttack (Thumb
+0x177d8–0x1788a) does not send changeToUiState: to the OpenMap controller.
+FieldMapScreen.showAttackPanel: (Thumb 0x3099c–0x30a2a) updates the aiming
+line and calls beginWithStage:attacker: on the BattleSetup controller; its
+body contains no call to the map UI controller and no explicit OpenMap
+AttackSetup-state transition.
+
+The only traced caller of FieldMapScreen.changeOpponentUnit: is
+OpenMapUiController.tryChangeAttackTargetCell: (call site around Thumb
+0x4826e). That method is reached from
+OpenMapUiStateAttackSetup.tappedCell:withController:. The normal entry into
+that map state is OpenMapUiController.tryAttackOnCell:, which is the
+ordinary player-selected type-0 attack setup route.
+
+Accordingly:
+- The type-1 changeOpponentUnit:/selectWeapons callback sequence is real and
+  will replace GameStage.opponentWeapon without clearing the selected
+  Evade/Defend button if it is invoked.
+- The current binary call graph does not establish that the map-tap
+  AttackSetup handler remains active/reachable during the type-1
+  AI-attack panel.
+- Do not report the type-1 target-change sentinel/UI mismatch as a confirmed
+  player-reproducible bug until the map input state and touch routing during
+  this panel are traced or runtime-tested.
+- The type-0 "ordinary weapon selection leaves stale opponentWeapon" case
+  remains a hidden-button/programmatic path, not a normal visible interaction.
+
+This preserves the callback data-flow finding without assuming that two
+separate panel-entry paths share the same OpenMap touch state.
+
+Evidence: GameStage.showAttackPanelForAIAttack 0x177d8–0x1788a;
+FieldMapScreen.showAttackPanel: 0x3099c–0x30a2a;
+OpenMapUiController.tryChangeAttackTargetCell call site 0x4826e;
+OpenMapUiStateAttackSetup.tappedCell:withController: 0x492c4;
+OpenMapUiController.tryAttackOnCell: 0x482b4–0x4832e.
