@@ -1660,3 +1660,22 @@ target change; the enemy panel is refreshed against the new opponent. A later
 commandEngage/updateAiPsychic recalculates the current enemy's counter PP from
 scratch. Exact sequence and Thumb ranges are in docs/OPEN_MAP_UI_ANALYSIS.md.
 No runtime implementation or progress increase.
+
+
+## 2026-12-08 — Evade / Defend followed by target change splits panel cache from Battle fields
+
+A further trace found a split after target change with Evade/Defend selected.
+changeOpponentUnit: calls selectWeapons, which writes the recomputed ordinary
+attacker and counter weapon indices into GameStage (setActiveWeapon: /
+setOpponentWeapon:), and then explicitly rebinds / updates only enemyStatus.
+It does not replace allyStatus.weapon or clear the selected Evade/Defend
+button. updateBattleStatus therefore continues to cache the ally-side -2/-3
+sentinel, while enemyWeapon is refreshed to the new target's actual counter
+weapon. Later updateAiPsychic consumes those local panel caches; the
+GameStage.enterBattle path separately passes the ordinary GameStage weapon
+fields to Battle initialization. Thus a target change can leave AI
+counter-psychic planning on the sentinel input while committed Battle setup
+uses real weapon indices. This is a proven split in the original binary, not
+yet classified as an intended tactical behavior or a gameplay defect. No
+runtime fix or progress change is claimed. Exact call sites are in
+docs/OPEN_MAP_UI_ANALYSIS.md.
