@@ -820,6 +820,33 @@ The verified OpenMap drag-end order is therefore:
 
 The normalization and snap are two distinct calls. The former keeps the visible touch-view viewport within the expanded map-frame margin; the latter aligns the final field center to the half-cell grid.
 
+## Full 48-point map-cell geometry — origin, center, rectangle, inverse
+
+The static FieldMapScreen geometry helpers confirm all four sides of the coordinate transform. The nominal map tile is exactly **48 × 48 screen/map points**.
+
+| Helper | Thumb / VA | Result |
+|---|---:|---|
+| `+[FieldMapScreen mapOriginOfCell:]` | `0x2ee20` | `(x × 48, y × 48)` — top-left origin of the cell. |
+| `_mapPosOfCell` | `0x2edbc` | `(x × 48 + 24, y × 48 + 24)` — center of the cell. |
+| `_mapRectOfCell` | `0x2edec` | CGRect at `(x × 48, y × 48)`, width 48, height 48. |
+| `+[FieldMapScreen mapPositionOfCell:]` | `0x2ee54` | Calls `_mapPosOfCell` and returns the cell center. |
+| `+[FieldMapScreen mapRectOfCell:]` | `0x2ee70` | Calls `_mapRectOfCell` and returns the full tile rectangle. |
+| `+[FieldMapScreen cellOfMapPosition:]` | `0x31abc` | Float → signed integer truncation → signed division by 48. |
+
+The multiplication by 48 in the forward transforms is implemented with `(x << 6) - (x << 4)`; the cell center adds **24** to each coordinate. `_mapRectOfCell` writes the 48-point width/height into both CGSize fields, so it returns the entire tile and not an inset hit target.
+
+The inverse transform does not use a floating-point divide. It first converts each input float to signed int with `vcvt.s32.f32` (truncate toward zero), then uses multiplier `0x2aaaaaab`, the high word of signed multiplication, arithmetic shift by three and sign correction to implement integer division by 48 with truncation toward zero. Negative coordinates therefore follow C/ARM signed integer division semantics; this is not mathematical floor division for negative values.
+
+This completes the geometric relation between touch and drag paths:
+
+- A touch's screen point is converted into fieldView coordinates first.
+- Each field coordinate maps to a cell by signed truncation / 48.
+- The cell's logical origin is 48 × its integer coordinate.
+- Its center is 24 points inside both axes.
+- The FocusedMapUiController drag path separately divides the full point delta by 48 and rounds with `lroundf` to obtain cell-step movement.
+
+No assumption about sprite extents or hitbox padding is made here; this is the exact base-grid geometry in the original executable.
+
 ## Important boundaries / still not claimed
 
 - This analysis reconstructs tap routing, eligibility gates, and target-selection transitions from the original ARMv7 code.
