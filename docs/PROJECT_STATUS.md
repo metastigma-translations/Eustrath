@@ -2070,3 +2070,26 @@ Pilot receiving the panel-local sentinel depends on the encounter's
 Unit faction mapping. Do not equate player-controlled with ally faction
 without Stage-specific data. Full IMP / ivar evidence is in
 docs/OPEN_MAP_UI_ANALYSIS.md. No runtime change or progress increase.
+
+
+## 2026-12-08 — temporary battle-PP carry-through at Engage mapped for types 0 / 1 / 2
+
+The bulk temporary-PP reset at commandEngage is specific to attackerType 0.
+That route calls updateAiPsychic, which cancels all temporary selections
+(indices 0–14) on enemyUnit's Pilot and then makes a fresh AI counter-PP
+decision; attacker-side manual choices are left alone. For attackerType 1
+and 2, updateAiPsychic returns 0.0 before any PP mutation. Type 1 therefore
+carries forward the current status-panel temporary selections; direct
+panel toggles call tempActPP:/cancelTempActPP: for that panel's Pilot, while
+Evade/Defend explicitly clear only PP0–PP4 on allyStatus. Type 2 carries
+forward the AI selections made before panel entry by
+GameStage.runNonPlayerTurn → Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon:;
+that aggregate does individual PP decisions and no bulk reset. The
+post-appearance maybeNotifyAbility callback only notifies active abilities,
+it does not mutate them.
+
+All active temporary PP flags feed battle calculations through
+activePPLevel/effectivePP. Battle.finishBattle later invokes
+battlePPUsed and consumeTempActPPsCost on both Pilots to settle Will costs.
+The complete type-by-type sequence, including exact IMP ranges, is in
+docs/OPEN_MAP_UI_ANALYSIS.md. No runtime implementation or progress increase.
