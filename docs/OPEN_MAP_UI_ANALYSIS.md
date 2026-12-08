@@ -1172,6 +1172,42 @@ There is no direct classref slot pointing to `FocusedMapUiController` (`0x78e28`
 This is a metadata/section-layout audit only. It corrects the class-data pointer decoding rule and independently confirms the class-list/classref distinction; it adds no gameplay implementation and does not change weighted project progress.
 
 
+## dyld bind audit of external Objective-C class references — 2026-12-08
+
+The raw `__objc_classrefs` words must be interpreted together with the Mach-O dyld bind stream. A zero word in this section is not necessarily a missing class pointer: external Objective-C classes are resolved by dyld when the image is loaded.
+
+### Complete accounting of the class-reference section
+
+- `__objc_classrefs`: VA `0x7b244`, size `0x228`, i.e. **138 32-bit slots**.
+- In the on-disk executable, **89 slots contain nonzero in-image pointers**.
+- The other **49 slots contain zero** and are each covered by a regular bind action from `LC_DYLD_INFO_ONLY`.
+- The regular bind stream begins at file offset `0x91000` and has size `0xb84`.
+- The cross-check accounts for all 138 slots: 89 local pointer values + 49 dyld-bound external symbols. There are **no unexplained zero slots** in this section.
+
+The bind opcode stream's segment index 2 is the `__DATA` segment. Its VM address is `0x6d000`; therefore the bind offsets resolve to the class-reference VAs by adding that segment base. This also keeps runtime VAs distinct from file offsets: for example, VA `0x7b27c` corresponds to file offset `0x7a27c` because `__DATA` has a 0x1000 VM/file displacement.
+
+### UIView is a UIKit bind, not an unresolved null
+
+The exact class-reference slot `0x7b27c` has a zero 32-bit word in the file. The dyld regular bind stream contains an action at that same VA for symbol:
+
+`_OBJC_CLASS_$_UIView`
+
+Its library ordinal is **2**. The second `LC_LOAD_DYLIB` command is `/System/Library/Frameworks/UIKit.framework/UIKit`, so the dependency is UIKit. The dynamic loader supplies the external class address when the image is loaded.
+
+The same class-reference bind table also resolves the UIKit classes `UIApplication`, `UIButton`, `UIColor`, `UIFont`, `UIImage`, `UILabel`, `UIImageView`, `UIViewController`, `UIAlertView`, and `UIScreen`; Core Animation classes bind through QuartzCore, and Foundation / CoreFoundation classes bind through their respective dylib ordinals. These are external framework references, distinct from the executable's own Objective-C class objects.
+
+### Local class references remain directly readable
+
+The in-image class references previously used to identify the controller construction path are present as ordinary nonzero words:
+
+- Slot `0x7b2e4` contains class pointer `0x782e8` (`FieldMapScreen`).
+- Slot `0x7b3b4` contains class pointer `0x78e50` (`OpenMapUiController`).
+
+No local class pointer or external bind in this complete section resolves to `FocusedMapUiController` (`0x78e28`). This reinforces the earlier finding that the FieldMapScreen constructor has a direct OpenMap class reference while the FocusedMap construction path remains unknown. It still does not establish that FocusedMap is dead: it is registered in `__objc_classlist` and retains its full Objective-C method/ivar metadata; runtime lookup or an indirect owner remains possible.
+
+This closes the raw `UIView` classref question and removes the ambiguity between a pre-bind zero slot and an absent reference. It is a static loader/metadata audit only; no gameplay code or weighted progress has changed.
+
+
 ## Important boundaries / still not claimed
 
 - This analysis reconstructs tap routing, eligibility gates, and target-selection transitions from the original ARMv7 code.
