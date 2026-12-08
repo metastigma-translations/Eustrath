@@ -2526,3 +2526,68 @@ the then-current target/weapon data.
 This is a static callback-path result, not a live interaction test.
 Thumb ranges: changeOpponentUnit: 0x512fc–0x51398;
 selectWeapons 0x51658–0x5186a; updateBattleStatus 0x511b8–0x51264.
+
+
+## 2026-12-08 — Evade / Defend target-change path splits panel and GameStage weapon state
+
+A target change after selecting Evade (-2) or Defend (-3) produces two
+different weapon representations.
+
+### Panel-side state
+
+commandEvade / commandDefend write the sentinel to both status panels.
+changeOpponentUnit: then:
+1. Calls selectWeapons.
+2. Recalculates and writes a real opponent counter-weapon to GameStage.
+3. Rebinds only enemyStatus to the new enemy Unit.
+4. Calls enemyStatus.setWeapon: with the new counter-weapon.
+5. Calls updateBattleStatus.
+
+It does **not** call allyStatus.setWeapon:, does not clear the Evade/Defend
+button selections, and does not call cancelAllBattleAbilities on the ally
+during this target-change callback. updateBattleStatus reads allyStatus.weapon
+and enemyStatus.weapon back into the controller's local allyWeapon/enemyWeapon
+caches. Therefore allyStatus retains -2/-3 and the controller's allyWeapon
+cache remains that sentinel, while enemyStatus now contains the new target's
+real counter-weapon and enemyWeapon is refreshed to that real value.
+
+### GameStage / Battle-side state
+
+The selectWeapons call at the start of changeOpponentUnit: recalculates both
+ordinary weapon choices for the new target and sends setActiveWeapon: and
+setOpponentWeapon: to the GameStage object. These are GameStage's synthesized
+setters (Thumb 0x16440 and 0x16410), not BattleSetupController-local setters.
+The subsequent changeOpponentUnit: code sends an additional setOpponentWeapon:
+for the new target's counter weapon. It does not write -2/-3 into either
+GameStage weapon field.
+
+On the later Engage path, updateAiPsychic uses the controller's cached
+allyWeapon/enemyWeapon values (read back from the status panels). But
+GameStage.enterBattle passes the GameStage activeWeapon/opponentWeapon fields
+to Battle.initWithUnit:weapon:againstUnit:counterWeapon:. finishBattleSetup,
+engageBattle and maybeDoBattle contain no intervening write that transfers
+the status-panel sentinel into GameStage.
+
+Thus, when a target is changed while Evade/Defend remains selected:
+- AI counter-psychic preparation sees the retained ally-side sentinel
+  (-2/-3) as its incoming opponentWeapon value, and the newly recalculated
+  real enemyWeapon as its own withWeapon value.
+- The later Battle constructor receives the ordinary weapon indices held by
+  GameStage, not the -2/-3 panel sentinels.
+- The status-panel Evade/Defend visual selection is not explicitly cleared
+  by changeOpponentUnit:.
+
+This proves a split between the pre-battle AI/panel cache and the committed
+Battle weapon arguments in this specific target-change path. It does not by
+itself establish whether the game designers intended Evade/Defend to survive
+a target change as a panel-only/AI-planning mode, or whether the split is a
+gameplay inconsistency. No native implementation change is proposed.
+
+Evidence: commandEvade 0x50e04–0x50e84; commandDefend
+0x50eb8–0x50f38; selectWeapons 0x51658–0x5186a (GameStage
+setActiveWeapon: at 0x516f8 and setOpponentWeapon: at 0x5177c/0x517c6);
+changeOpponentUnit: 0x512fc–0x51398 (counter setter at 0x51354,
+enemyStatus rebind at 0x5136e/0x51382); updateBattleStatus
+0x511b8–0x51264; updateAiPsychic 0x510c8–0x51178;
+GameStage setters setOpponentWeapon: 0x16410 and setActiveWeapon:
+0x16440; GameStage.enterBattle 0x18070–0x18148.
