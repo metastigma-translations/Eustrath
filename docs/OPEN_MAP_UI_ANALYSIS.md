@@ -2214,3 +2214,41 @@ Thumb call sequence inside aiUseEludeAndFortify:
 - final comparisons/selection: 0x2819c–0x28440.
 Pilot.tempActPP: and cancelTempActPP: are confirmed at 0xcd10 and
 0xb7c0 respectively.
+
+
+## 2026-12-08 — negative BattleSetup mode splits the counter-psychic call chain
+
+BattleSetupController.updateAiPsychic passes the cached status-panel values
+to Unit.aiUsePsychicsOnCounterAgainstUnit:opponentWeapon:withWeapon: in this
+order: enemyWeapon is the opponentWeapon argument; allyWeapon is withWeapon.
+The two Evade/Defend panel modes set both panel values to the same negative
+sentinel (-2 or -3), so both arguments are negative in this branch.
+
+The Unit method's exact call order (Thumb 0x27864–0x278bc) is:
+
+1. aiUseVetoAgainstUnit: with the opponent Unit only. Its signature has no
+   weapon parameter; it cannot directly branch on the -2/-3 sentinel.
+2. aiUseEludeAndFortifyAgainstUnit:opponentWeapon: with the opponent Unit
+   and the negative enemyWeapon sentinel. This is the three-pass incoming
+   attack comparison documented immediately above; its weaponInfo lookup
+   enters the negative-index fallback record.
+3. It tests withWeapon (the ally's selected weapon cache) at Thumb 0x2788e.
+   If the value is negative, it returns here and does not call either
+   aiUseAimAgainstUnit:withWeapon:isFirst: or
+   aiUseStrengthenAgainstUnit:withWeapon:.
+
+Therefore Evade/Defend have a precise pre-battle PP-selection consequence:
+Veto remains eligible through its Unit-only path; Elude/Fortify remains
+eligible but evaluates the incoming opponent attack through fallback
+weapon info; Aim and Strengthen are skipped because the own-weapon sentinel
+is negative. This is distinct from the separate status-panel forecast
+suppression and does not turn the sentinels into Battle constructor weapon
+arguments.
+
+The method signatures and exact branch are directly visible in the original
+ARMv7 code. Thumb ranges: BattleSetupController.updateAiPsychic
+0x510c8–0x51178; Unit.aiUsePsychicsOnCounterAgainstUnit:opponentWeapon:withWeapon:
+0x27864–0x278bc; Unit.aiUseVetoAgainstUnit: 0x28ad0–0x28c0c;
+Unit.aiUseEludeAndFortifyAgainstUnit:opponentWeapon: 0x280e4–0x28440;
+Unit.aiUseAimAgainstUnit:withWeapon:isFirst: 0x2864c–0x28824;
+Unit.aiUseStrengthenAgainstUnit:withWeapon: 0x28478–0x28620.
