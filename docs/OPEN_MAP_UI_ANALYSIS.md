@@ -1397,6 +1397,23 @@ No method in this touch path asks `UIEvent.allTouches` for the full current touc
 These are static conclusions from the NIB flag, Apple's phase-specific touch callback contract, and the original Thumb branches. They explain the native control flow but are not a claim that every OS/device will coalesce touch events in one particular way; no physical-device trace has been run.
 
 
+## FieldMapScreen NIB hit-test surface and non-interactive render children — 2026-12-08
+
+The decoded geometry and interaction flags identify the view that owns the map-area touch surface:
+
+| NIB object | Class | Bounds | Center | Touch-related serialized properties |
+|---:|---|---|---|---|
+| #7 | root `UIView` | 1024 × 768 | (512, 384) | `UIMultipleTouchEnabled = true` |
+| #65 | `MapTouchView` (`UIClassSwapper`, original `UIView`) | 1024 × 768 | (512, 384) | `UIMultipleTouchEnabled = true`, `UIClipsToBounds = true`; no serialized `UIUserInteractionDisabled = true` |
+| #3 | `UIImageView` field image | 1024 × 768 | (512, 384) | `UIUserInteractionDisabled = true` |
+| #14 | `MapEffectView` | 1024 × 768 | (512, 384) | `UIUserInteractionDisabled = true` |
+| #54 | `UILabel` stage-time label | 50 × 18 | (386, 9) | `UIUserInteractionDisabled = true` |
+
+The root view and MapTouchView therefore share the full 1024 × 768 map viewport. The map image and effect overlay are full-size children of MapTouchView but are explicitly non-interactive; the stage-time label is also explicitly non-interactive. This separates drawing from input: the display layers do not take touch handling away from the MapTouchView. Both the root and MapTouchView have multi-touch enabled in the archived NIB, with the explicit MapTouchView setting being the important one for its overridden touch methods.
+
+This is direct NIB property/geometry evidence; it does not rely on an assumed view hierarchy or on runtime screenshots.
+
+
 ## Important boundaries / still not claimed
 
 - This analysis reconstructs tap routing, eligibility gates, and target-selection transitions from the original ARMv7 code.
