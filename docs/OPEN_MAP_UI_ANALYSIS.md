@@ -2641,3 +2641,89 @@ updateBattleStatus 0x511b8–0x51264; updateAiPsychic
 0x510c8–0x51178; commandEngage 0x50f6c–0x50fb4; engageBattle
 0x5107c–0x510ac; base finishBattleSetup 0x51294–0x512bc;
 GameStage.enterBattle 0x18070–0x18148.
+
+
+## 2026-12-08 — Evade / Defend sentinels enter the opposing panel's counterWeapon forecast
+
+The two negative values have different meanings depending on which parameter
+receives them. The player panel forecast and the AI temporary-PP heuristic
+must not be conflated.
+
+### Status-panel forecast: -2 / -3 are the counterWeapon argument
+
+BattleUnitStatusPanel.showExpecatationAgainst:weapon: (Thumb
+0x4c14c–0x4c290) first reads its own weaponIndex (+192). If that own weapon
+index is negative, it calls updateAccuracy:damageAdjust: with accuracy -1 and
+damage adjustment 0, stops the expectation animation and hides the forecast.
+
+If its own weapon index is nonnegative, the method calls the Unit
+calculationWithWeapon:againstUnit:counterWeapon: implementation. The call at
+0x4c178 passes the panel Unit's own weaponIndex as the attack weapon, the
+other Unit as target, and the method's supplied opposing-weapon argument as
+counterWeapon. updateDisplayWithEnemyUnit:enemyWeapon: is the caller that
+supplies that opposing-weapon argument. Thus, when an opposing status panel
+supplies Evade (-2) or Defend (-3), the current panel's forecast receives
+that exact sentinel as the calculation's counterWeapon parameter.
+
+The calculation routine (Thumb 0x28cf8–0x29078) has separate branches:
+- counterWeapon **-3**: double the calculated accuracy before final clamp;
+  halve damage and criticalDamage (integer half).
+- counterWeapon **-2**: halve calculated accuracy; scale damage and
+  criticalDamage by 5/4, using the native integer rounding sequence
+  (5 × value + 3) / 4 for nonnegative values.
+- Both branches clamp final accuracy to **5–95**.
+
+This confirms a real difference in the two opposing-panel forecast modes:
+the negative counterWeapon values do not fall through as ordinary weapon
+indices in the damage/accuracy forecast. The panel whose own weaponIndex is
+negative separately suppresses its own ordinary attack forecast as described
+in the prior sentinel-presentation section.
+
+### AI counter-psychic heuristic: -2 / -3 arrive as a negative weapon index
+
+For attackerType 0, BattleSetupController.updateAiPsychic first clears
+temporary PP selections on the enemy Unit's Pilot and calls
+aiUsePsychicsOnCounterAgainstUnit:opponentWeapon:withWeapon: on the enemy
+Unit, targeting the ally Unit. The arguments are the allyStatus weapon cache
+as opponentWeapon and the enemyStatus weapon cache as withWeapon.
+
+That aggregate selector calls Veto, then Elude/Fortify with the supplied
+opponentWeapon, and calls Aim/Strengthen only when withWeapon is
+nonnegative. Consequently, with an Evade/Defend sentinel still present in
+the local caches, the enemy AI receives the ally-side -2/-3 as its
+opponentWeapon input and the enemy-side negative sentinel as withWeapon;
+the negative withWeapon test skips Aim and Strengthen.
+
+Elude/Fortify calls Unit.calculationWithWeapon:againstUnit: on the enemy Unit
+using the opposing weapon index. That two-argument wrapper
+(Thumb 0x28960–0x28982) explicitly supplies counterWeapon = -1 to the
+three-argument calculation method. Unit.weaponInfo:againstUnit: branches
+for any negative weapon index to one common fallback record (Thumb
+0x10eee–0x110ea, negative branch at 0x10ef6 / fallback copy at
+0x110ba–0x110e0). Therefore -2 and -3 are indistinguishable inside this
+Elude/Fortify forecast: both become the same fallback weapon record, and
+the calculator sees counterWeapon = -1 rather than either sentinel.
+
+### Keep the three paths distinct
+
+1. The opposing status panel forecast passes -2/-3 as counterWeapon and
+   applies the distinct accuracy/damage modifiers.
+2. The AI Elude/Fortify heuristic passes -2/-3 as the weapon index; the
+   negative weaponInfo fallback treats them identically, and its wrapper
+   supplies counterWeapon = -1.
+3. The committed Battle constructor path continues to use GameStage weapon
+   fields. The separate target-change audit documents that local panel
+   sentinels can remain cached while selectWeapons rewrites ordinary indices
+   into GameStage. No claim is made here that the forecast sentinel is
+   committed as a Battle constructor weapon argument.
+
+Evidence from the retained ARMv7 Mach-O (SHA-256
+495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148).
+Thumb ranges: BattleUnitStatusPanel.showExpecatationAgainst:weapon:
+0x4c14c–0x4c290; updateDisplayWithEnemyUnit:enemyWeapon:
+0x4b8dc–0x4b90c; Unit.weaponInfo:againstUnit: 0x10ee4–0x110ea;
+Unit.calculationWithWeapon:againstUnit: 0x28960–0x28982;
+Unit(Battle).calculationWithWeapon:againstUnit:counterWeapon:
+0x28cf8–0x29078; aiUsePsychicsOnCounterAgainstUnit:opponentWeapon:withWeapon:
+0x27864–0x278bc; aiUseEludeAndFortifyAgainstUnit:opponentWeapon:
+0x280e4–0x28440.
