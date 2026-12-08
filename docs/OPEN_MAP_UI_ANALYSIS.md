@@ -3819,3 +3819,34 @@ Battle.battleSceneFinished 0x27ccc–0x27d5c;
 Battle.finishBattle 0x279e4–0x27c7c.
 Mach-O SHA-256:
 495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
+
+
+### Additional static consumer: finishAreaAttack clears used-PP flags but does not charge temporary PP Will cost
+
+A complete selector-reference scan found one other call to
+Pilot.battlePPUsed: GameStage.finishAreaAttack (Thumb
+0x1b1dc–0x1b2ec), call at 0x1b2cc. Its surrounding sequence processes the
+AreaAttack results, checks isGameOver, clears the WillPowerChange accumulator,
+updates the active Pilot's experience when eligible, calls battlePPUsed,
+then clears the result collection. It does **not** call
+Pilot.consumeTempActPPsCost.
+
+The binary-wide selector scan now shows:
+- battlePPUsed call sites: Battle.finishBattle at 0x27c36 and 0x27c48
+  (attacker and defender Pilots); GameStage.finishAreaAttack at 0x1b2cc.
+- consumeTempActPPsCost call sites: Battle.finishBattle at 0x27c5e and
+  0x27c70 only.
+- no call to consumeTempActPPsCost from Battle.battleSceneFinished,
+  Battle.applyAttackResult:by:target:, Battle.showBattleAnimation or
+  GameStage.finishAreaAttack.
+
+Therefore the AreaAttack completion path is a further example where
+battlePPUsed flag cleanup is not equivalent to charging the temporary
+battle-ability Will cost. Keep the two selectors separate in the runtime
+model. The normal Battle screen Will-cost caller remains unresolved as
+documented above.
+
+Evidence: GameStage.finishAreaAttack 0x1b1dc–0x1b2ec;
+Battle.finishBattle 0x279e4–0x27c7c; selector-call reference scan of the
+retained ARMv7 Mach-O (SHA-256
+495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148).
