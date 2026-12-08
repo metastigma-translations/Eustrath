@@ -1381,3 +1381,8 @@ create a Battle, consume the selected weapon or signal the turn-finished
 condition. Full Thumb ranges and selector/ivar evidence are recorded in
 `docs/OPEN_MAP_UI_ANALYSIS.md`. This is static original-binary research;
 no new runtime implementation or weighted-progress increase is claimed.
+
+
+## 2026-12-08 — AttackSetup re-entry recomputes selected weapons
+
+After Cancel returns to the saved OpenMap state, the next attack-panel opening does not trust the old weapon selection. BattleSetupController.beginWithStage:attacker: stores the current GameStage / attacker type, hides the FieldMap info panels, calls prepareViews and selectWeapons, resets Cancel/Evade selected state, then refreshes the current ally/enemy participant panels and weapon list. For ordinary player attack type 0, selectWeapons first clears all seven weaponUsable bytes, selects the attacking Unit's weapon using the current opponent and didMove, selects the opponent's counter weapon, regenerates weapon availability and updates the panel status. Full IMP ranges and ivar offsets are in docs/OPEN_MAP_UI_ANALYSIS.md. No runtime implementation or weighted-progress increase is claimed.
