@@ -1961,3 +1961,24 @@ Thumb ranges: finishTurn 0x1da60–0x1dbb0; areaAttack
 0x17a80–0x17bae; runNonPlayerTurn 0x1dc20–0x1df9e;
 maybeDoBattle 0x18190–0x181dc; processProvoking
 0x16728–0x1679c; enterBattle 0x18070–0x18148.
+
+
+### Turn-entry reset confirms the didAttack gate for the ordinary Cancel path
+
+The zero value used by the ordinary finishTurn branch is not merely an
+assumption about initial allocation. GameStage.playATurn (Thumb
+0x17dec–0x17ec0) explicitly stores zero into the three consecutive action
+flags at the start of the player-turn setup:
+
+- didMove (+144), store at 0x17e4e;
+- didAttack (+145), store at 0x17e54;
+- didRepair (+146), store at 0x17e5a.
+
+The next normal action can set its respective flag, but the AttackSetup Cancel
+callbacks contain no didAttack setter and do not call the attack-confirmation
+path. Therefore, for a player turn that has entered through playATurn and
+then cancels an unconfirmed AttackSetup, didAttack remains NO; the
+finishTurn branch at 0x1da74 is consequently skipped as described above.
+
+This closes the ordinary player-turn case with a directly observed turn-entry
+reset, without broadening the result to unusual scripted/event callbacks.
