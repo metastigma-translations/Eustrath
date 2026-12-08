@@ -1789,3 +1789,43 @@ hideViews 0x4ab1c–0x4aeb8 (duration / animation completion setup
 hideAnimationDisStop:finished:context: 0x4a6d8–0x4a724;
 base finishBattleSetup 0x51294–0x512bc;
 OpenBattleSetupController.unloadViews 0x4a7d8–0x4ab1c.
+
+
+## 2026-12-08 — changing the AttackSetup target recomputes the player's selected weapon
+
+The player can manually choose a weapon through BattleSetupController.selectWeapon:
+(Thumb 0x50d10–0x50dc2). For attackerType **0**, once the sender maps to a
+weapon slot and the corresponding weaponUsable byte is true, the callback
+writes that slot to GameStage.activeWeapon through setActiveWeapon:. Other
+attacker types use the GameStage.setOpponentWeapon: branch. An unusable slot
+returns without changing the selection.
+
+When the player taps another eligible enemy cell while still in AttackSetup,
+the target path calls FieldMapScreen.changeOpponentUnit:, which stores the
+new GameStage.opponentUnit and sends changeOpponentUnit: to BattleSetupController.
+The controller method (Thumb 0x512fc–0x51398) calls selectWeapons immediately
+after storing the new opponent.
+
+For attackerType 0, selectWeapons (Thumb 0x51658–0x5186a) clears all seven
+weaponUsable bytes, resolves the current active Unit and new opponent, reads
+the current didMove flag, calls the Unit-level
+weaponForAttackAgainst:hasMoved:isCounter:usability: selector and writes its
+returned candidate back through GameStage.setActiveWeapon:. The selector
+(Thumb 0x29468–0x295d0) starts with no candidate (-1), scans the Unit's
+weapon entries and evaluates distance, isWeaponAvailable:distance:moved:isCounter:,
+energy consumption and accuracy/range conditions while building the optional
+usability output. It does not read GameStage.activeWeapon as the candidate
+seed. A previous manual weapon choice is therefore not carried as an input
+to the new-target selection calculation; the newly calculated choice can
+coincidentally be the same slot.
+
+The target-change method then independently recalculates the opponent's
+counter-weapon choice against the active Unit, writes GameStage.opponentWeapon,
+updates the Enemy status panel's Unit/weapon and calls updateBattleStatus.
+Thus changing the target refreshes both sides' weapon setup; it is not merely
+a label or aiming-line update.
+
+This is static original-binary evidence, not a claim about a rendered tap test.
+Thumb ranges: BattleSetupController.selectWeapon: 0x50d10–0x50dc2;
+changeOpponentUnit: 0x512fc–0x51398; selectWeapons 0x51658–0x5186a;
+Unit.weaponForAttackAgainst:hasMoved:isCounter:usability: 0x29468–0x295d0.
