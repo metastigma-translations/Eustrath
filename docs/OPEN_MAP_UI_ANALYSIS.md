@@ -2135,3 +2135,35 @@ Thumb ranges: updateDisplayWithEnemyUnit:enemyWeapon: 0x4b8dc–0x4b90c;
 updateBattleAbilityButtons 0x4b920–0x4ba32;
 damageModificationAgainst: 0x4ba7c–0x4bace;
 showExpecatationAgainst:weapon: 0x4c14c–0x4c290.
+
+
+## 2026-12-08 — negative BattleSetup sentinels take Unit.weaponInfo fallback path
+
+A further link was confirmed in the pre-battle AI calculation. 
+Unit.aiUseEludeAndFortifyAgainstUnit:opponentWeapon: receives the current
+opponent weapon value (including the BattleSetup panel's -2 / -3 sentinels)
+and calls calculationWithWeapon:againstUnit: on the opposing Unit while
+evaluating the temporary Elude / Fortify choices.
+
+Unit.calculationWithWeapon:againstUnit: delegates to
+Unit.weaponInfo:againstUnit:. The latter method (Thumb
+0x10ee4–0x110ea) checks the weapon index at 0x10eee. Any negative index
+branches directly to 0x110ba before the positive-index bounds check or
+weapon-table address calculation. The negative branch copies a fixed
+fallback WeaponInfo structure into the result and returns. Thus -2 and -3
+are not treated as ordinary weapon indices in this pre-battle calculation;
+they enter the same fallback path as other negative values.
+
+This confirms a real data-flow use for the Evade/Defend sentinels beyond
+panel display: they are passed to the counter-psychic evaluator, and the
+weapon-info lookup recognizes them as negative/no-table-index inputs. The
+fallback structure's individual fields and the resulting exact
+Elude/Fortify decision are not yet decoded; do not describe this as
+zero expected damage or as a committed Battle effect until those fields
+and downstream comparisons are fully traced.
+
+Relevant calls: Unit.aiUseEludeAndFortifyAgainstUnit:opponentWeapon:
+0x280e4–0x28440; Unit.calculationWithWeapon:againstUnit:
+0x28960–0x28982; Unit.weaponInfo:againstUnit: 0x10ee4–0x110ea.
+Original Mach-O SHA-256:
+495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
