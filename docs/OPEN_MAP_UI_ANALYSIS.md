@@ -847,6 +847,37 @@ This completes the geometric relation between touch and drag paths:
 
 No assumption about sprite extents or hitbox padding is made here; this is the exact base-grid geometry in the original executable.
 
+## Cell viewport visibility: visible vs well-visible
+
+The original FieldMapScreen implements two separate predicates for whether a cell is comfortably inside the currently visible map viewport. They are distinct from `isValidCell:`, which only asks whether the coordinate is inside the logical map.
+
+### Shared viewport transform
+
+Both `FieldMapScreen.isVisibleCell:` (Thumb `0x311f0`) and `FieldMapScreen.isWellVisibleCell:` (Thumb `0x317b4`) use the same coordinate setup:
+
+1. Obtain `touchView.bounds` from the FieldMapScreen `touchView` ivar at +152.
+2. Obtain the `MapEffectView` object from the `effectView` ivar at +160.
+3. Send `convertRect:fromView:` to the effect view, converting the touch-view bounds into the map-effect coordinate system.
+4. Build the target cell's exact 48×48 tile rectangle through `_mapRectOfCell`.
+5. Use `CGRectContainsRect` to determine whether the converted viewport rectangle contains the required target rectangle.
+
+These methods are about the rendered viewport, not logical map bounds or the cell's scenario terrain.
+
+### `isVisibleCell:` — whole tile inside viewport
+
+The ordinary predicate calls `CGRectContainsRect(viewportRect, cellRect)` with the original 48×48 tile rectangle. It returns YES only when the entire cell tile lies inside the visible touch-view rectangle after coordinate conversion. A partially clipped cell is not considered visible.
+
+### `isWellVisibleCell:` — one-cell margin around target
+
+The well-visible predicate uses the same viewport transform and target tile, but first calls `CGRectInset(cellRect, -48, -48)`. The negative inset expands the tile by 48 points on each edge, producing a **144×144** rectangle around the target cell. It then asks whether the viewport contains that expanded rectangle.
+
+Therefore:
+
+- `isVisibleCell:` requires the 48×48 tile itself to fit.
+- `isWellVisibleCell:` requires the tile plus one full 48-point margin on every side to fit.
+
+A target can be logically valid and partially on-screen while still failing `isVisibleCell:`; it can pass `isVisibleCell:` while failing the stricter `isWellVisibleCell:`. Neither result should be substituted for `FieldMapScreen.isValidCell:`.
+
 ## Important boundaries / still not claimed
 
 - This analysis reconstructs tap routing, eligibility gates, and target-selection transitions from the original ARMv7 code.
