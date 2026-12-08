@@ -25,10 +25,15 @@ The project-wide progress calculation and persistent handoff instructions live i
 - [x] Add dialogue-free structural and semantic inventories.
 - [x] Recover the basic `#if` grammar: `$unit` / `$pilot` / `$flag` presence checks, comma/colon boolean operators, postfix `not`, and short-circuit behavior.
 - [x] Formalize native `#when` wildcard Unit noun matching: exact `any-enemy` / `any-ally` faction predicates (including plural `any-allies`), case-sensitive `any-<model>`, and special `all-enemies` / `all-allies` destroyed-collection checks. Add the missing `missed` / `killed` metadata links from the native collectors; preserve the two Stage09/Stage61 predicate misspellings without aliasing them.
-- [ ] Recover remaining command-specific value types and dialogue metadata, including attribute-qualified `#if` predicates and UI-only Stage38 equipability behavior.
-- [ ] Build an asset-reference index from NIBs and scenario metadata.
+- [x] Document the observed command-specific argument formats: integer/coordinate/region/time references, `#attack` damage argument, header/BGM symbols, and raw versus typed `#set` values. Keep unverified values lossless rather than coercing them.
+- [x] Recover and document all 20 native `#set` attribute branches, movement-pattern compound forms, and the supported Unit/Pilot attribute-qualified `#if` predicates; preserve the unknown `hpinsbelow` spelling without aliasing it.
+- [x] Add a lossless parser and tests for speaker/dialogue prefixes and opaque choice-option IDs; retain the full original `TextLine` raw line and leave speaker identity, portrait lookup, anchor resolution and body interpolation as separate runtime questions.
+- [x] Characterize Stage38 `equipable=false` as a two-occurrence raw UI-facing marker with no verified Unit setter; do not invent its consumer or effect.
+- [ ] Identify the exact native consumer and visible effect, if any, of the Stage38 `equipable=false` marker.
+- [x] Build a byte-level NIBArchive specification and object-level image-reference index: 42 parsed NIBs, 240 placeholders, 173 filenames and 361 consumer edges; cross-reference the 260-name resource inventory and preserve the 87 runtime/name-only entries separately.
+- [x] Document the `.fd` text-grid format, all 37 native `fieldType` records, the 33 codes used by the 55 original maps, and their Walk/Hover/Fly movement-cost columns.
 
-**Exit condition:** command-specific parsers are deterministic, tested, and do not require the original iOS frameworks. The structural and semantic first pass is complete; runtime evaluation remains ongoing.
+**Exit condition:** the observed `.isn`, `.fd`, and NIB byte/data formats have deterministic parsers or reproducible indexers with corpus-level validation. Unknown command/UI/media semantics remain explicitly open and are not filled with guesses.
 
 ## Stage 2 — reconstruct the headless game core
 
