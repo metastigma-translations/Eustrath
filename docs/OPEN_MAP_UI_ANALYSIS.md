@@ -4042,3 +4042,53 @@ at 0x17848; type-2 aggregate selector send at 0x1786e and showAttackPanel:
 at 0x1787e. GameStage.activeUnit +112, activeWeapon +116,
 opponentUnit +120, opponentWeapon +124. Mach-O SHA-256:
 495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
+
+
+## 2026-12-08 — correction: no static caller found for showAttackPanelForAIAttack
+
+The preceding type-1/type-2 notes correctly describe the implementation
+inside GameStage.showAttackPanelForAIAttack, including its check of
+opponentUnit.pilot.isPlayerControlled, but the stated caller from
+GameStage.runNonPlayerTurn was a false positive.
+
+A binary-wide selector-reference / instruction check found:
+- The selector string showAttackPanelForAIAttack has one __objc_selrefs
+  entry at 0x79f74.
+- Its only PC-relative LDR reference is at Thumb 0x1df4a inside
+  GameStage.runNonPlayerTurn.
+- That load places the selector address in r1, but the following
+  instructions at 0x1df4c–0x1df5a only write GameStage.opponentUnit and
+  GameStage.opponentWeapon = -1. There is no objc_msgSend after the load;
+  the register is not used as a message selector.
+- The branch at Thumb 0x1df72–0x1df86 actually sends
+  moveAsMovePattern: to the opponent Unit, with activeUnit as the
+  argument, and then the method proceeds to maybeDoBattle.
+- No direct BL/BLX to the method IMP at Thumb 0x177d9 was found.
+
+Therefore the original binary contains a complete implementation of
+showAttackPanelForAIAttack and its type-1/type-2 panel branches, but this
+static audit has **not found a caller that invokes it**. In particular,
+runNonPlayerTurn does not call it at the apparent 0x1df4a reference. Do
+not claim that the ordinary NPC turn path opens a type-1 interactive
+Evade/Defend panel or a type-2 AI setup panel on the basis of that method.
+
+The reachable, directly verified player-initiated OpenMap attack path is
+still type 0 through commandAttack / setAttackSetupMode and
+FieldMapScreen.showAttackPanel:0. Type-1/type-2 behavior remains a
+reverse-engineered dormant/externally-invoked path until an actual caller
+or runtime invocation is established. The control-visibility table,
+counter-weapon field behavior and method-internal argument mapping remain
+valid as conditional behavior **if** those attackerType values are passed
+to beginWithStage:attacker:.
+
+This also downgrades the earlier statement that type 1 is a proven
+interactive response to a normal incoming AI attack. The method would
+select type 1 when called and opponentUnit.pilot.isPlayerControlled is
+true; the call itself is not established by the current binary xrefs.
+
+Evidence: selector ref 0x79f74; sole LDR at 0x1df4a; field stores
+0x1df50 / 0x1df5a; moveAsMovePattern: send at 0x1df86;
+maybeDoBattle send at 0x1df92; method body
+GameStage.showAttackPanelForAIAttack 0x177d8–0x1788a.
+Original ARMv7 Mach-O SHA-256:
+495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
