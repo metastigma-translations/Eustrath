@@ -3520,3 +3520,46 @@ After this AI PP-selection call, the routine stores the selected target into Gam
 This distinction is specific to the type-2 AI action route. It does not change the separate type-1 interactive Evade/Defend path where commandEvade/commandDefend explicitly write -2/-3 into GameStage.opponentWeapon.
 
 Evidence: Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon: 0x28024–0x280c4; Unit.aiUseVetoAgainstUnit: 0x28ad0–0x28c0c; Unit.aiUseEludeAndFortifyAgainstUnit:opponentWeapon: 0x280e4–0x28440; Unit.aiUseAimAgainstUnit:withWeapon:isFirst: 0x2864c–0x28824; Unit.aiUseStrengthenAgainstUnit:withWeapon: 0x28478–0x28620; GameStage.runNonPlayerTurn call and field stores 0x1df34–0x1df5a; maybeDoBattle call 0x1df92. Original Mach-O SHA-256: 495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
+
+
+## 2026-12-08 — type-1 BattleSetup weapon list selects the response weapon, not the primary attack weapon
+
+The attackerType 1 selection branch is distinct from ordinary player
+attackerType 0.
+
+BattleSetupController.selectWeapons (Thumb 0x51658–0x5186a):
+- type 0 derives the primary activeUnit weapon against opponentUnit and
+  writes GameStage.activeWeapon; then selects the opponent's counter weapon;
+- type 1 reads GameStage.opponentUnit and derives that Unit's weapon against
+  the current GameStage.activeUnit, then writes GameStage.opponentWeapon;
+  it does not write GameStage.activeWeapon in this branch;
+- type 2 has its own separate automated setup branch.
+
+BattleSetupController.selectWeapon: (Thumb 0x50d10–0x50dc2) follows the
+same field ownership:
+- attackerType 0 writes the selected slot through
+  GameStage.setActiveWeapon:;
+- any nonzero type other than 2 writes through GameStage.setOpponentWeapon:;
+- in either branch it writes the selected slot to allyStatus.weapon and
+  refreshes updateBattleStatus.
+attackerType 2 returns before accepting a manual weapon-list selection.
+
+Together with showOtherButtons (type 1 shows Evade/Defend and hides Cancel),
+this establishes the type-1 UI's role: its normal weapon selection and its
+Evade/Defend commands control the **opponent/counter-weapon field** used by
+the Battle object, not the already selected primary activeWeapon. Evade
+writes -2, Defend writes -3; a normal type-1 weapon choice writes the
+selected nonnegative opponentWeapon. The selected attacker weapon is
+outside this panel's manual selection callback and remains whatever was
+prepared by the preceding GameStage action.
+
+This explains why type-1's command buttons are meaningful as response
+choices and why the same button/field analysis must not be copied from
+type 0. No claim is made here about the exact player-control/faction role
+for every encounter; allyStatus/enemyStatus continue to be bound from
+Unit.isAllyUnit in beginWithStage:attacker:.
+
+Evidence: selectWeapons 0x51658–0x5186a, with type-1 branch
+0x51732–0x51780; selectWeapon: 0x50d10–0x50dc2; showOtherButtons
+0x51994–0x51a32; commandEvade 0x50e04–0x50e84;
+commandDefend 0x50eb8–0x50f38.
