@@ -2373,3 +2373,20 @@ from PP9/10/12 temporary flags and their unresolved
 consumeTempActPPsCost caller. The earlier accumulator wording is withdrawn;
 exact selector references and IMPs are recorded in
 docs/OPEN_MAP_UI_ANALYSIS.md.
+
+
+## 2026-12-08 — NPC PP decision order means Full Force cost precedes PP0–PP4 AI choices
+
+The actual selected-opponent runNonPlayerTurn order is now connected across
+the separate PP helpers: PP9 / PP10 / PP12 are evaluated first (accepted
+candidates remain temporarily active); successful PP5 Full Force is then
+activated through Pilot.activatePP: and immediately reduces current Will
+via Pilot.adjustWillPower:; only after the movement/focus branch does the
+active Unit run its PP0–PP4 Veto / Aim / Strengthen / Elude-Fortify
+decision selector. Since the later temporary PP helpers use the current
+Pilot.canUsePP: gate (Will >49, learned PP level >0, not disabled) and
+additional Will thresholds, the PP5 cost can affect which later PP choices
+are eligible. This is conditional on the actual Will and PP5 cost; no claim
+is made that every PP5 activation blocks a later ability. Exact instruction
+ordering and method ranges are in docs/OPEN_MAP_UI_ANALYSIS.md. No runtime
+implementation or progress increase.
