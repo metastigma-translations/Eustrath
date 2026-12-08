@@ -53,7 +53,7 @@ class NIBArchiveIndexTests(unittest.TestCase):
             root = Path(temp_dir)
             (root / "Tiny.nib").write_bytes(minimal_nib())
             inventory = root / "resources.txt"
-            inventory.write_text("Tiny.png\\n", encoding="utf-8")
+            inventory.write_text("Tiny.png" + chr(10), encoding="utf-8")
             rows, totals = build_rows(root, inventory)
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["resource_filename"], "Tiny.png")
