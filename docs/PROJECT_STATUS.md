@@ -2115,3 +2115,18 @@ active-ability notification and unlocks interaction; it preserves the
 temporary PP state chosen by the panel toggle or earlier type-2 AI decision.
 Actual temporary PP Will-cost settlement remains in Battle.finishBattle.
 Exact Thumb range: 0xcd64–0xcda2; see docs/OPEN_MAP_UI_ANALYSIS.md.
+
+
+## 2026-12-08 — qualification: Battle.finishBattle caller remains unresolved
+
+Battle.finishBattle's body is confirmed to call battlePPUsed and
+consumeTempActPPsCost for both combatants, but a cross-reference scan of
+the original Mach-O did not identify a direct static selector caller or
+branch to its IMP. Battle.showBattleScene also contains no direct
+finishBattle call. Therefore the Will-cost settlement is conditional on
+Battle.finishBattle being invoked; automatic execution after every battle
+has not been proven. This supersedes any previous status wording that
+treated this method as a confirmed end-of-battle callback. Its internal
+loop semantics remain documented; caller/callback discovery is open.
+Evidence and the selector-ref cross-check are in docs/OPEN_MAP_UI_ANALYSIS.md.
+No runtime implementation or progress increase.
