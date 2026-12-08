@@ -28,7 +28,7 @@ The executable retains a `ScriptInterpreter` class with dedicated methods such a
 | `#earn` | `earnCommand` | one or more `$item(...)` references | `GameStage.addItem:`, `GameStage.addItems:` |
 | `#resurrect` | `resurrectCommand` | one `$unit(...)` | `GameStage.resurrectUnit:` |
 | `#when` | `whenStatement` | event expression followed by `, go N` | `GameStage` event-collection methods |
-| `#if` | `ifStatement` | reference-based predicate expression | `Unit.isAttribute:value:withInterpreter:` is present; full truth semantics remain open |
+| `#if` | `ifStatement` | reference-based predicate expression, optional `$attr(name=value)` qualifier | `GameStage.unitIsLive:`, `GameStage.pilotIsAlly:`, `GameStage.hasFlag:`, and verified Unit/Pilot attribute predicates |
 
 The argument order in the scenario payload is preserved exactly. The Objective-C selectors are recorded as runtime evidence, not used to silently reorder arguments in the parser.
 
@@ -74,49 +74,53 @@ The positive-damage adjuster and the `damage:` argument branch table are now exe
 | `messagebox` | 33 | region |
 | `fieldexplode` | 1 | position |
 
-The `#set` parser splits `$attr(name=value)` into an attribute name and raw value, but deliberately does not convert values into integers, enums, booleans, or movement-pattern structs. For example, `movepattern=specificregion 6 25 2 2` is preserved as one raw value. This matters because the same attribute mechanism accepts scalar and compound values.
+The command lexer preserves the original `$attr(name=value)` token and its raw value. The semantic layer splits the name from the raw value, then applies only attributes whose native setter branch is verified. Full-corpus inventory: **1,461 `#set` directives** (1,445 target `$unit`, 16 target `$pilot`), containing 21 distinct attribute names. The native Unit setter path and `tools/unit_attributes.py` implement 20; `equipable` remains an opaque unsupported marker.
 
-### Observed `#set` attribute vocabulary
+### Verified native Unit attribute value types
 
-The inventory below is derived from all 57 decoded files. Counts are occurrences, not proof of the engine's full accepted value domain. Unknown values must remain legal in the parser until the original setter's implementation is understood.
+| Attribute(s) | Corpus occurrences | Value type / accepted form | Recovered effect |
+|---|---:|---|---|
+| `ablevel` | 887 | Integer | Set mounted Pilot level and clear its current experience. |
+| `movepattern` | 462 | Compound mode string; see below | Select AI movement mode and optional target/time data. |
+| `maxhp` | 189 | Integer delta | Add to the Unit HP upgrade field (clamped nonnegative) and recalculate current max-derived HP. |
+| `wpower` | 110 | Integer delta | Add to the Unit attack-power adjustment (clamped nonnegative). |
+| `armor` | 70 | Integer delta | Add to armor upgrade (clamped nonnegative). |
+| `will` | 65 | Integer delta | Adjust mounted Pilot Will using native bounds and special-Pilot exceptions. |
+| `barrier` | 49 | Integer delta | Add to barrier upgrade (clamped nonnegative). |
+| `power` | 49 | Integer delta | Add to power upgrade (clamped nonnegative). |
+| `side` | 42 | Enum: `ally`, `enemy` | Set mounted Pilot faction; setter maps ally to 0 and enemy to 1. |
+| `attacktype` | 31 | Enum: `meek`, `coward`, `reasonable`, `fearless` | Map to native attack-type values 0–3. The corpus uses meek, reasonable and fearless; coward is accepted by the setter but not observed in these 57 files. |
+| `bossunit` | 29 | Unit identifier | Set boss Unit relationship and derive the inherited boss movement type. |
+| `minhp` | 17 | Integer | Set the Unit's minimum-HP field. |
+| `attackpreference` | 13 | Enum: `passive`, `restricted`, `allout` | Map to native values 0, 1, 2. |
+| `control` | 11 | Enum: `ai`, `user` | Set mounted Pilot player-control state (AI=false, user=true). |
+| `mobility` | 6 | Integer delta | Add to mobility upgrade (clamped nonnegative). |
+| `abwill` | 4 | Integer | Directly set mounted Pilot Will; unlike `will`, this is not a delta operation. |
+| `maxen` | 1 | Integer delta | Add to EN upgrade (clamped nonnegative) and recalculate current maximum-derived EN. |
+| `actcount` | 1 | Integer | Directly set the Unit's action gauge. |
+| `hp` | 1 | Integer | Directly assign current HP; this setter does not clamp the supplied value. |
+| `repairmodule` | 1 | Integer | Directly set the repair-module field. |
+| `equipable` | 2 | Only `false` observed | No verified native Unit attribute branch; retained raw and reported unsupported. |
 
-| Attribute | Occurrences | Values / observed form |
+The five simple movement-pattern modes and their raw compound forms are:
+
+| Mode name | Native mode value | Form |
 |---|---:|---|
-| `ablevel` | 887 | integer-like values, 1–95 in the observed files |
-| `movepattern` | 462 | `nomovement`, `nearenemy`, `mincostenemy`, `stayuntil N`, `specificunit NAME`, `specificregion x y w h` |
-| `maxhp` | 189 | integer-like; includes negative values |
-| `wpower` | 110 | integer-like |
-| `armor` | 70 | integer-like |
-| `will` | 65 | integer-like; includes negative values |
-| `barrier` | 49 | integer-like |
-| `power` | 49 | integer-like |
-| `side` | 42 | `ally` or `enemy` |
-| `attacktype` | 31 | `fearless`, `meek`, `reasonable` |
-| `bossunit` | 29 | another unit's identifier |
-| `hpisbelow` | 18 | integer-like threshold used in predicates |
-| `minhp` | 17 | integer-like |
-| `attackpreference` | 13 | `passive`, `allout`, `restricted` |
-| `control` | 11 | `ai` or `user` |
-| `mobility` | 6 | integer-like |
-| `abwill` | 4 | integer-like |
-| `equipable` | 2 | `false` |
-| `maxen` | 1 | integer-like |
-| `actcount` | 1 | integer-like |
-| `hp` | 1 | integer-like |
-| `repairmodule` | 1 | integer-like |
+| `nearenemy` | 0 | No extra arguments |
+| `mincostenemy` | 1 | No extra arguments |
+| `specificunit` | 2 | One Unit identifier |
+| `specificpos` | 3 | Two integer coordinates `x y` |
+| `specificregion` | 4 | Four integers `x y width height` |
+| `nomovement` | 5 | No extra arguments |
+| `stayuntil N` | 5 | One integer time threshold stored separately from target mode |
 
-The `movepattern` field is not a single scalar: its payload contains a mode name and, depending on the mode, one or more additional values. The parser therefore stores every assignment as `(name, raw_value)` and does not coerce it. Likewise, `ablevel` values in the scripts range across many integers; the name alone does not establish whether the setter expects a level, a percentage, or a derived combat statistic.
+Across the 462 assignments, observed modes are: `stayuntil` 348, `nomovement` 85, `nearenemy` 12, `mincostenemy` 8, `specificunit` 7, and `specificregion` 2. No `specificpos` assignment occurs in this scenario corpus, although the native setter's mode branch is represented in the implementation. A single raw `Specificunit GeoKnight` capitalization variant is preserved by the parser and normalized only for semantic dispatch.
 
-Values such as `side=ally`, `attacktype=fearless`, and `control=ai` demonstrate that not every attribute is numeric. These literal domains are recorded as observed values, not yet as closed enums.
+The numeric values above are input types and observed counts, not a closed range constraint. In particular, negative values occur for some integer attributes. The parser must preserve the raw value even when the headless runtime has no verified branch.
 
-### Complete native Unit attribute audit — 2026-12-07
+### Stage38 equipability marker — unresolved semantics, bounded format
 
-A fresh programmatic pass over all 57 decoded scenario files found 1,461 active #set directives containing 21 unique attribute names. The verified native setter implementation in tools/unit_attributes.py covers 20 of those 21 names. The only remaining name is equipable, occurring exactly twice, both as equipable=false in Stage38 (for Zeeyown or Wiveather, depending on the sys_Stage34 branch).
-
-The retained original ARMv7 executable string table contains showEquipablePane, -[ItemListViewController showEquipablePane], -[Item isEquipment], and -[Unit equipItem:]; it contains no equipable Unit setter or matching attribute string. No extra Unit field or setter semantics are inferred. The headless interpreter preserves these two values as raw script_attributes, reports equipable as unsupported, and marks the corresponding #set record partial. Regression test_stage38_equipable_is_kept_raw_without_inventing_a_unit_setter verifies the original command shape and fail-closed behavior.
-
-This closes the inventory/audit task, not the unknown semantics: the Stage38 UI may still use equipability metadata through a path not yet recovered from the original executable.
-
+Exactly two `equipable=false` assignments occur in Stage38 section 1: line 44 after mounting Zeeyown, or line 47 after mounting Wiveather, according to the `sys_Stage34` branch. The string `equipable` is absent from the recovered native Unit attribute names and the selector body has no matching verified attribute path. The binary separately contains `ItemListViewController.showEquipablePane` (Thumb body `0x326cc`) and NIB resource names such as `EquipableItems_Pane.png`; that proves an equipable-items UI pane exists, but does **not** prove that these two script assignments control it. Therefore `equipable=false` remains a losslessly preserved unknown/UI-facing annotation. The exact consumer and visible effect remain open; the value is not converted into a fabricated Unit property.
 
 ## Event triggers
 
@@ -173,7 +177,14 @@ The ARMv7 `ScriptInterpreter.ifStatement` body confirms these basic checks:
 
 Comma is AND and colon is OR. The native interpreter short-circuits false AND and true OR, and a postfix `not` negates the preceding condition. These basic checks and nested branch selection are implemented in `tools/if_conditions.py` and `tools/headless_runtime.py`.
 
-The same native method also calls `Unit.isAttribute:value:withInterpreter:` for `$attr(...)` qualifiers. The data model does not yet reconstruct the effective values needed by `hpisbelow` (`hp` and computed `maxHP`), `side` (faction resolution), or `levelisabove` (native object relationship and level getter), so these attribute-qualified conditions remain unsupported and fail closed. Wildcard matching for `#when` is implemented separately by the native `Noun.matchesUnit:` path described above.
+The native `Unit.isAttribute:value:withInterpreter:` paths for the three observed attribute names are reconstructed in `tools/if_conditions.py` and are evaluated only after the referenced Unit has passed the native live-Unit predicate. The 57-file corpus has four `side=ally` qualifiers, 18 `hpisbelow` qualifiers, and two `levelisabove` qualifiers:
+
+- Unit `hpisbelow=N`: strict percentage comparison `currentHP * 100 < N * maxHP`; equality is false. The 18 thresholds are 50 (12), 90 (2), 45 (2), and 60 (2).
+- Unit `levelisabove=N`: strict mounted-Pilot level comparison `Pilot.level > N`; the two observed thresholds are 60.
+- Unit `side=ally`: compare the Pilot faction using the predicate's native mapping. The predicate branch maps ally to 0, enemy to -1, and other values to 1; this differs from the `#set side` setter's enemy value of 1. The corpus uses only `side=ally`.
+- Pilot `side=ally` uses the separate `GameStage.pilotIsAlly:` roster-membership path; it is not substituted with a general faction read.
+
+A single `hpinsbelow=90` typo occurs in the corpus. No matching native predicate token/branch was identified, so it remains unsupported and is not aliased to `hpisbelow`. Unsupported attribute names fail closed. Wildcard matching for `#when` remains a separate native `Noun.matchesUnit:` path and is not reused by ordinary `#if $unit(...)` presence checks.
 
 ## Runtime state schema recovered from metadata
 
