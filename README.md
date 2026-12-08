@@ -4,7 +4,7 @@ This repository is for reconstructing a portable runtime for **The War of Eustra
 
 This is not a source-level recompilation. The supplied archive contains a 32-bit ARMv7 Mach-O iOS executable and structured game data, but no original Objective-C source tree or Xcode project. The work therefore combines binary analysis, reproducible data tools, and a new platform-neutral runtime.
 
-**Cross-chat handoff:** before continuing work in a new chat, read [the current project status](docs/PROJECT_STATUS.md) and [the reconstruction roadmap](docs/ROADMAP.md). Every resumed session must report the overall port-completion percentage and the per-stage breakdown using the fixed weighting and criteria recorded there. Do not equate the number of completed checklist items with the percentage of the whole port.
+**Cross-chat handoff:** before continuing work in a new chat, read [the current project status](docs/PROJECT_STATUS.md) and [the reconstruction roadmap](docs/ROADMAP.md). Every resumed session must report both the overall port-completion percentage and the separate documentation-coverage percentage, with their per-stage breakdowns and fixed weighting recorded there. Do not equate the number of completed checklist items with the percentage of the whole port.
 
 ## Verified source material
 
