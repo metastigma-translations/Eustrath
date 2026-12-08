@@ -30,7 +30,7 @@ def minimal_nib() -> bytes:
         varint(2) + bytes((10,)) + struct.pack("<i", 0),
     ))
     classes = b"".join(
-        varint(len(name) + 1) + varint(0) + name + b"\\0"
+        varint(len(name) + 1) + varint(0) + name + bytes((0,))
         for name in (b"UIImageNibPlaceholder", b"NSString", b"UIImageView")
     )
     obj_off = 50
