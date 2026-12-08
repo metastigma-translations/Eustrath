@@ -2727,3 +2727,68 @@ Unit(Battle).calculationWithWeapon:againstUnit:counterWeapon:
 0x28cf8–0x29078; aiUsePsychicsOnCounterAgainstUnit:opponentWeapon:withWeapon:
 0x27864–0x278bc; aiUseEludeAndFortifyAgainstUnit:opponentWeapon:
 0x280e4–0x28440.
+
+
+## 2026-12-08 — Battle.showBattleScene consumes Battle.counterWeapon in the main attack calculation
+
+The Battle object has its own stored combat inputs, separate from the
+BattleSetupController's allyWeapon/enemyWeapon caches and separate from the
+GameStage ivars:
+
+| Battle ivar | Offset |
+|---|---:|
+| attackUnit | +4 |
+| attackWeapon | +8 |
+| opponentUnit | +12 |
+| counterWeapon | +16 |
+| attackResult | +20 |
+| counterResult | +68 |
+| isEvent | +116 |
+
+Battle.initWithUnit:weapon:againstUnit:counterWeapon: (Thumb
+0x277cc–0x27814) stores the four supplied combat inputs in those ivars.
+The getter methods attackUnit, attackWeapon, opponentUnit and counterWeapon
+read those same offsets; attackResult and counterResult return their
+respective 48-byte result structures.
+
+Battle.showBattleScene (Thumb 0x28988–0x28aa2) builds the primary attack
+calculation from the Battle object's stored fields. The first calculation
+uses attackUnit as receiver, attackWeapon as the weapon argument,
+opponentUnit as target and Battle.counterWeapon as the counterWeapon
+argument; its returned calculation struct is copied into Battle.attackResult.
+This is the actual Battle path into
+Unit(Battle).calculationWithWeapon:againstUnit:counterWeapon:, not merely
+the status-panel forecast.
+
+After producing the primary attack result, showBattleScene checks isEvent
+and the stored counterWeapon. For the ordinary non-event path it only builds
+the opponent's separate counterattack result when counterWeapon is
+nonnegative. A negative value (-1, -2 or -3) does not enter that separate
+counterattack branch. Thus, conditional on a -2/-3 value actually reaching
+Battle.initWithUnit:weapon:againstUnit:counterWeapon:, the primary attack
+calculation applies the distinct sentinel formula (-2: half accuracy and
+5/4 damage/critical damage; -3: double accuracy and half damage/critical
+damage), and the opponent counterattack is skipped.
+
+This completes the consumer side of the mode semantics. It does not yet
+prove that pressing the BattleSetup Evade/Defend buttons commits the local
+sentinel to the Battle object's counterWeapon input. The already traced
+command handlers update BattleSetup status-panel/controller state; the
+GameStage.enterBattle handoff constructs Battle from the current GameStage
+activeWeapon/opponentWeapon fields. The separate setter/direct-ivar audit
+and target-change trace show that those GameStage fields can remain ordinary
+weapon indices while the local panel cache retains -2/-3. Therefore keep
+these statements distinct:
+- the Battle calculation and animation path supports -2/-3 if they are
+  passed into Battle.counterWeapon;
+- the status forecast does pass the opposing panel sentinel to the same
+  calculation parameter;
+- the standard BattleSetup button-to-GameStage/Battle commit remains an
+  unresolved edge, not a confirmed live combat effect.
+
+Evidence: retained ARMv7 Mach-O SHA-256
+495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
+Thumb ranges: Battle.initWithUnit:weapon:againstUnit:counterWeapon:
+0x277cc–0x27814; Battle.showBattleScene 0x28988–0x28aa2;
+Unit(Battle).calculationWithWeapon:againstUnit:counterWeapon:
+0x28cf8–0x29078; GameStage.enterBattle 0x18070–0x18148.
