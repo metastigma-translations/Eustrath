@@ -4283,3 +4283,39 @@ Evidence: GameStage.runNonPlayerTurn nil-opponent gate 0x1deae–0x1deb2;
 selector LDR 0x1deb8 and objc_msgSend 0x1debe;
 activeWeapon store 0x1deca; Unit(Battle).aiUseFullForce
 0x293c0–0x2944a; Pilot.activatePP: selector ref 0x79fa4.
+
+
+### PP5 Full Force committed activation uses the ordinary Will accumulator
+
+Unit(Battle).aiUseFullForce only attempts the PP when Pilot.canUsePP:5
+returns true. On a successful modulo-10 roll it calls Pilot.activatePP:5.
+This is the committed activation path, not Pilot.tempActPP:.
+
+Pilot.activatePP: (Thumb 0xbe04–0xbec0) routes ordinary PP indices through
+its normal flag/cost branch. For PP5, the native sequence:
+1. Calls the Pilot's PP eligibility/level path with index 5.
+2. Sets the corresponding active-PP byte.
+3. Calls AbilityManager.abilityCost: with index 5.
+4. Negates the returned cost and sends it to
+   Pilot.accumulateWillPowerChange:.
+
+The accumulated normal PP5 cost therefore enters the same WillPowerChange
+accumulator later handled by the ordinary turn Will flush. This differs
+from PP9/PP10/PP12, whose accepted candidates remain temporary flags set by
+tempActPP: and whose separate AbilityManager cost loop is
+Pilot.consumeTempActPPsCost. The normal finishTurn route does call the
+ordinary WillPowerChange flush; it does not thereby establish execution of
+the separate temporary-PP cost loop.
+
+For clarity, the NPC selected-opponent PP flow has two different kinds of
+committed PP state:
+- PP5 Full Force: ordinary activatePP: path and ordinary Will accumulator.
+- Accepted PP9/PP10/PP12: temporary selection flags retained by the
+  probe/strict-improvement helper; separate temporary-cost settlement
+  caller remains unresolved after ordinary Battle completion.
+
+Evidence: Unit(Battle).aiUseFullForce 0x293c0–0x2944a;
+Pilot.activatePP: 0xbe04–0xbec0; AbilityManager.abilityCost:
+selector reference 0x79??? (resolved in the method literal pool);
+Pilot.accumulateWillPowerChange: call in activatePP: at 0xbeb4;
+GameStage.finishTurn 0x1da60–0x1dbb0.
