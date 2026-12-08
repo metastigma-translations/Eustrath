@@ -1473,3 +1473,78 @@ For the normal OpenMap controller, the final callback sequence means the new mul
 There is a related branch: if cancellation occurs while the saved count is already 2, `touchesCancelled:` does not issue either controller callback and still does not reset state. A subsequent one-touch began callback reinitializes tracking; a multi-touch began callback leaves any previously true `inDrag` untouched. In contrast, a normal ended callback always reaches `resetTracking` at Thumb `0x16000`.
 
 Evidence: `touchesCancelled:` `0x15dc8–0x15e00`; `resetTracking` `0x15d70–0x15d7e`; `startTrackingSingleTouch:` `0x161f8–0x1623a`; active-drag gate and delta path in `touchesMoved:` `0x1613a–0x161b6`; drag-first branch and reset in `touchesEnded:` `0x15f38–0x16010`.
+
+
+## Exact edge-selection math for normalizeViewWithMargin: and snapToGrid — 2026-12-08
+
+The complete Thumb bodies at `0x31478–0x316dc` and `0x3114c–0x311de` were re-read with the literal pools and Objective-C selector references resolved. This section records the actual rectangle and delta operations, not a generic interpretation of the method names.
+
+### `normalizeViewWithMargin:(mx,my)`: expanded field frame versus touch viewport
+
+The two rectangles are:
+
+- `F = fieldView.frame`, read from the FieldMapScreen `fieldView` ivar (+156) using selector `frame`.
+- `T = touchView.bounds`, read from the `touchView` ivar (+152) using selector `bounds`.
+- `E = CGRectInset(F, -mx, -my)`. The negative inset expands the **field frame**, not the touch bounds:
+  - `E.minX = F.minX - mx`
+  - `E.maxX = F.maxX + mx`
+  - `E.minY = F.minY - my`
+  - `E.maxY = F.maxY + my`
+  - `E.width = F.width + 2*mx`, `E.height = F.height + 2*my`.
+
+This resolves the CGRectInset source/target explicitly: the input pointer in `r6` is the `fieldView.frame` result at stack offset `sp+0x0c`; the touch bounds are retained separately at `sp+0x2c`. The output rectangle at `sp+0x1c` is the expanded field frame E.
+
+For each axis independently, the code compares E's min/max edges with T's min/max edges. It does **not** clamp the map center to a fixed numeric interval. It selects a translation by comparing the two intervals and, for partially overlapping / offset intervals, comparing their extents.
+
+Horizontal branch result (the same decision tree is applied vertically using y edges and heights):
+
+| Relative interval position | Extent test | `dx` sent to `moveViewBy:` |
+|---|---|---|
+| `E.maxX < T.maxX` and `E.minX >= T.minX` (E is inside T) | — | 0 |
+| `E.maxX >= T.maxX` and `E.minX <= T.minX` (E covers T) | — | 0 |
+| E lies to the left: `E.minX < T.minX` and `E.maxX < T.maxX` | `E.width < T.width` | `T.minX - E.minX` |
+| E lies to the left | `E.width >= T.width` | `T.maxX - E.maxX` |
+| E lies to the right: `E.minX > T.minX` and `E.maxX > T.maxX` | `E.width < T.width` | `T.maxX - E.maxX` |
+| E lies to the right | `E.width >= T.width` | `T.minX - E.minX` |
+
+The edge differences above come from two separate instruction paths:
+- `0x3152c–0x31548` loads T.maxX and E.maxX and forms `T.maxX - E.maxX`.
+- `0x315a0–0x315b4` loads T.minX and E.minX; the branch rejoins at `0x31540`, where the retained values form `T.minX - E.minX`.
+
+The y-axis repeats the same selection using `E.minY/maxY`, `T.minY/maxY` and `E.height/T.height`:
+- `0x31610–0x3162c` forms `T.maxY - E.maxY`.
+- `0x31684–0x3169e` forms `T.minY - E.minY`.
+
+When E already contains T or E is already contained by T, that axis receives zero correction. The width/height comparison is only used in the two offset/one-sided cases to choose which pair of edges to align. Once both axis results are ready, the method checks whether either delta is nonzero; only then does it send one `moveViewBy:` call with the CGPoint `(dx,dy)` (Thumb `0x3169a–0x316c8`). Thus a correction on one axis does not force a correction on the other.
+
+For the OpenMap call site, the supplied margin is `(144,144)`. Consequently the rectangle used for the comparisons is the field-view frame expanded by 144 points on each side, while the comparison viewport remains `touchView.bounds`. This is the exact role of the margin; it is not an inset of the viewport.
+
+### `snapToGrid`: actual modulo vector, including its axis asymmetry
+
+`snapToGrid` reads `fieldView.frame` (ivar +156, selector `frame`) and calls `fmodf` twice with the exact floating-point interval **24.0** (literal `0x42400000`). The values are based on the frame's maximum edges, not its center and not the current touch point:
+
+```text
+rx = fmodf(frame.maxX + 24.0, 24.0)
+ry = fmodf(frame.maxY + 24.0, 24.0)
+
+dx = rx
+dy = 24.0 - ry
+```
+
+The method then sends `moveViewBy:(dx,dy)` directly (selector reference for `moveViewBy:` at `0x7a850`, call at Thumb `0x311ca`). `moveViewBy:` adds that CGPoint to the current `fieldView.center` and routes the resulting center through `setFieldCenter:`; snapToGrid does not directly assign a new center or call `setFieldCenter:` itself.
+
+This is not a conventional nearest-grid rounding formula. The horizontal component is the signed `fmodf` remainder; the vertical component is its 24-point complement. In particular:
+- for `frame.maxX = 100`, `dx = fmodf(124,24) = 4`;
+- for `frame.maxY = 100`, `dy = 24 - fmodf(124,24) = 20`;
+- when `frame.maxY + 24` is an exact multiple of 24, `dy` is **24**, not zero;
+- because this is C `fmodf`, negative dividends retain a negative remainder; the code does not convert it to a nonnegative mathematical modulo.
+
+The asymmetry is present in the actual register flow: the first remainder is saved to a core register and passed as CGPoint.x; the second remainder is subtracted from the 24.0 lane and that result is passed as CGPoint.y. No rounding-to-nearest instruction or symmetric x/y remainder normalization appears in this method. The method name alone should therefore not be used to replace these formulas with a more conventional snap implementation.
+
+### Exact OpenMap drag-end sequence
+
+The original controller order remains:
+
+`OpenMapUiController.dragEnded` → `normalizeViewWithMargin:(144,144)` → conditional `moveViewBy:(dx,dy)` from the rectangle-edge branch → `snapToGrid` → `moveViewBy:(rx,24-ry)` → `fieldView.center + delta` → `setFieldCenter:` propagation to touchView subviews.
+
+The normalization vector and snap vector are independent sequential translations. The second uses the field frame after any normalization correction; it is not calculated from the original pre-normalized frame. No physical-device trace is claimed.
