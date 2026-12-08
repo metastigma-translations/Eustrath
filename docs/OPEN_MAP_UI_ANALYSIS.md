@@ -1046,6 +1046,80 @@ The four divided components are viewport origin x/y and viewport width/height. T
 
 This closes the original implementation's coordinate conversions across the touch view, field view and effect overlay without conflating the logical map-bound check with what is currently visible.
 
+## Caller audit — which original paths actually use the visibility and centering helpers
+
+The preceding methods are not isolated geometry utilities. A selector-reference scan of the original ARMv7 text found direct callsites in map movement, battle presentation, dialogue, SystemPanel, minimap drawing and both map-controller families. This section records the concrete callers and keeps their context separate.
+
+### Map-level forwarding and movement callers
+
+| Caller | Thumb callsite | Helper called | Context |
+|---|---:|---|---|
+| `Map.setFocusOnCell:` | `0x8434–0x8464` | `FieldMapScreen.setFocusOnCell:`, then `makeCellVisible:` | Writes the screen-owned focus point and then ensures the corresponding cell is in the viewport. |
+| `Map.makeCellVisible:` | `0x847c–0x848a` | `FieldMapScreen.makeCellVisible:` | Thin forwarding wrapper through Map's FieldMapScreen reference. |
+| `Map.centralizeCell:` | `0x8498–0x84a6` | `FieldMapScreen.centralizeCell:` | Thin forwarding wrapper for direct recentering. |
+| `Map.moveUnit:toCell:` | `0x91ac–0x91f4` | `FieldMapScreen.makeUnitVisible:` | Makes the moving Unit visible through its current cell before the movement-route processing continues. |
+| `Map.moveUnitBackToStartPosition:` | `0x92c8–0x931a` | `FieldMapScreen.makeUnitVisible:` | The rollback path also makes the Unit visible before reversing the movement route. |
+
+The two Map wrappers preserve a useful distinction: callers can ask Map to make a cell visible or centralize it without directly holding the FieldMapScreen reference. The Map-level `setFocusOnCell:` additionally combines the logical focus write with a make-visible request.
+
+### Battle and Unit presentation
+
+- `GameStage.showAttackPanelForAIAttack` (Thumb method body `0x177d8`) builds an NSArray from the GameStage `activeUnit` ivar (+0x70) and `opponentUnit` ivar (+0x78), then sends it to `FieldMapScreen.makeUnitsVisible:` at callsite **0x1781e**. It follows that with the AI attack-panel / psychic setup calls. This is the direct group-visibility use: both battle participants are brought into one shared viewport request before the attack panel path proceeds.
+- `FieldMapScreen.showUnit:animated:` (Thumb body `0x2f338`) conditionally calls `makeUnitVisible:` at **0x2f348** when its signed animated argument is nonzero. It then sends `showUnit:animated:` to the effect-view collaborator. The make-visible call is conditional; the effect-view show request is separate.
+- `FieldMapScreen.animateUnit:toCell:duration:` (Thumb method containing callsite **0x30f1e**) calls `makeCellVisible:` for the supplied destination cell before the later animation steps. This makes the destination cell's viewport availability part of the movement animation path.
+- `MapUiController.useAbility:` (Thumb body `0x453c0`) calls `FieldMapScreen.makeUnitVisible:` at **0x453ec** for the active Unit before the subsequent status / PP activation calls. This is the shared base callback used by non-PP11 ability-panel selection; OpenMap's special PP11 interception remains separate as documented above.
+- `FieldMapScreen.showFieldExplosion:` (Thumb body `0x2ef80`) calls `centralizeCell:` at **0x2ef8e** for the supplied cell before dispatching the associated effect-view action. The effect sequence is distinct from the ordinary make-visible scroll path.
+- `FieldMapScreen.centralizeFocusCell` (Thumb body `0x2f38c`) reads the stored focus-cell CGPoint and forwards it to `centralizeCell:` at **0x2f39c**.
+
+### SystemPanel focus selection
+
+`SystemPanel.setFocusOnUnit:` (Thumb body `0x2b838`) gets the selected Unit's `cellPosition`, plays sound **0x22**, closes the SystemPanel, then sends the same cell point to the owning FieldMapScreen in this order:
+
+1. `makeCellVisible:` at **0x2b886**.
+2. `setFocusOnCell:` at **0x2b898**.
+
+This is the SystemPanel Unit-list jump-to-map path. It first scrolls the cell into the viewport, then updates the map focus/overlay. It does not call `centralizeCell:`.
+
+### Dialogue anchoring: well-visible, focus, then screen position
+
+`ChatPanel.talkByCharacter:face:position:side:content:onScreen:` (Thumb body `0x210e0`) uses the supplied character position as a map cell when the on-screen branch has a live FieldMapScreen:
+
+1. Calls `FieldMapScreen.makeCellWellVisible:` at **0x2168e**.
+2. Calls `FieldMapScreen.setFocusOnCell:` at **0x216a0**.
+3. Issues the native `_DLWaitTime` delay.
+4. Calls `FieldMapScreen.screenPositionOfCell:` at **0x216ce** to obtain a touch-view screen coordinate for the dialogue layout.
+
+This is the direct caller for the more generous `makeCellWellVisible:` target rectangle. The callsite confirms why its separate 528×576 target geometry exists in the dialogue path; it is not the standard UnitMenu scroll path and it does not use `isWellVisibleCell:` as a predicate.
+
+### Minimap rendering: visibleCells is a viewport input
+
+`MiniMapView.drawRect:` (Thumb body `0x2dadc`) calls `FieldMapScreen.visibleCells` at **0x2dcf0** while preparing its draw geometry. The returned integer viewport rectangle is consumed by the minimap drawing calculations; it is not a request to scroll the main FieldMapScreen and not a logical Map unit list. This is the concrete rendering consumer of the earlier `visibleCells` conversion.
+
+### Controller-specific focus behavior
+
+The two controller implementations apply different viewport policies after changing focus:
+
+- `FocusedMapUiController.setFocusOnCell:` (Thumb body `0x46360`) first calls the superclass implementation, then checks `inUserTurn` at **0x46386**. If YES, it calls `FieldMapScreen.centralizeCell:` at **0x463ac**; if NO, it calls `FieldMapScreen.makeCellVisible:` at the same join point. Thus the user-turn branch directly recenters the selected cell, while the other branch only requests enough scrolling to reveal it.
+- `FocusedMapUiController.dragByCell:` calls `centralizeCell:` at **0x47830**, then updates `MapEffectView.setFocusCell:` with the clamped focus coordinate. Its drag-end centering path is separately documented above.
+- `OpenMapUiController.setFocusOnCell:` (Thumb body `0x48624`) first invokes the superclass setter, then unconditionally calls `FieldMapScreen.makeCellVisible:` at **0x48654**. It does not use the FocusedMap inUserTurn / centralize branch.
+
+The FocusedMap method callsites are confirmed in the original executable, but this does not establish that the normal FieldMapScreen constructor instantiates FocusedMapUiController. Its construction/ownership path remains unresolved, as recorded in the controller-construction section above.
+
+### Practical callsite map
+
+| Helper | Direct callers identified in this audit |
+|---|---|
+| `visibleCells` | MiniMapView.drawRect: |
+| `makeUnitsVisible:` | GameStage.showAttackPanelForAIAttack |
+| `makeUnitVisible:` | Map.moveUnit:toCell:, Map.moveUnitBackToStartPosition:, FieldMapScreen.showUnit:animated:, MapUiController.useAbility: |
+| `makeCellWellVisible:` | ChatPanel.talkByCharacter:face:position:side:content:onScreen: |
+| `makeCellVisible:` | Map.setFocusOnCell:, Map wrapper, movement animation, SystemPanel.setFocusOnUnit:, OpenMapUiController.setFocusOnCell:, FocusedMapUiController non-user-turn focus branch |
+| `centralizeCell:` | Map wrapper, FieldMapScreen.showFieldExplosion:, FieldMapScreen.centralizeFocusCell, FocusedMapUiController user-turn focus branch and dragByCell: |
+| `screenPositionOfCell:` | ChatPanel.talkByCharacter:face:position:side:content:onScreen: |
+| `cellOfScreenPosition:` | MapTouchView.touchesEnded:withEvent: (tap path), FocusedMapUiController.dragEnded (center-cell re-evaluation) |
+
+The listed direct callsites are established from the original ARMv7 instruction bodies and selector references. They are evidence of concrete native callers, not a claim that the table exhausts every indirect Objective-C dispatch that could occur at runtime.
+
 ## Important boundaries / still not claimed
 
 - This analysis reconstructs tap routing, eligibility gates, and target-selection transitions from the original ARMv7 code.
