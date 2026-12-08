@@ -1941,3 +1941,24 @@ and clears both mode button highlights. The stale-write case previously
 described for type0 is not a visible Evade/Defend interaction because
 type0 hides those buttons. Exact ranges are in docs/OPEN_MAP_UI_ANALYSIS.md.
 No runtime implementation or progress increase.
+
+
+
+## 2026-12-08 — counter-psychic preparation differs across attackerType modes
+
+BattleSetupController.updateAiPsychic reads attackerType first and returns
+0.0 immediately for any nonzero value. It only clears enemyUnit Pilot
+temporary PP and runs the Veto / Elude-Fortify / Aim-Strengthen counter-PP
+selection for attackerType 0. commandEngage uses the returned float as
+the engageBattle delay; when type 1 or 2 is active, this preparation method
+does no PP work and returns zero delay.
+
+The other modes are prepared earlier by GameStage.showAttackPanelForAIAttack,
+called during runNonPlayerTurn. It checks activeUnit.pilot.isPlayerControlled:
+YES opens type 1 without the AI psychics selector; NO first calls
+activeUnit.aiUsePsychicsAgainst:opponentWeapon:withWeapon: and then opens
+type 2. Thus type-2 AI temporary PP is selected before its panel is shown,
+while type 1 exposes the interactive response panel. maybeNotifyAbility is
+a separate notification/interaction gate based on battlePPActive, not the
+PP-selection producer. Full Thumb ranges are in docs/OPEN_MAP_UI_ANALYSIS.md.
+No runtime implementation or progress increase.
