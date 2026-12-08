@@ -2452,3 +2452,40 @@ toggleCombatAbility: 0x4badc–0x4bb6a; baButtonPressed:
 0x4bc0c–0x4bc9a; updateBattleAbilityButtons 0x4b920–0x4ba32;
 Pilot.canUseComabatAbility: 0xbf88–0xbfb4; Pilot.canUsePP:
 0xbf00–0xbf3e; Pilot.tempActPP: 0xcd10–0xcd52.
+
+
+## 2026-12-08 — five BattleUnitStatus buttons mapped to PP indices and NIB action
+
+The original BattleUnitStatusL.nib and BattleUnitStatusR.nib both contain
+the five ability-button outlets and the NIB event action
+toggleCombatAbility:. The NIB action name is distinct from the separate
+baButtonPressed: method present in the Mach-O; the latter has a duplicate
+toggle implementation but is not the event action string in these two NIBs.
+
+BattleUnitStatusPanel.viewDidLoad builds the battleAbilityButtons NSArray
+with initWithObjects: in this exact order, reconstructed from the arguments
+loaded from the five IBOutlet ivars:
+
+| Array index / Pilot PP index | UIButton outlet | Ability |
+|---:|---|---|
+| 0 | baAimButton | Aim (PP0) |
+| 1 | baEludeButton | Elude (PP1) |
+| 2 | baStrengthenButton | Strengthen (PP2) |
+| 3 | baFortifyButton | Fortify (PP3) |
+| 4 | baCounterAbilityButton | Counter Ability / Veto (PP4) |
+
+The order is not guessed from visual placement: viewDidLoad passes those five
+outlet objects in that order to initWithObjects:, and toggleCombatAbility:
+uses indexOfObject: on that exact array before sending the resulting index
+to Pilot.activePPLevel:, cancelTempActPP: or tempActPP:.
+
+The five buttons therefore map directly and consecutively to PP0–PP4.
+PP7 and PP11 are not represented in this array and remain outside the
+temporary battle-ability toggle path.
+
+NIB cross-check: BattleUnitStatusL.nib and BattleUnitStatusR.nib both expose
+baAimButton, baEludeButton, baStrengthenButton, baFortifyButton and
+baCounterAbilityButton; both contain UIRuntimeEventConnection and the
+toggleCombatAbility: action string. Thumb evidence for array creation:
+viewDidLoad 0x4bf34–0x4c05c; NIB action string is present in both original
+status-panel NIB archives.
