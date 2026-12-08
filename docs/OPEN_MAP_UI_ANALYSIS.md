@@ -3319,3 +3319,69 @@ Thumb ranges: commandEngage 0x50f6c–0x50fb4; updateAiPsychic
 0x510c8–0x51178; GameStage.showAttackPanelForAIAttack
 0x177d8–0x1788a; GameStage.runNonPlayerTurn call 0x1df86;
 maybeNotifyAbility 0x5189c–0x51972.
+
+
+
+## 2026-12-08 — panelsDidAppear / maybeNotifyAbility is a post-animation PP notification gate
+
+Both BattleSetup presentation families have a panelsDidAppear callback:
+- OpenBattleSetupController.panelsDidAppear (Thumb 0x4a680–0x4a6a0);
+- BattleSetupController.panelsDidAppear (Thumb 0x512d0–0x512f0).
+
+Each sends maybeNotifyAbility to the setup controller. The OpenBattleSetup
+callback is reached after its panel opening animation; the base callback is
+also used after the base panel/target refresh path. This is a notification
+and interaction gate, distinct from the PP-selection producer and distinct
+from commandEngage.
+
+BattleSetupController.maybeNotifyAbility (Thumb 0x5189c–0x51972) branches
+by attackerType:
+
+### Type 1
+- Reads enemyUnit (+40), then enemyUnit.pilot, then pilot.battlePPActive.
+- If false, returns without changing interaction.
+- If true, calls disableUserInteraction, sends
+  enemyUnit.pilot.notifyBattleAbilityUsed, then calls enableUserInteraction.
+
+The type-1 branch therefore checks and animates/notifies the enemyUnit
+Pilot only. It does not choose a new PP, change its temporary selection,
+or schedule engageBattle.
+
+### Type 2
+- Checks allyUnit (+36).pilot.battlePPActive.
+- If that is false, checks enemyUnit (+40).pilot.battlePPActive.
+- If both are false, returns.
+- If either is true, disables user interaction, calls
+  notifyBattleAbilityUsed on allyUnit.pilot and enemyUnit.pilot, then
+  re-enables user interaction.
+
+It notifies both Pilots once either side has a currently active battle PP;
+the check is a gate, not a second selection pass. Type 2's AI temporary PP
+selection was already issued by GameStage.showAttackPanelForAIAttack before
+the type-2 setup panel is opened.
+
+### Type 0
+The method has no type-0 branch and returns immediately. Ordinary player
+AttackSetup does not use this animation-notification path.
+
+### Trigger points and boundary
+
+The two panelsDidAppear wrappers are the direct call sites for
+maybeNotifyAbility found in the selector scan:
+- OpenBattleSetupController.panelsDidAppear → maybeNotifyAbility;
+- BattleSetupController.panelsDidAppear → maybeNotifyAbility.
+
+The notification routine is therefore associated with panel appearance/
+refresh completion (including the target-change refresh that reaches the
+base panelsDidAppear callback), not the user's Engage action itself.
+It does not set GameStage weapon fields, cancel temporary PP, calculate
+Battle results or call maybeDoBattle.
+
+Pilot.notifyBattleAbilityUsed (Thumb 0xcd64–0xcda2) scans its five standard
+battle-ability indices 0–4 and, when an activePPLevel is found, plays the
+battle-ability notification sound 0x27 and performs the native wait. The
+five-button mapping to PP0–PP4 is documented above.
+
+Evidence: maybeNotifyAbility 0x5189c–0x51972; OpenBattleSetupController
+panelsDidAppear 0x4a680–0x4a6a0; BattleSetupController panelsDidAppear
+0x512d0–0x512f0; Pilot.notifyBattleAbilityUsed 0xcd64–0xcda2.
