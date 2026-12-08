@@ -1277,7 +1277,38 @@ This checkpoint records the callback-state facts established so far. It distingu
 
 **Correction to the earlier note:** saying that every subsequent `touchesBegan:` resets `inDrag` was too broad. It overwrites `numTouches`, but only a callback with exactly one touch reaches `startTrackingSingleTouch:` and clears `inDrag`. A callback with a different set count does not take that reset path.
 
-The exact `touchesMoved:` count-update ordering and full sequences across pointer addition/removal/cancellation remain open in this checkpoint. They must be recorded only after the remaining branches and register/ivar dataflow are closed. No inferred UIKit lifecycle guarantee is substituted for the native implementation.
+### Exact `touchesMoved:` state machine (Thumb `0x16044`)
+
+The disassembly gives two separate paths, selected first by the current `inDrag` byte:
+
+1. **Before drag (`inDrag == NO`, entry `0x1605e–0x16138`):**
+   - Calls `[touches count]` and keeps that callback-set cardinality in r6 (`0x16064–0x1607c`).
+   - Reads the saved `numTouches` at +56.
+   - If the saved value is zero and the current set count is exactly one, it calls `anyObject` and `startTrackingSingleTouch:`, then writes the count into `numTouches` (`0x1607e–0x160a0`).
+   - Otherwise it compares the new callback-set count with the saved value and stores it only when the new value is greater (`0x160a2–0x160a8`). Thus this path raises the saved count monotonically; it never lowers it.
+   - It then proceeds only if the saved value is exactly one (`0x160aa–0x160ac`). It gets `anyObject`, converts its location, measures displacement from `touchOrigin`, and compares squared distance with the 144.0 threshold. On crossing, it stores the callback count into `inDrag` (which is one on this branch), then sends the initial full displacement through `dragBy:` (`0x16106–0x16126`).
+
+2. **During drag (`inDrag != NO`, entry `0x1613a–0x161a6`):**
+   - Does **not** call `[touches count]` and does not update `numTouches`.
+   - Reads the previously saved `numTouches` and proceeds only when it is exactly one (`0x1613a–0x16142`).
+   - Uses `anyObject`, obtains `locationInView:`, computes the delta from `lastPosition`, and dispatches `dragBy:`.
+   - It then checks the cached `relativeDrag` byte; only when that byte is true does it replace `lastPosition` with the current point (`0x161a0–0x161b2`). This confirms the setter-cached relative-drag policy controls the baseline update.
+
+### Important UIKit semantic correction: this is callback-set cardinality, not an all-fingers count
+
+The native method sends `count` to the `touches` argument. UIKit documents that this argument is the set of touches in the relevant phase (began/moved/ended), while `UIEvent.allTouches` is a separate API for all touches associated with the event. Therefore `numTouches` is derived from the current callback's phase-specific set; this code does not establish that it equals the number of fingers currently down.
+
+Consequences that are directly supported by the code:
+
+- During the non-drag path, the stored value is only raised when a callback set has a larger count; a smaller callback set cannot reduce it.
+- During an already active drag, the current `touchesMoved:` set cardinality is not consulted at all. The handler gates on the previously saved value.
+- `touchesEnded:` and `touchesCancelled:` likewise use the saved value and do not call `count` on their callback set.
+
+The exact runtime behavior of adding a second finger separately depends on whether this particular UIView is configured to receive multiple touches. That property has not yet been confirmed from the FieldMapScreen NIB/initialization path, so no unconditional claim is made here about whether a second finger reaches these methods. If a separate one-touch began callback is delivered, `touchesBegan:` will take its exactly-one path and call `startTrackingSingleTouch:`, which overwrites the origin and clears `inDrag`; this is a conditional consequence of the observed code, not yet a claim about normal device delivery.
+
+Apple UIKit reference: [UIResponder.touchesBegan:withEvent:](https://developer.apple.com/documentation/uikit/uiresponder/touchesbegan:withEvent:) and the related `touchesMoved:withEvent:` callback describe phase-specific touch sets; [UIEvent.allTouches](https://developer.apple.com/documentation/uikit/uievent/alltouches) is a separate way to access all touches associated with an event.
+
+
 
 
 ## Important boundaries / still not claimed
