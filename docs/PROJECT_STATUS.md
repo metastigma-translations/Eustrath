@@ -1506,3 +1506,20 @@ pre-battle PP selection, but are not proven Battle constructor weapon
 arguments. Their broader tactical meaning remains open and no defect is
 claimed. Full cross-reference evidence is in docs/OPEN_MAP_UI_ANALYSIS.md.
 No runtime change or weighted-progress increase.
+
+
+## 2026-12-08 — BattleSetup sentinel modes also suppress ordinary attack forecast
+
+The two status panels refresh through updateDisplayWithEnemyUnit:enemyWeapon::
+Will cost, attack expectation, then battle-ability buttons. With Evade (-2)
+or Defend (-3), showExpecatationAgainst:weapon: takes its negative-weapon
+branch, sends accuracy -1 / damage adjustment 0 to the display updater,
+stops and hides the ordinary expectation animation. A normal nonnegative
+weapon instead calculates the attack expectation, including the PP2/PP3
+effective-ability damage modifier and target elemental adjustment. The
+five battle-ability buttons are then refreshed from Pilot PP levels,
+availability and active selections; since Evade/Defend first cancel indices
+0–4, the selected temporary-PP state is cleared in their display. This is a
+panel/forecast effect, not evidence that the sentinel is passed to the Battle
+constructor. Full original Thumb ranges are in docs/OPEN_MAP_UI_ANALYSIS.md.
+No runtime implementation or progress increase.
