@@ -721,6 +721,69 @@ This proves the earlier state-handler tap analysis is downstream of a concrete s
 
 Unlike `touchesEnded:`, the cancel method does not call `resetTracking` in its body. The next `touchesBegan:` overwrites the touch-count field and a new `startTrackingSingleTouch:` resets `inDrag`; keep this distinction rather than adding an unobserved reset call.
 
+## Drag threshold, coordinate scaling, and controller-specific panning
+
+The MapTouchView drag recognizer and both concrete controller implementations show that OpenMap panning and FocusedMap focus movement are intentionally different operations.
+
+### Exact drag threshold
+
+In `MapTouchView.touchesMoved:withEvent:` (Thumb `0x16044`), when no drag is active and exactly one touch is being tracked, the method computes the squared Euclidean distance between the current touch point and `touchOrigin`:
+
+`distanceSquared = dx * dx + dy * dy`
+
+It compares that value with the float constant **144.0** at VA `0x161c8` (`0x43100000`). Values below the threshold return without starting a drag; a value equal to or above it sets `inDrag` and sends the first `dragBy:` callback with the complete displacement from `touchOrigin`.
+
+Therefore the drag threshold is a radius of **12 screen points** (`sqrt(144)`), not a 144-point movement and not a per-axis threshold.
+
+After a drag is active, each move still requires exactly one tracked touch. It sends the delta from `lastPosition`; whether that baseline advances depends on the cached `relativeDrag` flag:
+
+- When `relativeDrag == YES`, the current point is written back to `lastPosition` after each callback. Subsequent callbacks carry incremental movement since the preceding event.
+- When `relativeDrag == NO`, `lastPosition` remains the original tracking point. Each callback carries the total displacement from the start of the drag.
+
+The first callback that crosses the threshold is always based on the original touch origin. This means the initial motion is not discarded when the threshold is crossed.
+
+### Map coordinate conversion uses 48-point cells
+
+`FieldMapScreen.cellOfScreenPosition:` (Thumb `0x306a4`) first converts the supplied point from the touch view's coordinate system into the `fieldView` coordinate system using `convertPoint:fromView:`. The controller then delegates to `+[FieldMapScreen cellOfMapPosition:]` (Thumb `0x31abc`).
+
+The class method truncates each float coordinate to a signed integer, then performs signed integer division by **48**. Its literal multiplier is `0x2aaaaaab` at VA `0x31b04`, followed by arithmetic shift / sign correction; this is the compiler's constant-division sequence for truncating division by 48. The result is returned as a CGPoint-shaped integer cell coordinate through `_DLPointMake`.
+
+For a touch-generated cell tap, the full path remains:
+
+`touchView point → fieldView.convertPoint:fromView: → cellOfMapPosition: (signed truncation / 48) → isValidCell: → MapUiController.tappedCell:`
+
+The tap path therefore applies coordinate-space conversion, tile conversion, and map bounds validation in that order.
+
+### OpenMap: relative drag pans the field view in points
+
+`OpenMapUiController.wantsRelativeDrag` (Thumb `0x47a50`) returns **YES**. Since MapTouchView caches this value, OpenMap receives incremental CGPoint deltas after every move.
+
+`OpenMapUiController.dragBy:` (Thumb `0x48550`) forwards the delta to `FieldMapScreen.moveViewBy:`. That method (Thumb `0x30808`) reads `fieldView.center`, adds the incoming x/y point deltas to the current center, then calls `setFieldCenter:`. OpenMap therefore moves the map view in screen points; it does not convert the drag to a selected-cell displacement.
+
+On drag completion, `OpenMapUiController.dragEnded` (Thumb `0x48518`) calls:
+
+1. `FieldMapScreen.normalizeViewWithMargin:` with the native CGSize constant **(144, 144)** at VA `0x6c800`.
+2. `FieldMapScreen.snapToGrid`.
+
+The `snapToGrid` method (Thumb `0x3114c`) uses `fmodf` with **24.0** for its x/y alignment calculation, then writes the adjusted field center through `setFieldCenter:`. Since the cell conversion divisor is 48, this snap interval is half a map cell. This normalization / snap sequence occurs after the drag, not on every move event.
+
+### FocusedMap: absolute drag is converted to cell displacement
+
+`FocusedMapUiController.wantsRelativeDrag` (Thumb `0x45b50`) returns **NO**. Its `dragBy:` implementation (Thumb `0x47878`) therefore receives total displacement from the original touch point. It divides both components by **48.0** (float constant at VA `0x478dc`), rounds each quotient with `lroundf`, builds an integer CGSize through `_DLSizeMake`, and sends `dragByCell:`.
+
+`FocusedMapUiController.dragByCell:` (Thumb `0x477b4`) reads the current controller `focusCell` and `mapScreen.map.size`, subtracts the x/y cell deltas from the current focus coordinate, and clamps each coordinate to the valid inclusive range:
+
+`x = min(max(focusX - deltaX, 0), mapWidth - 1)`
+`y = min(max(focusY - deltaY, 0), mapHeight - 1)`
+
+It then calls `FieldMapScreen.centralizeCell:` and sends the same resulting point to `MapEffectView.setFocusCell:`. Thus this controller uses drag to move the selected map focus cell and centralize the view around it, rather than continuously panning the view by pixel deltas.
+
+On completion, `FocusedMapUiController.dragEnded` (Thumb `0x473cc`) converts the fixed screen-center point **(512, 384)** (constant at VA `0x6c7e0`) through `FieldMapScreen.cellOfScreenPosition:`, then calls `moveFocusToCell:` with that cell. This final center re-evaluation is separate from the per-move `dragByCell:` callback.
+
+### Controller-family boundary
+
+The base `MapUiController` returns NO from `wantsRelativeDrag` and has empty `dragBy:` / `dragEnded` implementations. OpenMap overrides relative drag to YES and implements view panning. FocusedMap overrides relative drag to NO and implements cell-focus movement. These are concrete class-specific behaviors; they do not prove that FocusedMap is instantiated by the normal FieldMapScreen construction path, which remains unresolved as recorded above.
+
 ## Important boundaries / still not claimed
 
 - This analysis reconstructs tap routing, eligibility gates, and target-selection transitions from the original ARMv7 code.
