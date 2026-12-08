@@ -1348,3 +1348,16 @@ The controller's visibility wrappers address fixed menu indices: Area Attack 0, 
 The shared `commandFinishTurn` callback plays sound 0x16, calls `FieldMapScreen.endUserTurn`, then `GameStage.signalTurnFinished`. The screen method pauses interaction, hides FieldInfo and UnitInfo, and forwards `endUserTurn` to its UI controller; the OpenMap override changes to `OpenMapUiStateNoControl`. GameStage's signal method waits 0.1 seconds and signals its `turnFinishedCondition` (ivar offset 152).
 
 The exact menu descriptor table, PopUpMenu selector conversion and all Thumb method ranges are recorded in `docs/OPEN_MAP_UI_ANALYSIS.md`. This is original-binary research; no runtime/UI implementation or weighted progress change is claimed.
+
+
+## 2026-12-08 — standalone OpenMap Cancel button distinguished from UnitMenu Cancel
+
+Completed the original ARMv7 trace of the standalone Cancel control. `OpenMapUiController.mapScreenDidLoad` programmatically creates separate Cancel and Tactics UIButtons, assigns their actions, hides both initially, positions them at the same root-view center **(42,726)** and adds them as separate subviews of `mapScreen.view`. Neither is a FieldMapScreen NIB outlet or one of the five UnitMenu PopUpMenu entries.
+
+Both Cancel presentations ultimately invoke the same `commandCancel` selector and therefore the current state's `cancelActionWithController:`; the UI route depends on the active state.
+
+The standalone UIButton is shown by the OpenMap controller only in `setHealTargetMode` (PP11 / SelectHealTarget): Tactics and UnitMenu are hidden, Heal targets are highlighted, and the standalone Cancel control is shown. `cancelHealTargetMode` clears the Heal overlay, hides that button, restores focus and returns to UnitMenu, whose basic-menu setup shows Tactics again.
+
+MassAttackAim and ArchThunderAim do **not** show the standalone Cancel button. Both keep UnitMenu, hide Tactics and call `showAreaAttackMenu`, which hides Ability/Wait/Done, selects Area Attack and leaves PopUpMenu index 4 (Cancel) available. Their separate cancel callbacks clear their respective effect overlays and return to UnitMenu; Arch Thunder also clears the normal Attack area.
+
+Exact Thumb ranges, the shared position constant and the selector call-site comparison are recorded in `docs/OPEN_MAP_UI_ANALYSIS.md`. This is source-binary research only; no live UIKit trace, implementation change or weighted progress increase is claimed.
