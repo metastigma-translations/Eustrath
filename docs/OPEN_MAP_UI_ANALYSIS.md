@@ -3699,3 +3699,24 @@ question for the traced setter: the flag changes are from explicit panel
 toggle/ability decisions or the explicit Evade/Defend ally-panel clear, not
 from setUnit:.
 Thumb range: BattleUnitStatusPanel.setUnit: 0x4c4f8–0x4c622.
+
+
+### notifyBattleAbilityUsed: notification only; no PP mutation
+
+Pilot.notifyBattleAbilityUsed (Thumb 0xcd64–0xcda2) scans the five
+temporary battle-ability indices 0–4 through activePPLevel:. For each
+active ability it plays the notification sound **0x27** and performs the
+native wait/notification presentation. Its body contains no calls to
+tempActPP:, cancelTempActPP:, cancelTempActPPs, activatePP: or
+consumeTempActPPsCost. It therefore does not select, clear, commit or charge
+the temporary PP flags. The flag state observed by this method is the state
+already prepared by the type-specific path and is preserved after the
+notification callback.
+
+This is why maybeNotifyAbility remains a post-appearance interaction/
+notification gate: it disables input, invokes the Pilot notification,
+then re-enables input. The PP selection producer remains the manual panel
+toggle or the preceding type-2 AI decision; the Will-cost settlement remains
+Battle.finishBattle → Pilot.consumeTempActPPsCost.
+
+Thumb range: Pilot.notifyBattleAbilityUsed 0xcd64–0xcda2.
