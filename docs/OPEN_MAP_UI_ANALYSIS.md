@@ -2295,3 +2295,52 @@ Evidence: Battle.finishBattle 0x279e4–0x27c7c; Pilot.battlePPUsed
 0xbc7c–0xbc8c; Pilot.consumeTempActPPsCost 0xbd10–0xbd7e;
 Pilot.activateTempActPPs 0xbdc0–0xbdf6. Original ARMv7 Mach-O SHA-256:
 495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
+
+
+## 2026-12-08 — temporary PP flags are read directly by battle calculations
+
+The temporary PP selection is not merely a BattleSetup display marker. The
+Pilot stores it in two per-index byte arrays, and the active-level getter
+combines those flags with the learned PP level.
+
+Pilot.tempActPP: (Thumb 0xcd10–0xcd52):
+- rejects PP index **7** and **11** on this temporary path;
+- calls canUsePP: for other indices and returns without setting flags if
+  the Pilot cannot use that PP;
+- when allowed, writes byte **1** to both per-index arrays.
+
+Pilot.cancelTempActPP: (Thumb 0xb7c0–0xb7da) clears both bytes for that index.
+Pilot.activePPLevel: (Thumb 0xb7a0–0xb7b4) loads the learned PP-level byte
+and the temporary-active byte for the same index, multiplies them and
+returns the product. A learned PP with no active temporary flag therefore
+contributes zero through this getter; a learned PP with the temporary flag
+set contributes its learned level.
+
+This getter is consumed by actual Unit/Pilot calculations, not only by the
+BattleSetup buttons:
+- Unit.weaponInfo:againstUnit: calls activePPLevel: for its PP-dependent
+  weapon modifiers (Thumb call sites 0x11064, 0x11076 and 0x1108e).
+- Pilot.effectivePP:againstPilot: calls activePPLevel: for both Pilots'
+  relevant PP levels (0xcc1a, 0xcc26, 0xcc3c and 0xcc48).
+- Unit(Battle).calculationWithWeapon:againstUnit:counterWeapon: calls
+  effectivePP:againstPilot: for PP indices **2** and **3** on the
+  participant Pilots (0x28e8c, 0x28e9e, 0x28f72 and 0x28f82).
+
+Consequently, a temporary PP left selected after the AI comparison or
+manually selected in BattleSetup is visible to the native battle-stat and
+weapon-calculation routines through activePPLevel. The separate
+Pilot.activateTempActPPs method (which calls Unit.setEffect:) has no direct
+static selector call site identified; this is not needed to explain the
+calculation path above. Its additional invocation/rendering role remains
+unresolved.
+
+This closes the functional link between BattleSetup's temporary flags and
+battle calculation: tempActPP: sets them, activePPLevel: exposes learned
+level × active flag, the battle calculation consumes effectivePP, and
+Battle.finishBattle later invokes consumeTempActPPsCost for both Pilots as
+documented in the preceding section. PP7/PP11 exceptions in tempActPP:
+also explain why those two PP indices use dedicated activation/target
+callbacks rather than this generic temporary battle-ability path.
+
+Evidence from the retained ARMv7 Mach-O (SHA-256
+495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148).
