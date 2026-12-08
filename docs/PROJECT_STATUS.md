@@ -1980,3 +1980,21 @@ This is a display/notification callback, not PP selection, weapon commit or
 Battle execution. It does not run from commandEngage; the direct panel
 appearance/refresh callbacks are its trigger. Exact Thumb ranges are in
 docs/OPEN_MAP_UI_ANALYSIS.md. No runtime change or progress increase.
+
+
+## 2026-12-08 — type-1 Evade / Defend target-change path reachability remains unproven
+
+The type-1 AI-attack panel is entered through
+runNonPlayerTurn → showAttackPanelForAIAttack → FieldMapScreen.showAttackPanel:1
+→ BattleSetupController.beginWithStage:attacker:. Neither the AI-attack
+entry method nor FieldMapScreen.showAttackPanel: makes an explicit
+OpenMapUiController state transition. The only traced caller of
+FieldMapScreen.changeOpponentUnit: is OpenMapUiController.tryChangeAttackTargetCell:
+from OpenMapUiStateAttackSetup.tappedCell:withController:, whose ordinary
+entry is the type-0 player attack target-selection path. Therefore the
+type-1 target-change callback sequence and its sentinel/GameStage mismatch
+are statically real if invoked, but the available call graph does not yet
+prove that map taps can invoke it while the type-1 panel is open. Do not
+classify it as a confirmed user-reproducible type-1 defect until that input
+routing is traced or device-tested. See docs/OPEN_MAP_UI_ANALYSIS.md.
+No runtime implementation or progress increase.
