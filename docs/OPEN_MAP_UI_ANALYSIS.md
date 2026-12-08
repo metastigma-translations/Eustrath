@@ -2252,3 +2252,46 @@ ARMv7 code. Thumb ranges: BattleSetupController.updateAiPsychic
 Unit.aiUseEludeAndFortifyAgainstUnit:opponentWeapon: 0x280e4–0x28440;
 Unit.aiUseAimAgainstUnit:withWeapon:isFirst: 0x2864c–0x28824;
 Unit.aiUseStrengthenAgainstUnit:withWeapon: 0x28478–0x28620.
+
+
+## 2026-12-08 — Battle.finishBattle settles temporary PP use and Will cost
+
+The selected temporary battle-ability path has a confirmed post-Battle
+consumer. Battle.finishBattle (Thumb 0x279e4–0x27c7c) calls the following for
+both the attack Unit's Pilot and the defender Unit's Pilot:
+
+1. battlePPUsed (call sites 0x27c36 and 0x27c48);
+2. consumeTempActPPsCost (call sites 0x27c5e and 0x27c70).
+
+Pilot.battlePPUsed (Thumb 0xbc7c–0xbc8c) delegates to
+clearPPFlags:count: with count **9**, clearing the separate used-PP flag
+collection for the battle-completion handoff.
+
+Pilot.consumeTempActPPsCost (Thumb 0xbd10–0xbd7e) iterates indices **0–14**.
+For each index it checks the temporary-selection byte; if that byte is zero,
+the slot is skipped. It then checks a second per-index flag; if that byte is
+nonzero, the slot is skipped. Otherwise it obtains AbilityManager.abilityCost:
+for that index and calls Pilot.accumulateWillPowerChange: with the negated
+cost. The loop then continues to the next index. It does not call
+Pilot.activatePP: and therefore is not the committed normal PP activation
+callback.
+
+This proves that temporary battle-ability selections can incur their PP
+Will cost in the Battle.finishBattle cleanup path for both combatants. The
+cost operation is separate from the pre-battle tempActPP: simulations:
+those are used to choose the flags, while consumeTempActPPsCost is the
+later Will-cost settlement. Whether a particular temporary flag is charged
+depends on the two per-index byte tests described above.
+
+Pilot.activateTempActPPs (Thumb 0xbdc0–0xbdf6) is a separate method that
+iterates temporary slots 0–14 and sends setEffect: for each active slot.
+A full executable-wide selector-call scan did not identify a direct static
+call site for activateTempActPPs. It is therefore not attributed to
+Battle.finishBattle or to Battle.showBattleScene in this note; its actual
+invocation path, if any, remains unresolved. Do not equate this method with
+the confirmed post-battle Will-cost path.
+
+Evidence: Battle.finishBattle 0x279e4–0x27c7c; Pilot.battlePPUsed
+0xbc7c–0xbc8c; Pilot.consumeTempActPPsCost 0xbd10–0xbd7e;
+Pilot.activateTempActPPs 0xbdc0–0xbdf6. Original ARMv7 Mach-O SHA-256:
+495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
