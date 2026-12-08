@@ -3954,3 +3954,40 @@ GameStage.runNonPlayerTurn selector load 0x1df34 / send 0x1df44;
 Unit.aiUsePsychicsOnCounterAgainstUnit:opponentWeapon:withWeapon:
 0x27864–0x278bc; Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon:
 0x28024–0x280c4.
+
+
+### Exact type-2 PP selector argument ownership resolved
+
+The argument registers/stack slots for the false branch of
+GameStage.showAttackPanelForAIAttack are now decoded:
+
+- Receiver (r0): GameStage.opponentUnit (ivar +120).
+- Selector: aiUsePsychicsOnCounterAgainstUnit:opponentWeapon:withWeapon:.
+- Target Unit (r2): GameStage.activeUnit (ivar +112).
+- withWeapon (r3): GameStage.activeWeapon (ivar +116).
+- opponentWeapon (stack argument): GameStage.opponentWeapon (ivar +124).
+
+The method then calls FieldMapScreen.showAttackPanel: with attackerType 2.
+Therefore, before the type-2 panel opens, the original code runs the
+counter-psychic choice on the opponent Unit's Pilot, evaluating that
+opponent Unit's current weapon against the active Unit and using the
+GameStage opponentWeapon field as the incoming counter-weapon candidate.
+The PP flags changed by that routine belong to opponentUnit.pilot, not
+activeUnit.pilot.
+
+This also makes the earlier post-appearance type-2 notification easier to
+interpret: maybeNotifyAbility checks allyUnit and enemyUnit Pilots and
+notifies both if either has active battle PP; the actual pre-panel selector
+mutates the Pilot attached to opponentUnit, whose faction-based panel
+(allyStatus or enemyStatus) is determined later by beginWithStage:attacker:.
+
+This is the actual type-2 BattleSetup path. The separate
+GameStage.runNonPlayerTurn call to aiUsePsychicsAgainst:opponentWeapon:withWeapon:
+at Thumb 0x1df44 remains a different branch and is not the type-2 setup
+producer.
+
+Evidence: GameStage.showAttackPanelForAIAttack 0x177d8–0x1788a;
+activeUnit / opponentUnit ivar-offset loads and argument setup
+0x1784a–0x1786e; showAttackPanel:2 call 0x1787e;
+GameStage ivars activeUnit +112, activeWeapon +116, opponentUnit +120,
+opponentWeapon +124.
