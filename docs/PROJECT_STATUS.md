@@ -2,7 +2,7 @@
 
 **Status snapshot:** 2026-12-08  
 **Overall port completion:** **37.5% (weighted estimate; 38% rounded)**
-**Documentation coverage:** **70.1% (weighted estimate; 70% rounded)** — tracked independently from port completion  
+**Documentation coverage:** **70.6% (weighted estimate; 71% rounded)** — tracked independently from port completion  
 **Current development target:** native C++17/SDL3 Windows/Linux executable slice, alongside headless-core completion  
 **Canonical roadmap:** [ROADMAP.md](ROADMAP.md)  
 **Runtime evidence and limitations:** [HEADLESS_RUNTIME.md](HEADLESS_RUNTIME.md)  
@@ -30,7 +30,7 @@ Formula: sum(`stage weight × stage completion`). Round the final result to the 
 
 ## Documentation coverage — separate progress metric
 
-**Current documentation coverage: 70.1% (70% rounded).** This is separate from the **37.5% port completion** above. In particular, Stage 3's **1%** is the implementation progress of the Windows/Linux desktop prototype, **not** the documentation percentage.
+**Current documentation coverage: 70.6% (71% rounded).** This is separate from the **37.5% port completion** above. In particular, Stage 3's **1%** is the implementation progress of the Windows/Linux desktop prototype, **not** the documentation percentage.
 
 A project work area receives documentation credit only when its current state is recorded with the relevant source/evidence or derivation, the observed behavior or interface, and explicit limitations/open questions. A code change, test count, number of pages, file size, or an unsupported assumption does not earn credit by itself. The percentages below are engineering estimates of how much of each stage's required behavior and evidence is durably documented; they are not automatically copied from the implementation percentages.
 
@@ -39,11 +39,11 @@ For a comparable project-wide roll-up, documentation uses the same fixed stage w
 | Stage | Documentation scope | Project weight | Documentation coverage | Weighted contribution | Main remaining documentation gaps |
 |---|---|---:|---:|---:|---|
 | 0 | Original evidence, archive, executable and provenance | 5% | 95% | 4.75 points | Complete hash/provenance inventory for every investigated input |
-| 1 | Scenario/map formats, parser, metadata and portable schemas | 10% | 90% | 9.00 points | Remaining command-specific value types, dialogue metadata and NIB/scenario asset-reference index |
+| 1 | Scenario/map formats, parser, metadata and portable schemas | 10% | 95% | 9.50 points | Remaining command-specific value types, dialogue metadata and NIB/scenario asset-reference index |
 | 2 | Headless runtime, game rules, combat, AI, turns and map UI | 40% | 92% | 36.80 points | Remaining NPC weapon/defend policy, unresolved callback branches, broader mission outcomes and complete early-mission integration |
 | 3 | Native Windows/Linux client, build, input, rendering and media | 30% | 65% | 19.50 points | Full gameplay loop, complete input/UI behavior, original art/audio mapping, save/load and release/platform details |
 | 4 | Android platform adapter and device integration | 15% | 0% | 0 points | Android-specific architecture, input/lifecycle/media integration and validation documentation not started |
-| **Total** | | **100%** | | **70.05 → 70.1 → 70%** | |
+| **Total** | | **100%** | | **70.55 → 70.6 → 71%** | |
 
 Formula: sum(`stage weight × documentation coverage`). Keep these stage weights fixed. Re-score a stage only when a requirement is documented to the evidence standard above, or when newly discovered scope changes the denominator; explain any denominator change here. Explicitly recording an unresolved limitation counts as documentation of that limitation, but it does not count as completion of the underlying game feature.
 
@@ -67,6 +67,9 @@ The Stage 2 estimate uses these functional work areas:
 These are explicit engineering estimates, not measured percentages emitted by the software. Raise them only when behavior is implemented and supported by original-binary evidence, focused tests, and integrated scenario validation. Do not count a parser or helper as a finished subsystem when its native caller, required branches, or end-to-end integration are still missing.
 
 ### Progress change record
+
+- **2026-12-08 — Stage 1 data-format documentation expanded.** Added the NIBArchive byte-level specification and reproducible 42-file image-resource index; the 240 object-level placeholders, 173 direct filenames and 361 consumer edges; the `.fd` grid specification and all 37 native fieldType rows; typed `.isn` reference/header forms; a lossless speaker/choice prefix parser; all 20 verified `#set` attribute branches and compound movepattern forms; and the implemented attribute-qualified `#if` semantics. Stage38 `equipable=false` remains explicitly bounded as an unresolved UI-facing marker. Stage 1 documentation coverage is revised from 90% to 95%; overall documentation coverage rises from 70.1% to **70.6% (71% rounded)**. **Port completion remains 37.5%**; this is documentation work, not new runtime implementation.
+
 
 ### Documentation baseline — separate metric established
 
