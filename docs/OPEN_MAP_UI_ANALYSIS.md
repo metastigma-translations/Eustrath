@@ -3563,3 +3563,45 @@ Evidence: selectWeapons 0x51658–0x5186a, with type-1 branch
 0x51732–0x51780; selectWeapon: 0x50d10–0x50dc2; showOtherButtons
 0x51994–0x51a32; commandEvade 0x50e04–0x50e84;
 commandDefend 0x50eb8–0x50f38.
+
+
+## 2026-12-08 — type-1 player-control gate and ally-panel binding use different Pilot properties
+
+The type-1 selection condition and the status-panel faction mapping are
+independent tests; they must not be conflated.
+
+Pilot.isPlayerControlled (Thumb 0x0b87c–0x0b882) directly reads the
+Pilot.playerControlled byte at ivar offset **+44**. It does not derive the
+answer from the Pilot faction.
+
+Pilot.faction (Thumb 0x0b8ac–0x0b8b2) reads the integer faction ivar at
+offset **+40**.
+
+Unit.isAllyUnit (Thumb 0x0e450–0x0e470) first resolves its Pilot; if the
+Pilot is nil it returns false. Otherwise it reads Pilot.faction and passes
+that faction value to its faction/ally predicate. It does not call
+Pilot.isPlayerControlled. The beginWithStage:attacker: binding therefore
+uses the Unit's faction classification, while showAttackPanelForAIAttack
+chooses attackerType 1 vs 2 from the independent playerControlled byte of
+GameStage.activeUnit.pilot.
+
+Consequences for interpreting type 1:
+- attackerType 1 establishes that activeUnit.pilot.playerControlled is true;
+- it does **not** by itself establish that activeUnit.isAllyUnit is true;
+- allyStatus is bound to the Unit classified as ally by the faction path,
+  not unconditionally to GameStage.activeUnit;
+- commandEvade/commandDefend write allyStatus.setWeapon: and
+  GameStage.opponentWeapon, so the exact Pilot whose panel receives the
+  button's local sentinel depends on the encounter's activeUnit/opponentUnit
+  factions, not solely on attackerType.
+
+No claim is made that the two flags commonly differ in supplied missions;
+the native class paths simply do not make them equivalent. A Stage-specific
+claim requires the corresponding scenario/runtime Unit and Pilot data.
+
+Evidence: Pilot.isPlayerControlled 0x0b87c–0x0b882; Pilot.faction
+0x0b8ac–0x0b8b2; Pilot ivars faction +40 and playerControlled +44;
+Unit.isAllyUnit 0x0e450–0x0e470; OpenBattleSetupController /
+BattleSetupController.beginWithStage:attacker: participant binding
+0x513cc–0x515ce; GameStage.showAttackPanelForAIAttack
+0x177d8–0x1788a.
