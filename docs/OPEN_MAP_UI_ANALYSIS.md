@@ -3605,3 +3605,79 @@ Unit.isAllyUnit 0x0e450–0x0e470; OpenBattleSetupController /
 BattleSetupController.beginWithStage:attacker: participant binding
 0x513cc–0x515ce; GameStage.showAttackPanelForAIAttack
 0x177d8–0x1788a.
+
+
+## 2026-12-08 — temporary battle-PP carry-through differs by attackerType
+
+This section consolidates the exact temporary-PP mutation/cleanup points
+before commandEngage. It distinguishes PP selection, panel notification,
+pre-battle AI selection and post-battle Will settlement.
+
+| Path | PP changes before Engage | Bulk reset in commandEngage |
+|---|---|---|
+| attackerType 0 | Manual attacker-side panel flags can remain; updateAiPsychic clears the enemyUnit Pilot's temporary selections and makes a fresh counter-PP decision | Yes, enemyUnit Pilot indices 0–14 are cancelled before AI selection |
+| attackerType 1 | Panel toggles directly mutate the Pilot attached to the tapped BattleUnitStatusPanel; Evade/Defend additionally cancel indices 0–4 on allyStatus only | No; updateAiPsychic returns 0 before any PP mutation |
+| attackerType 2 | GameStage.runNonPlayerTurn calls Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon: before opening the panel; each ability routine individually adds/cancels its own temporary PP flag | No; updateAiPsychic returns 0 before any PP mutation |
+
+### Panel toggle path
+
+BattleUnitStatusPanel.toggleCombatAbility: (Thumb 0x4badc–0x4bb6a)
+resolves the selected button's PP index from the five-button array. If the
+Pilot.activePPLevel for that index is nonzero, it calls cancelTempActPP:;
+otherwise it calls tempActPP:. The panel then calls
+BattleSetupController.updateBattleStatus. This is a per-button toggle on the
+Pilot owned by that particular status panel; it is not restricted to
+attackerType 0.
+
+The five buttons map to PP0 Aim, PP1 Elude, PP2 Strengthen, PP3 Fortify and
+PP4 Counter Ability/Veto. Generic tempActPP: writes the temporary flags only
+after canUsePP: passes its Will/learned-level/disabled-state checks.
+
+### Type 1 carry-through
+
+For attackerType 1, commandEngage still calls updateAiPsychic, but that
+method reads attackerType and returns 0.0 immediately when it is nonzero
+(Thumb 0x510dc–0x5116e). It does not call Pilot.cancelTempActPPs, does not
+run the aggregate AI selector and does not clear either participant's
+temporary PP state. Therefore any PP flags set through either status panel
+remain as selected at Engage, except for explicit user action or the
+Evade/Defend callback. Those two callbacks call
+allyStatus.cancelAllBattleAbilities, which cancels only indices 0–4 for
+the Unit/Pilot attached to allyStatus. They do not clear indices 5–14.
+
+### Type 2 carry-through
+
+For attackerType 2, the temporary AI selections are made before the panel
+is opened by GameStage.runNonPlayerTurn via
+Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon:. Its constituent PP
+methods can add or cancel individual indices; the aggregate method does not
+perform a blanket cancelTempActPPs loop. commandEngage's updateAiPsychic
+returns immediately for this nonzero type, so the preselected flags are not
+bulk-cleared or recalculated at Engage. maybeNotifyAbility is only a
+post-appearance notification/interaction callback and does not alter the
+flags.
+
+### Post-Battle boundary
+
+The chosen temporary flags are visible to weapon/battle calculations
+through Pilot.activePPLevel and the effectivePP paths already documented.
+Battle.finishBattle then invokes battlePPUsed and
+consumeTempActPPsCost for both Pilots. That is the confirmed Will-cost
+settlement point for selected temporary battle abilities; it is separate
+from commandEngage and is not Pilot.activatePP:.
+
+This yields the safe carry-through statement: only type 0 performs the
+controller's bulk enemy-Pilot reset at Engage. Type 1 keeps the panel's
+current selections, subject to manual toggles and the ally-panel
+Evade/Defend clear; type 2 keeps the AI's pre-panel selections. Do not
+generalize the type-0 reset to the nonzero attack modes.
+
+Thumb evidence: toggleCombatAbility: 0x4badc–0x4bb6a;
+cancelAllBattleAbilities 0x4bba0–0x4bbda; commandEngage
+0x50f6c–0x50fb4; updateAiPsychic 0x510c8–0x51178;
+runNonPlayerTurn type-2 AI call 0x1df34–0x1df44;
+Battle.finishBattle 0x279e4–0x27c7c; Pilot.tempActPP:
+0xcd10–0xcd52; Pilot.cancelTempActPPs 0xbd94–0xbdb8;
+Pilot.consumeTempActPPsCost 0xbd10–0xbd7e.
+Original ARMv7 Mach-O SHA-256:
+495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
