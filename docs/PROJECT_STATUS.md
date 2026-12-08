@@ -2093,3 +2093,12 @@ activePPLevel/effectivePP. Battle.finishBattle later invokes
 battlePPUsed and consumeTempActPPsCost on both Pilots to settle Will costs.
 The complete type-by-type sequence, including exact IMP ranges, is in
 docs/OPEN_MAP_UI_ANALYSIS.md. No runtime implementation or progress increase.
+
+
+An additional reset-point check confirms BattleUnitStatusPanel.setUnit:
+only rebinds the Unit and refreshes the status / forecast / PP button display;
+it has no cancelTempActPP:, cancelTempActPPs, tempActPP: or
+cancelAllBattleAbilities call. Thus opening/rebinding the type-1 or type-2
+status panel does not itself clear the relevant Pilot temporary PP flags.
+Explicit toggles/AI selection and the Evade/Defend ally-panel clear remain
+the traced mutation sources. See docs/OPEN_MAP_UI_ANALYSIS.md.
