@@ -1312,3 +1312,12 @@ Continued static analysis of the retained original ARMv7 executable. A separate 
 There is a second conditional consequence: if the second finger then ends in its own one-touch callback before a new drag is recognized, `touchesEnded:` sees `inDrag == NO` and stored `numTouches == 1`, converts that finger's release point to a map cell, validates it and can dispatch `tappedCell:`. The resulting action remains state- and cell-dependent; Default may open UnitMenu for the active Unit or UnitInfo for another selected Unit. This is a possible false tap, not a claim that every multi-touch grouping produces one.
 
 Evidence is recorded in `docs/OPEN_MAP_UI_ANALYSIS.md`, including the exact Thumb ranges for the touch callbacks, OpenMap pan callbacks and FieldMapScreen normalization/snap methods. This is original-binary research only: no runtime device trace, input adapter change, test or gameplay implementation is claimed. No weighted project-progress increase is claimed.
+
+
+## 2026-12-08 — cancellation callback can leave stale OpenMap drag state
+
+The original `MapTouchView.touchesCancelled:withEvent:` sends a zero-delta `dragBy:` and `dragEnded` only when the stored state is a single-touch drag. It does **not** call `resetTracking`; the `inDrag` flag and saved touch count survive after the controller has received drag completion.
+
+A later one-touch began callback clears this state through `startTrackingSingleTouch:`. A later multi-touch began callback (count greater than one) only overwrites `numTouches` and skips that initializer, leaving a previously true `inDrag` and old `lastPosition` intact. Moves are then blocked by the active-drag single-touch gate, but `touchesEnded:` still takes its drag branch based on `inDrag` alone, can compute a delta from the old gesture's last position to a new gesture's ended touch, and calls `dragEnded` a second time before resetting.
+
+For OpenMap this can apply an unintended cross-gesture pan delta and another normalize/snap. The result is a statically derived conditional path, not a device-tested claim about UIKit callback delivery. Exact Thumb ranges and the state sequence are added to `docs/OPEN_MAP_UI_ANALYSIS.md`. This remains research only; no runtime behavior, implementation, or weighted progress change is claimed.
