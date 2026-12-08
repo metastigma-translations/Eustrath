@@ -3205,3 +3205,57 @@ BattleSetupController.selectWeapon: 0x50d10–0x50dc2;
 selectWeapons 0x51658–0x5186a.
 Original ARMv7 Mach-O SHA-256:
 495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
+
+
+## 2026-12-08 — attackerType 1 participant orientation and counter-weapon ownership
+
+The controller's ally/enemy panels are assigned from Unit faction, not
+directly from attackerType. In BattleSetupController.beginWithStage:attacker:
+(Thumb 0x513cc–0x515ce), after selectWeapons and showOtherButtons, the method
+reads GameStage.activeUnit and calls Unit.isAllyUnit. If YES, activeUnit is
+stored as allyUnit and opponentUnit as enemyUnit; if NO, the assignments are
+reversed. The method then binds allyStatus to allyUnit and enemyStatus to
+enemyUnit. It also initializes those panels from the current GameStage
+activeWeapon / opponentWeapon values. Thus allyStatus always denotes the
+faction-ally Unit, including the type-1 incoming-AI-attack presentation.
+
+The type-1 branch of BattleSetupController.selectWeapons (Thumb
+0x51732–0x51780) is specifically the opponent-unit weapon selection:
+1. Read GameStage.opponentUnit.
+2. Ask that Unit for weaponForAttackAgainst:hasMoved:isCounter:usability:
+   against the current GameStage.activeUnit.
+3. Store the returned candidate using GameStage.setOpponentWeapon:.
+
+It does not replace GameStage.activeWeapon in that branch. For the
+type-1 panel, the selected Evade/Defend sentinel is also committed to
+GameStage.opponentWeapon by commandEvade/commandDefend. The ally-side
+status panel is the faction-ally participant panel, and the enemy-side panel
+is the faction-enemy participant panel; do not assume "ally" means attacker
+or "enemy" means defender without checking the activeUnit faction for the
+specific encounter.
+
+The type-1 visible mode and the target-change issue can now be stated
+precisely: changeOpponentUnit: invokes selectWeapons; the type-1 branch
+recalculates the candidate for the new GameStage.opponentUnit and writes
+the ordinary result into GameStage.opponentWeapon. It then rebinds the
+enemyStatus panel to the new target and updates the panel state. There is
+no setSelected: to clear the Evade/Defend buttons and no allyStatus.setWeapon:
+to replace the sentinel in the existing ally panel. Accordingly, the
+mode highlight / ally-side sentinel may remain visible while the
+GameStage/Battle counterWeapon has been recomputed for the new opponent.
+Whether that is intended to preserve the player's mode across target
+changes or is a UI state bug requires a device interaction test; statically
+the visual mode and committed counterWeapon diverge.
+
+The direct "choose normal weapon after Evade/Defend" stale-write case is
+different: it exists only in type 0's selectWeapon branch (which does not
+write opponentWeapon), while type 0 hides Evade/Defend. Type 1's
+selectWeapon branch is nonzero and does write GameStage.setOpponentWeapon:,
+so selecting a normal weapon in the visible type-1 panel clears the
+sentinel in GameStage as well as clearing the buttons.
+
+Evidence: beginWithStage:attacker: 0x513cc–0x515ce;
+selectWeapons type-1 branch 0x51732–0x51780;
+changeOpponentUnit: 0x512fc–0x51398; showOtherButtons
+0x51994–0x51a32; commandEvade 0x50e04–0x50e84;
+commandDefend 0x50eb8–0x50f38.
