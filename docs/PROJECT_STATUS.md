@@ -1777,3 +1777,36 @@ Evade/Defend. The prior broad statement about direct button selection was
 incorrect; use this correction instead. Exact Thumb ranges and the
 target-change caveat are in docs/OPEN_MAP_UI_ANALYSIS.md. No runtime change
 or weighted-progress increase.
+
+
+## 2026-12-08 — correction: Evade / Defend leave the enemy's own weapon ordinary
+
+Correction to the earlier statement that both BattleSetup panel weapon
+values become -2/-3 and consequently AI Aim/Strengthen are skipped.
+commandEvade / commandDefend call allyStatus.setWeapon: with -2/-3 and
+GameStage.setOpponentWeapon: with the same sentinel. They call
+cancelAllBattleAbilities only on allyStatus. They do not call setWeapon:
+or cancelAllBattleAbilities on enemyStatus.
+
+updateBattleStatus independently reads allyStatus.weapon into allyWeapon
+and enemyStatus.weapon into enemyWeapon. Therefore allyWeapon is -2/-3,
+while enemyWeapon remains the current ordinary enemy counter-weapon index
+(or -1 when no usable counter exists). The enemy status panel's forecast
+uses its own real weapon with the player's sentinel as counterWeapon; the
+ally panel hides its own forecast because its own weapon value is negative.
+
+updateAiPsychic then invokes the counter-PP selector on enemyUnit with
+opponentWeapon=allyWeapon (-2/-3) and withWeapon=enemyWeapon (ordinary
+counter weapon). The negative withWeapon gate does NOT follow from Evade /
+Defend alone. If enemyWeapon >= 0, Aim and Strengthen decision routines
+are reached after Veto and Elude/Fortify, still subject to their own
+availability and tactical conditions. They are skipped only if the enemy's
+own counter weapon value is negative. The player's ally panel's five
+temporary PP selections are cleared separately before this enemy AI
+counter-PP calculation.
+
+This supersedes prior status text claiming both panels were set negative
+or Aim/Strengthen necessarily skipped. The direct GameStage.opponentWeapon
+sentinel write and the target-change-specific panel/GameStage split remain
+valid. Exact call receivers and Thumb ranges are in
+docs/OPEN_MAP_UI_ANALYSIS.md. No runtime change or progress increase.
