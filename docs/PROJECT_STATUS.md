@@ -1632,3 +1632,17 @@ and learned PP level >0), while actual tempActPP: also uses canUsePP:, which
 adds a ppDisabled: rejection. Thus the panel gate and mutation gate are not
 identical. Full Thumb ranges and the corrected counter-PP direction are in
 docs/OPEN_MAP_UI_ANALYSIS.md. No runtime/progress change.
+
+
+## 2026-12-08 — manual BattleSetup PP button order confirmed from NIB and Mach-O
+
+The five combat ability buttons are ordered exactly as PP indices 0–4:
+Aim, Elude, Strengthen, Fortify, Counter Ability/Veto. BattleUnitStatusPanel.viewDidLoad
+constructs battleAbilityButtons with the five IBOutlet objects in that order,
+and toggleCombatAbility: obtains the matching array index and passes it
+directly to the Pilot temporary-PP methods. Both original BattleUnitStatusL
+and BattleUnitStatusR NIBs contain the five matching outlets and wire the
+toggleCombatAbility: event action. baButtonPressed: is a separate duplicate
+handler, but is not the NIB action string in these two files. PP7/PP11 are
+not part of this five-button group. See docs/OPEN_MAP_UI_ANALYSIS.md.
+No runtime implementation or progress increase.
