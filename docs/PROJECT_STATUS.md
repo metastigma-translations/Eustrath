@@ -1753,3 +1753,27 @@ have not yet been proven to be copied into those fields. This transfer
 remains open and must not be reported as completed. Full offsets and Thumb
 ranges are in docs/OPEN_MAP_UI_ANALYSIS.md. No runtime change or progress
 increase.
+
+
+## 2026-12-08 — correction: direct Evade / Defend buttons commit GameStage.opponentWeapon
+
+Correction to the previous status note claiming that direct Evade/Defend
+selection did not replace Battle weapon arguments. The command handlers do
+write the sentinel to GameStage: commandEvade computes -2 and sends
+GameStage.setOpponentWeapon: at Thumb 0x50e5a–0x50e66;
+commandDefend computes -3 and sends the same setter at 0x50f0e–0x50f1a.
+GameStage.setOpponentWeapon: (0x16410–0x16416) writes the GameStage
+opponentWeapon ivar at +124. The direct selection path therefore commits
+the selected sentinel before the normal GameStage.enterBattle /
+Battle.initWithUnit:weapon:againstUnit:counterWeapon: route. Battle uses
+that counterWeapon in the primary attack calculation; -2/-3 apply their
+distinct forecast/result modifiers, and the negative counterWeapon prevents
+the separate opponent counterattack.
+
+The earlier target-change exception remains: changeOpponentUnit: calls
+selectWeapons and can overwrite GameStage.opponentWeapon with the ordinary
+counter weapon while the ally-side local panel cache continues to show
+Evade/Defend. The prior broad statement about direct button selection was
+incorrect; use this correction instead. Exact Thumb ranges and the
+target-change caveat are in docs/OPEN_MAP_UI_ANALYSIS.md. No runtime change
+or weighted-progress increase.
