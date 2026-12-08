@@ -1718,3 +1718,26 @@ Evidence is from the retained original ARMv7 Mach-O
 (SHA-256 `495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148`).
 This is static binary analysis; no live UIKit interaction or new runtime
 adapter is claimed.
+
+
+## 2026-12-08 — AttackSetup re-entry rebuilds weapon selection
+
+The FieldMapScreen.showAttackPanel: path calls beginWithStage:attacker: on the OpenBattleSetupController retained by the FieldMapScreen. The subclass implementation (Thumb 0x4a758–0x4a7b4) calls the superclass implementation first and then presentViews; tutorial presentation is a later conditional step.
+
+### Base begin sequence
+
+BattleSetupController.beginWithStage:attacker: (Thumb 0x513cc–0x51657) starts by replacing the controller's gameStage (+28) and attackerType (+32) inputs with the new arguments. It then hides the FieldMapScreen's active-Unit info, Unit info and Field info, calls prepareViews and selectWeapons, sets the Cancel and Evade buttons' selected state to NO, and calls showOtherButtons.
+
+The method next reads the current GameStage active Unit and its isAllyUnit result, then refreshes the controller's ally/enemy Unit references, status panels, weapon-list contents and battle-status presentation from the current attack participants. It does not simply redisplay the previously populated panel.
+
+### Weapon choice and availability are recomputed
+
+BattleSetupController.selectWeapons (Thumb 0x51658–0x5186a) first zeroes all **seven** entries of the weaponUsable byte array. It then branches on attackerType. For ordinary player attack setup (attackerType == 0), it obtains the current GameStage.activeUnit and opponentUnit, reads the current didMove state, asks the attacking Unit for its default weaponForAttackAgainst:hasMoved:isCounter:usability: choice, and applies that through setActiveWeapon:. It separately asks the opponent Unit for its counter-weapon choice and applies it through setOpponentWeapon:. The remaining selector path regenerates the weapon-usability flags with getWeaponsUsable:forAttackAgainst:hasMoved:isCounter: and updates the panel's status.
+
+The two weapon indices are controller ivars allyWeapon (+44) and enemyWeapon (+48); the seven-byte availability buffer is the weaponUsable pointer at +52. The previous indices are not the source of truth for the next panel opening: the new begin path re-resolves the participants and re-runs weapon selection and availability calculation.
+
+### Consequence for Cancel → choose another target → AttackSetup
+
+Cancel's delayed return to the saved OpenMap state does not itself need to zero the weapon list. Once the player selects an attack target again and the screen opens AttackSetup, the begin path reinitializes the participant/status presentation and recomputes both weapon choices and all seven usability entries from the new current state. Therefore the previous target's selected weapon/availability presentation is not carried forward as a trusted setup.
+
+Evidence: retained ARMv7 Mach-O, SHA-256 495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148; class ivars and IMPs are cross-checked against the Objective-C metadata dump. This is static binary analysis, not a runtime UI test.
