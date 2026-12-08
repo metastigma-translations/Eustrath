@@ -1876,3 +1876,18 @@ stale at -2/-3. Together these two transitions identify reciprocal
 UI/GameStage desynchronization paths. Static binary result only; not a
 device-tested reproduction. Detailed call-site evidence is in
 docs/OPEN_MAP_UI_ANALYSIS.md. No runtime change or progress increase.
+
+
+## 2026-12-08 — Evade / Defend button-state transition rules completed
+
+The two mode commands are unconditional mutually exclusive button setters,
+not toggles: Evade clears Defend then selects itself; Defend clears Evade
+then selects itself. Repeating the same button press does not turn the mode
+off. A normal valid player weapon selection clears both buttons, but its
+attackerType == 0 branch only writes GameStage.activeWeapon and
+allyStatus.weapon, leaving the old GameStage.opponentWeapon sentinel stale.
+Changing target does not clear either button; selectWeapons replaces
+GameStage weapon fields while the selected mode visual and ally panel
+sentinel persist. These transition rules and exact controller ivar offsets
+are recorded in docs/OPEN_MAP_UI_ANALYSIS.md. This remains static source
+analysis, not a live-device test. No runtime change or progress increase.
