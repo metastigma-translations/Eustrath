@@ -2130,3 +2130,23 @@ treated this method as a confirmed end-of-battle callback. Its internal
 loop semantics remain documented; caller/callback discovery is open.
 Evidence and the selector-ref cross-check are in docs/OPEN_MAP_UI_ANALYSIS.md.
 No runtime implementation or progress increase.
+
+
+## 2026-12-08 — normal Battle completion uses battleSceneFinished; PP cost settlement caller unresolved
+
+The real ordinary battle completion route was traced. Battle.showBattleAnimation
+calls Battle.battleSceneFinished; BattleScreen.viewDidDisappear: can also
+schedule battleSceneFinished through performSelector:withObject:afterDelay:.
+battleSceneFinished applies the attack result, checks opponentCountered,
+signals user touch, resets didAttack and signals turn-finished. It does not
+call Battle.finishBattle, Pilot.battlePPUsed or
+Pilot.consumeTempActPPsCost. Neither showBattleAnimation nor the screen
+disappearance callback sends finishBattle, and a binary-wide static
+selector/IMP scan did not find another direct caller. Therefore the
+Battle.finishBattle method's Will-cost loop is confirmed internally, but
+not confirmed as part of normal battle-screen completion. Do not model
+temporary PP Will costs as automatically settled on every ordinary Battle
+until the actual caller or alternate cost path is found. The actual
+completion method is battleSceneFinished. Full call sequence and Thumb
+ranges are in docs/OPEN_MAP_UI_ANALYSIS.md.
+No runtime implementation or progress increase.
