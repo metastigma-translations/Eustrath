@@ -2329,3 +2329,17 @@ That panel method's selector is loaded at 0x1df4a but not sent; its caller
 remains unproven. Do not merge the live NPC psychic route with the dormant
 type-2 panel implementation. Exact register/stack evidence is in
 docs/OPEN_MAP_UI_ANALYSIS.md.
+
+
+## 2026-12-08 — PP5 Full Force is called only when runNonPlayerTurn has a selected opponent
+
+The live GameStage.runNonPlayerTurn code checks the accepted Map opponent
+at Thumb 0x1deae. A nil opponent branches to the targetless
+moveAsMovePattern: path and skips Full Force. A non-nil opponent causes
+an actual objc_msgSend of Unit.aiUseFullForce to GameStage.activeUnit at
+0x1debe; the selected primary weapon is written to GameStage.activeWeapon
+afterwards at 0x1deca. The Unit method uses Pilot.canUsePP:5 and its
+modulo-10 threshold, then commits success through Pilot.activatePP:5.
+This PP5 action is therefore a normal activation on the selected-target
+route, not a temporary probe like PP9/10/12. Full Thumb evidence and
+branch ordering are in docs/OPEN_MAP_UI_ANALYSIS.md.
