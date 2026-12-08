@@ -2390,3 +2390,33 @@ are eligible. This is conditional on the actual Will and PP5 cost; no claim
 is made that every PP5 activation blocks a later ability. Exact instruction
 ordering and method ranges are in docs/OPEN_MAP_UI_ANALYSIS.md. No runtime
 implementation or progress increase.
+
+
+## 2026-12-08 — resume checkpoint: BattleSetup response panel and live NPC PP sequence
+
+The type-1 BattleSetup implementation is conditional/dormant: if called,
+its response weapon chooser and Evade/Defend commands write
+GameStage.opponentWeapon (-2/-3 or a regular counter slot) while preserving
+the already selected GameStage.activeWeapon primary attack. However,
+GameStage.showAttackPanelForAIAttack has no proven static caller; its only
+apparent reference in runNonPlayerTurn is a selector-address load with no
+objc_msgSend. The actual live NPC method sends moveAsMovePattern: and
+continues to maybeDoBattle. Do not describe the type-1 panel as the proven
+normal incoming-AI-attack UI.
+
+The real selected-opponent runNonPlayerTurn order is PP9/10/12
+probe + strict-improvement reactivation (PP9 success short-circuits; accepted
+PP10 can remain active during PP12), then PP5 Full Force on activeUnit.
+Successful PP5 goes through Pilot.activatePP:5 and immediately changes Will
+through Pilot.adjustWillPower:. After movement/focus, the active Unit runs
+aiUsePsychicsAgainst:opponentWeapon:withWeapon: against the selected target;
+then GameStage stores opponentUnit and opponentWeapon=-1 before maybeDoBattle.
+The immediate PP5 Will cost therefore precedes PP0–PP4 eligibility and
+tactical thresholds. Temporary PP flags feed battle calculations, but the
+normal Battle completion route currently has no identified caller for
+Battle.finishBattle / consumeTempActPPsCost; guaranteed temporary-PP Will
+settlement is not claimed.
+
+This is the current handoff checkpoint. Detailed instruction ranges,
+method semantics and SHA-256 evidence are in docs/OPEN_MAP_UI_ANALYSIS.md.
+No runtime change or weighted project progress increase.
