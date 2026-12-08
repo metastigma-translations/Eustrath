@@ -671,6 +671,56 @@ Because every one of these callers uses the getter that unconditionally returns 
 
 This is a binary-level implementation defect/asymmetry, not evidence that the option was intentionally designed to be permanently off: the setter, UI control, and multiple nonzero consumer branches all exist, while the getter masks the stored value.
 
+## MapTouchView — native touch routing and tap-vs-drag lifecycle
+
+The NIB-owned `MapTouchView` is the input front end for the FieldMapScreen. The Objective-C metadata records these methods and IMPs:
+
+| Method | Thumb IMP | Role |
+|---|---:|---|
+| `touchesBegan:withEvent:` | `0x15e1c` | Store active touch count and start single-touch tracking. |
+| `touchesMoved:withEvent:` | `0x16044` | Update single-touch drag state and dispatch drag deltas. |
+| `touchesEnded:withEvent:` | `0x15f38` | Complete drag, or convert an undragged touch into a cell tap. |
+| `touchesCancelled:withEvent:` | `0x15dc8` | Send a terminal drag callback only when a single-touch drag was active. |
+| `startTrackingSingleTouch:` | `0x161f8` | Capture the initial point and initialize drag tracking. |
+| `resetTracking` | `0x15d70` | Clear the in-drag and touch-count state. |
+| `setUiController:` | `0x15e6c` | Store the controller and snapshot its relative-drag policy. |
+
+The MapTouchView instance fields are `mapScreen` at +36, `uiController` at +40, `touchOrigin` at +44, `inDrag` at +52, `numTouches` at +56, `relativeDrag` at +60, and `lastPosition` at +64.
+
+### Controller policy is captured when MapTouchView is wired
+
+`setUiController:` stores the supplied `MapUiController` pointer and immediately asks it for `wantsRelativeDrag`; the returned BOOL is stored in the MapTouchView `relativeDrag` byte. This policy is cached at attachment time rather than re-queried on every move.
+
+The controller's policy therefore changes the interpretation of drag deltas, while the MapTouchView remains responsible for recognizing and dispatching the physical gesture.
+
+### Touch begin and single-touch tracking
+
+`touchesBegan:withEvent:` sends `count` to the supplied touches set and stores the result in `numTouches`. Only when the count is exactly **1** does it send `anyObject` to the set and call `startTrackingSingleTouch:` with that UITouch.
+
+`startTrackingSingleTouch:` calls `locationInView:self`, copies the returned CGPoint into both `touchOrigin` (+44) and `lastPosition` (+64), and writes **NO** to `inDrag` (+52). It does not notify the controller of a tap at touch-begin time.
+
+This gives the tap/drag recognizer a stable origin and last-delivered position. Multi-touch begins do not establish this single-touch baseline.
+
+### Touch end: drag callback vs cell tap
+
+`touchesEnded:withEvent:` obtains an arbitrary UITouch from the ended-touch set using `anyObject`, then calls `locationInView:self`.
+
+It then branches on the stored state:
+
+- If `inDrag` is YES, it computes the final delta against `lastPosition`, calls `uiController.dragBy:` with that CGPoint, and calls `uiController.dragEnded`. It does not send `tappedCell:`.
+- If `inDrag` is NO, it continues only when the stored `numTouches` equals **1**. It converts the screen point with `FieldMapScreen.cellOfScreenPosition:`, checks the resulting cell through `FieldMapScreen.isValidCell:`, and only on YES sends `uiController.tappedCell:` with that CGPoint.
+- If the cell is outside the valid map, or the gesture began with more than one touch, no tap callback is sent.
+
+After either path, the method calls `resetTracking`. The conversion/validation/tap order is visible at Thumb `0x15fba–0x15ffc`; the terminal tracking reset is at `0x16000`.
+
+This proves the earlier state-handler tap analysis is downstream of a concrete screen-coordinate → map-cell conversion and map-bounds gate; a raw screen touch is never passed directly to `OpenMapUiController.tappedCell:`.
+
+### Touch cancellation
+
+`touchesCancelled:withEvent:` checks both `inDrag == YES` and `numTouches == 1`. Only that case sends `uiController.dragBy:` with the native zero CGPoint and then `uiController.dragEnded`. A cancelled non-drag tap, or a multi-touch gesture, does not get converted into a tap and does not issue this drag completion callback.
+
+Unlike `touchesEnded:`, the cancel method does not call `resetTracking` in its body. The next `touchesBegan:` overwrites the touch-count field and a new `startTrackingSingleTouch:` resets `inDrag`; keep this distinction rather than adding an unobserved reset call.
+
 ## Important boundaries / still not claimed
 
 - This analysis reconstructs tap routing, eligibility gates, and target-selection transitions from the original ARMv7 code.
