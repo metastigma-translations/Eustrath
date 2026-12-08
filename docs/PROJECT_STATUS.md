@@ -1852,3 +1852,27 @@ This is static original-binary evidence, not a device-tested reproduction;
 it is classified as a likely original UI/state bug pending an alternate
 reset/guard audit. Thumb ranges and argument sequence are documented in
 docs/OPEN_MAP_UI_ANALYSIS.md. No port change or weighted-progress increase.
+
+
+## 2026-12-08 — Evade / Defend button selection survives target changes while Battle fields reset
+
+The original selector/call-site audit confirms the target-change direction
+of the sentinel split. changeOpponentUnit: calls selectWeapons, rebinds
+enemyStatus and refreshes the status panels, but does not call setSelected:
+on either Evade or Defend. The complete selectWeapons body contains no
+setSelected: selector call; it recalculates and writes GameStage active and
+opponent weapon indices, then refreshes usability. Therefore after selecting
+Evade/Defend and changing target, the UI button remains selected and
+allyStatus.weapon/controller.allyWeapon retain -2/-3, while
+GameStage.opponentWeapon is overwritten with the new target's ordinary
+counter weapon. The enemy status panel is rebound to the new target and
+the forecast continues to display the sentinel mode even though the Battle
+constructor receives the ordinary counter index.
+
+This is the mirror image of selecting a normal player weapon after
+Evade/Defend: selectWeapon: deselects both mode buttons and restores the
+ally panel's ordinary weapon value but leaves GameStage.opponentWeapon
+stale at -2/-3. Together these two transitions identify reciprocal
+UI/GameStage desynchronization paths. Static binary result only; not a
+device-tested reproduction. Detailed call-site evidence is in
+docs/OPEN_MAP_UI_ANALYSIS.md. No runtime change or progress increase.
