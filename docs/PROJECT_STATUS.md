@@ -2180,3 +2180,13 @@ the actual normal battle completion chain still has no identified route to
 the only known temporary-PP Will-cost consumer (Battle.finishBattle).
 Do not conflate ordinary turn Will changes with temporary PP cost payment.
 See docs/OPEN_MAP_UI_ANALYSIS.md for exact ranges and selector checks.
+
+
+### 2026-12-08 — battleSceneFinished entry paths are showBattle-dependent, not duplicate
+
+Battle.showBattleAnimation branches on DarkTouch.showBattle. When enabled,
+it opens BattleScreen and returns; BattleScreen.viewDidDisappear:
+subsequently schedules battleSceneFinished. When disabled, it skips the
+screen and invokes battleSceneFinished directly. These are mutually
+exclusive branches, not evidence that the callback fires twice for one
+battle. See docs/OPEN_MAP_UI_ANALYSIS.md for exact Thumb branch points.
