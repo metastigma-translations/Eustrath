@@ -510,6 +510,93 @@ then calls `show` and releases it. On success, the failure alert is skipped. The
 
 `SystemPanel.changeSettings` (Thumb `0x2b18c`) plays sound **0x1a**, calls `closePanel`, obtains `[PreferencePanel screen]`, then sends `presentAsModalScreen` to that screen. The settings route is a separate modal screen transition, not a SystemPanel tab and not an in-place toggle of the map.
 
+## PreferencePanel — controls, callbacks, phase gating, and persistence
+
+`SystemPanel.changeSettings` closes the SystemPanel and presents `[PreferencePanel screen]` modally. The PreferencePanel's NIB is `PreferencePanel` (class method `nibName`, Thumb `0x2df4c`). Its 11 instance ivars are:
+
+| Ivar | Offset | UIKit type |
+|---|---:|---|
+| `musicVolume` | +128 | UISlider |
+| `soundVolume` | +132 | UISlider |
+| `gameLanguage` | +136 | UISegmentedControl |
+| `mapControlScheme` | +140 | UISegmentedControl |
+| `mapControlLabel` | +144 | UILabel |
+| `showBattle` | +148 | UISwitch |
+| `showBattleLabel` | +152 | UILabel |
+| `resetTutorialButton` | +156 | UIButton |
+| `noChangeLabel` | +160 | UILabel |
+| `autoPlayMode` | +164 | UISegmentedControl |
+| `defaultTintColor` | +168 | UIColor |
+
+### View creation and value initialization
+
+`PreferencePanel.viewDidLoad` (Thumb `0x2e67c`) calls its superclass, then invokes `setupSlider:` for both volume sliders. It configures the Reset Tutorial button's background images for its control states and captures the language control's initial tint color in `defaultTintColor`.
+
+`PreferencePanel.viewDidAppear:` (Thumb `0x2e38c`) calls the superclass, resolves `DarkTouch.gameStage`, and branches on whether a GameStage exists and whether `GameStage.phase == 4`. The two branches configure the language / map-control part of the panel differently. Both paths converge on `setValues` before returning, so the controls are synchronized from DarkTouch values after every presentation. The precise visibility/color effects are represented by the native branch and control ivars in this method; do not infer a different GameStage phase name from the numeric constant alone.
+
+`PreferencePanel.setValues` (Thumb `0x2dfcc`) reads the singleton `DarkTouch` and populates the controls:
+
+- `musicVolume` / `soundVolume`: call `setValue:animated:` on the two sliders with animated = NO.
+- `gameLanguage` / `mapControlScheme`: call `setSelectedSegmentIndex:` with the corresponding DarkTouch getters.
+- `showBattle`: call `setOn:animated:` with animated = NO.
+- `autoPlayMode`: call `setSelectedSegmentIndex:` with `DarkTouch.autoPlayMode`.
+
+### Change callbacks and immediate effects
+
+| Callback | Thumb IMP | Native action |
+|---|---:|---|
+| `musicVolumeChanged:` | `0x2e254` | Read sender `value`; call `DarkTouch.setMusicVolume:`. |
+| `soundVolumeChanged:` | `0x2e214` | Read sender `value`; call `DarkTouch.setSoundVolume:`. |
+| `gameLanguageChanged:` | `0x2e1ac` | Read `selectedSegmentIndex`; call `DarkTouch.setGameLanguage:`. |
+| `mapControlSchemeChanged:` | `0x2e16c` | Read `selectedSegmentIndex`; call `DarkTouch.setMapControlScheme:`. |
+| `changeShowBattleState:` | `0x2e12c` | Read sender `isOn`; call `DarkTouch.setShowBattle:`. |
+| `autoPlayModeChanged:` | `0x2e0ec` | Read `selectedSegmentIndex`; call `DarkTouch.setAutoPlayMode:`. |
+| `clearTutorialHistory` | `0x2e1ec` | Resolve `DarkTouch.tutorialPanel`; call `TutorialPanel.clearHistory`. |
+
+The preference setters have different native side effects:
+
+- `DarkTouch.setMusicVolume:` stores the float in the DarkTouch ivar at +36 and forwards the new value to `SoundManager.setMusicVolume:`. This is an immediate runtime audio-volume update.
+- `DarkTouch.setSoundVolume:` stores the float in the DarkTouch ivar at +40. It does not send a corresponding SoundManager setter from this method.
+- `DarkTouch.setGameLanguage:` and `setMapControlScheme:` store their integer values in their respective DarkTouch ivars (+44 and +48).
+- `DarkTouch.setShowBattle:` stores its BOOL in the DarkTouch ivar at +52.
+- `DarkTouch.setAutoPlayMode:` stores its unsigned integer in the DarkTouch ivar at +56, then calls `UIApplication.setIdleTimerDisabled:` with **NO when the selected value is zero and YES when it is nonzero**. This callback changes the OS idle-timer policy immediately.
+
+There is an unusual, directly verified asymmetry for Auto Play: `DarkTouch.autoPlayMode` (Thumb `0x2a60`) returns the constant integer **0**, rather than reading the ivar written by `setAutoPlayMode:`. Since `PreferencePanel.setValues` reads that getter, it always sets the Auto Play segmented control to index 0 on panel presentation. The save-preferences dictionary described below does not include the Auto Play ivar either. Do not treat this selector as a reliable persistent getter for the previously selected value.
+
+### Reset Tutorial and close/save behavior
+
+`clearTutorialHistory` is separate from changing the Game Language or volume controls. It delegates to `TutorialPanel.clearHistory` through the DarkTouch singleton.
+
+`PreferencePanel.closePanel` (Thumb `0x2e294`) performs:
+1. SoundManager sound **0x1b**.
+2. `ScreenViewController.dismissModalScreen`.
+3. `DarkTouch.savePreferences`.
+
+Thus settings are applied through their callbacks while the panel is open; closing the panel then serializes the preference values. The modal is dismissed before the explicit savePreferences call in the native instruction order.
+
+### Preference file format and asymmetric load/save set
+
+`DarkTouch.application:didFinishLaunchingWithOptions:` calls `loadPreferences` (Thumb `0x3350`) after preparing the save directory. The loader (Thumb `0x3588`) obtains `_DLPreferenceFilePath`, asks `NSFileManager.defaultManager` for `contentsAtPath:`, parses the bytes through `NSPropertyListSerialization.propertyListFromData:mutabilityOption:format:errorDescription:`, and reads only two keys from the resulting dictionary:
+
+- `musicVolume` → `floatValue` → `DarkTouch.setMusicVolume:`.
+- `soundVolume` → `floatValue` → `DarkTouch.setSoundVolume:`.
+
+`DarkTouch.savePreferences` (Thumb `0x368c`) builds a mutable dictionary and serializes five values as a property list using `NSPropertyListSerialization.dataFromPropertyList:format:errorDescription:` (native format argument **100**), then writes the data to `_DLPreferenceFilePath` with `writeToFile:atomically:` and atomic flag **YES**. The five stored keys and source fields are:
+
+| Property-list key | DarkTouch field / encoding |
+|---|---|
+| `musicVolume` | +36, NSNumber `numberWithFloat:` |
+| `soundVolume` | +40, NSNumber `numberWithFloat:` |
+| `gameLanguage` | +44, NSNumber `numberWithInt:` |
+| `mapControlScheme` | +48, NSNumber `numberWithInt:` |
+| `showBattle` | +52, NSNumber `numberWithBool:` |
+
+This establishes an implementation asymmetry: the save method writes five keys, while the only `loadPreferences` method reads just the two volume keys. The saved language, map-control and show-battle entries are not read by this loader. Auto Play (+56) and testMode (+53) are not among the five serialized fields. This is a fact about the observed loader/saver pair; it does not prove that no other external mechanism can ever set those fields.
+
+### Phase-aware restrictions
+
+The `viewDidAppear:` branch uses `DarkTouch.gameStage` and its numeric `phase` to configure the Language and Map Control settings differently during a running stage than when there is no GameStage or the phase equals **4**. The original code restores the normal tint using the captured `defaultTintColor` in the alternate branch and uses the brown tint in the running-stage branch. Keep the condition as `gameStage == nil || phase == 4` versus `gameStage != nil && phase != 4`; do not rename phase 4 without separate evidence.
+
 ## Important boundaries / still not claimed
 
 - This analysis reconstructs tap routing, eligibility gates, and target-selection transitions from the original ARMv7 code.
