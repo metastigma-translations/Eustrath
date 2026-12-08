@@ -9,7 +9,7 @@ class ReferenceValueTests(unittest.TestCase):
     def test_position_is_two_signed_decimal_integers(self):
         value = parse_reference_value("pos", "  -2   19 ")
         self.assertTrue(value.valid)
-        self.assertEqual(value.value_kind, "integer_tuple")
+        self.assertEqual(value.value_kind, "coordinate_pair")
         self.assertEqual(value.integer_values, (-2, 19))
 
     def test_region_is_four_integers(self):
@@ -28,7 +28,7 @@ class ReferenceValueTests(unittest.TestCase):
     def test_hit_is_not_a_boolean_flag(self):
         value = parse_reference_value("hit", "-1")
         self.assertEqual(value.integer_value, -1)
-        self.assertEqual(value.value_kind, "integer_tuple")
+        self.assertEqual(value.value_kind, "integer")
 
     def test_attribute_value_is_raw_and_can_contain_spaces_or_equals(self):
         value = parse_reference_value("attr", "bossunit=Huben Draknir=primary")
