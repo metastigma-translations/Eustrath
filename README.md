@@ -27,6 +27,7 @@ The original executable is used as a behavioral reference. It is not itself port
 - `tools/analyze_scenarios.py` — lexical command/reference inventory without printing dialogue.
 - `tools/scenario_parser.py` and `tools/parse_scenarios.py` — source-positioned structural parser and dialogue-free structural report.
 - `tools/dialogue_format.py` — lossless extraction of observed speaker/anchor prefixes and choice-option identifiers.
+- `tools/reference_values.py` — typed, loss-preserving decoding of coordinate, region and integer references plus raw attribute assignments.
 - `tools/scenario_semantics.py` and `tools/inspect_semantics.py` — evidence-backed command shapes, typed `#set` values, event predicates, and metadata extraction.
 - `tools/index_nib_resources.py` — reproducible NIBArchive validation and explicit image-placeholder/consumer index.
 
