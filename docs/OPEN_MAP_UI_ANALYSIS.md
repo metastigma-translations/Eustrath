@@ -719,7 +719,7 @@ This proves the earlier state-handler tap analysis is downstream of a concrete s
 
 `touchesCancelled:withEvent:` checks both `inDrag == YES` and `numTouches == 1`. Only that case sends `uiController.dragBy:` with the native zero CGPoint and then `uiController.dragEnded`. A cancelled non-drag tap, or a multi-touch gesture, does not get converted into a tap and does not issue this drag completion callback.
 
-Unlike `touchesEnded:`, the cancel method does not call `resetTracking` in its body. The next `touchesBegan:` overwrites the touch-count field and a new `startTrackingSingleTouch:` resets `inDrag`; keep this distinction rather than adding an unobserved reset call.
+Unlike `touchesEnded:`, the cancel method does not call `resetTracking` in its body. A subsequent `touchesBegan:` overwrites the touch-count field, but `startTrackingSingleTouch:` (and therefore the `inDrag = NO` reset) runs only when that callback's touches set contains exactly one touch. A callback with a count other than one leaves the prior `inDrag` byte untouched; the consequences across multi-touch callback sequences are recorded separately below.
 
 ## Drag threshold, coordinate scaling, and controller-specific panning
 
@@ -1261,6 +1261,23 @@ The previously decoded `FieldMapScreen.initWithNibName:bundle:` (Thumb `0x302b8`
 `MapTouchView.setUiController:` (Thumb `0x15e6c`) stores the supplied controller in its own `uiController` ivar at **+40**, sends `wantsRelativeDrag` to it (selector reference `0x79d50`), then stores the returned BOOL in `relativeDrag` at **+60**. This confirms why OpenMap's relative-drag policy is cached before the first touch-move event.
 
 **Conclusion:** the controller binding is now fully explained by an actual serialized NIB outlet plus the original `awakeFromNib` message sequence and the FieldMapScreen getter/ivar writer. This closes the previously open MapTouchView → MapUiController wiring question; it is not an inferred UIKit convention or a guess from class names.
+
+
+## Touch callback cardinality and cancellation-state facts — 2026-12-08
+
+This checkpoint records the callback-state facts established so far. It distinguishes the count of objects in a UIKit callback's `touches` set from a continuously queried count of all contacts currently down. The current disassembly observations concern the callback parameter's `count`; no use of `UIEvent.allTouches` has been established.
+
+| Callback / branch | Confirmed operation | State effect |
+|---|---|---|
+| `touchesBegan:withEvent:` (Thumb `0x15e1c`) | Sends `count` to the supplied touches set and stores the result in ivar `numTouches` (+56). | Replaces the saved count with this callback set's count. |
+| `touchesBegan:`, count exactly 1 | Sends `anyObject` to the set and calls `startTrackingSingleTouch:`. | Captures the initial point into `touchOrigin` (+44) and `lastPosition` (+64), and sets `inDrag` (+52) to NO. |
+| `touchesBegan:`, count other than 1 | Branches around `startTrackingSingleTouch:`. | Does not establish a new single-touch origin and does not execute that method's `inDrag = NO` store. |
+| `touchesCancelled:withEvent:` (Thumb `0x15dc8`) | Checks `inDrag == YES` and `numTouches == 1`; only that branch sends zero `dragBy:` followed by `dragEnded`. | Does not itself call `resetTracking` and does not clear `inDrag` or `numTouches`. |
+| `touchesEnded:withEvent:` (Thumb `0x15f38`) | Handles active drag completion or an undragged one-touch tap, then calls `resetTracking`. | This is the established terminal path that clears the saved drag/touch tracking state. |
+
+**Correction to the earlier note:** saying that every subsequent `touchesBegan:` resets `inDrag` was too broad. It overwrites `numTouches`, but only a callback with exactly one touch reaches `startTrackingSingleTouch:` and clears `inDrag`. A callback with a different set count does not take that reset path.
+
+The exact `touchesMoved:` count-update ordering and full sequences across pointer addition/removal/cancellation remain open in this checkpoint. They must be recorded only after the remaining branches and register/ivar dataflow are closed. No inferred UIKit lifecycle guarantee is substituted for the native implementation.
 
 
 ## Important boundaries / still not claimed
