@@ -3883,3 +3883,31 @@ Evidence: Battle.battleSceneFinished 0x27ccc–0x27d5c;
 GameStage.finishTurn 0x1da60–0x1dbb0; Battle.finishBattle
 0x279e4–0x27c7c; selector reference cross-check for
 consumeTempActPPsCost.
+
+
+### Correction: the two battleSceneFinished entry routes are mutually exclusive
+
+The Battle.showBattleAnimation branch is selected by
+DarkTouch.showBattle; it is not an unconditional direct callback plus an
+additional screen callback.
+
+- When showBattle is **true**, Battle.showBattleAnimation opens the
+  BattleScreen through FieldMapScreen.showBattleScreenForBattle: and
+  returns from its screen-opening branch. The BattleScreen lifecycle then
+  reaches viewDidDisappear:, which schedules battleSceneFinished on the
+  Battle object after the native delay.
+- When showBattle is **false**, the method does not open the BattleScreen.
+  It runs the non-screen result/effect path and calls
+  Battle.battleSceneFinished directly before returning.
+
+Thus the normal preference-controlled flow has one intended
+battleSceneFinished entry path per branch: direct completion when the
+battle screen is disabled, or the delayed disappearance callback when the
+screen is enabled. Do not interpret the existence of both selector call
+sites as proof that both fire for the same battle.
+
+Thumb evidence: Battle.showBattleAnimation 0x27f08–0x27fee
+(showBattle test and branch 0x27f2a–0x27f4c; direct completion
+0x27fdc); BattleScreen.viewDidDisappear: 0x227c4–0x22802;
+DarkTouch.showBattle selector reference at the showBattleAnimation
+branch. 
