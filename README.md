@@ -23,10 +23,12 @@ The original executable is used as a behavioral reference. It is not itself port
 ### Data tools
 
 - `tools/eustrath_des.py` and `tools/decrypt_scenarios.py` — dependency-free DES decryption matching the original `.isn` loader, including the unchanged partial-block tail.
-- `tools/validate_maps.py` — validates and summarizes `.fd` map grids.
+- `tools/validate_maps.py` and `tools/field_info.py` — validate `.fd` grids and resolve the native 37-entry `fieldType` table with Walk/Hover/Fly costs.
 - `tools/analyze_scenarios.py` — lexical command/reference inventory without printing dialogue.
 - `tools/scenario_parser.py` and `tools/parse_scenarios.py` — source-positioned structural parser and dialogue-free structural report.
-- `tools/scenario_semantics.py` and `tools/inspect_semantics.py` — evidence-backed command shapes, event predicates, and metadata extraction.
+- `tools/dialogue_format.py` — lossless extraction of observed speaker/anchor prefixes and choice-option identifiers.
+- `tools/scenario_semantics.py` and `tools/inspect_semantics.py` — evidence-backed command shapes, typed `#set` values, event predicates, and metadata extraction.
+- `tools/index_nib_resources.py` — reproducible NIBArchive validation and explicit image-placeholder/consumer index.
 
 ### Headless runtime foundation
 
@@ -116,4 +118,4 @@ The headless CLI accepts decoded UTF-8 scenario text. Its JSON summary omits dia
 5. Windows/Linux native client — C++17/SDL3 Stage01 loader, 37 terrain types, native mobility/reachability, first logical Huben move, CMake and CI artifacts are present; native turn scheduler, remaining gameplay, original assets, audio and save/load remain.
 6. Android platform adapter reusing the same core.
 
-See `docs/NATIVE_CLIENT.md`, `docs/DESKTOP_PROTOTYPE.md`, `docs/PROJECT_STATUS.md`, `docs/SOURCE_MATERIALS.md`, `docs/PORTABILITY_AUDIT.md`, `docs/SCENARIO_FORMAT.md`, `docs/SCRIPT_SEMANTICS.md`, `docs/HEADLESS_RUNTIME.md`, `docs/OPEN_MAP_UI_ANALYSIS.md`, and `docs/ROADMAP.md`.
+See `docs/NATIVE_CLIENT.md`, `docs/DESKTOP_PROTOTYPE.md`, `docs/PROJECT_STATUS.md`, `docs/SOURCE_MATERIALS.md`, `docs/PORTABILITY_AUDIT.md`, `docs/SCENARIO_FORMAT.md`, `docs/SCRIPT_SEMANTICS.md`, `docs/FIELD_MAP_FORMAT.md`, `docs/NIB_ARCHIVE_FORMAT.md`, `docs/ASSET_REFERENCE_INDEX.md`, `docs/NIB_RESOURCE_INDEX.csv`, `docs/HEADLESS_RUNTIME.md`, `docs/OPEN_MAP_UI_ANALYSIS.md`, and `docs/ROADMAP.md`.
