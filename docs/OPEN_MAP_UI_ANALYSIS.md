@@ -1002,6 +1002,50 @@ The method body does not call `setAnimationDuration:`, `_DLWaitTime`, `moveViewB
 
 This confirms FocusedMap drag-to-cell behavior is a direct recenter operation, while automatic make-visible helpers are containment-driven scrolling requests. The two paths share `setFieldCenter:` but have different input geometry and animation control flow.
 
+## Screen-point conversion and the integer visible-cell rectangle
+
+The two screen/map conversion methods and the `visibleCells` method complete the viewport-coordinate contract.
+
+### `cellOfScreenPosition:` — touch-view point to logical cell
+
+`FieldMapScreen.cellOfScreenPosition:` (Thumb `0x306a4`) performs:
+
+1. Ask `fieldView` to `convertPoint:fromView:` using the supplied point and `touchView` as the source view.
+2. Pass the converted point to the static `+[FieldMapScreen cellOfMapPosition:]` helper.
+
+The receiver of the conversion message is the `fieldView` ivar (+156), and the source view is `touchView` (+152). The subsequent class helper performs the already documented float-to-signed-int truncation and signed division by 48.
+
+### `screenPositionOfCell:` — logical cell to touch-view point
+
+`FieldMapScreen.screenPositionOfCell:` (Thumb `0x30708`) performs the inverse view conversion:
+
+1. Build the **cell center**, not its top-left, through `_mapPosOfCell` (cell origin +24 on each axis).
+2. Ask `touchView` to `convertPoint:fromView:` with `fieldView` as the source view.
+3. Return the resulting CGPoint in touchView coordinates.
+
+Thus the pair is not simply an integer multiply/divide pair: it includes the UIView coordinate transform in each direction. The cell-to-screen path returns the cell center; the screen-to-cell path first converts into fieldView coordinates and then applies integer grid conversion.
+
+### `visibleCells` — viewport rectangle in cell units
+
+`FieldMapScreen.visibleCells` (Thumb `0x30758`) returns the project’s integer rectangle structure `{origin:{x,y}, size:{width,height}}`, not an NSArray of Unit/cell objects.
+
+Its sequence is:
+
+1. Obtain `touchView.bounds`.
+2. Convert that CGRect through `MapEffectView.convertRect:fromView:`, with `touchView` as the source view and the screen's `effectView` as receiver.
+3. Divide each of the four float fields independently by the native **48.0** cell-size constant.
+4. Convert each quotient to signed integer with `vcvt.s32.f32` (truncate toward zero) and store them as integer x, y, width, height fields in the returned rect structure.
+
+The four divided components are viewport origin x/y and viewport width/height. The method does not compute max-edge cell indices using ceil, does not call `CGRectIntegral`, and does not intersect/clamp the result against `Map.size` in its body. In particular, its width/height fields are the independently truncated viewport dimensions in cell units; do not silently reinterpret them as inclusive max-cell coordinates or as an enumerated list.
+
+### Unified coordinate path
+
+- **Touch → cell:** `MapTouchView` local point → `fieldView.convertPoint:fromView:touchView` → `cellOfMapPosition:` → signed truncation / 48.
+- **Cell → touch point:** cell coordinate → `_mapPosOfCell` (origin +24) → `touchView.convertPoint:fromView:fieldView`.
+- **Visible viewport → cell rectangle:** `touchView.bounds` → `effectView.convertRect:fromView:touchView` → independently divide origin and size components by 48 and truncate to signed integers.
+
+This closes the original implementation's coordinate conversions across the touch view, field view and effect overlay without conflating the logical map-bound check with what is currently visible.
+
 ## Important boundaries / still not claimed
 
 - This analysis reconstructs tap routing, eligibility gates, and target-selection transitions from the original ARMv7 code.
