@@ -2344,3 +2344,111 @@ callbacks rather than this generic temporary battle-ability path.
 
 Evidence from the retained ARMv7 Mach-O (SHA-256
 495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148).
+
+
+## 2026-12-08 — correction: counter-psychic Unit and weapon argument direction
+
+A register/ivar re-check corrects the argument ownership in the preceding
+Evade/Defend note. BattleSetupController.updateAiPsychic (Thumb
+0x510c8–0x51178) uses these verified inherited ivars:
+
+- attackerType: +32; method returns 0.0 without doing the counter pass if it
+  is not zero.
+- allyUnit: +36.
+- enemyUnit: +40.
+- allyWeapon: +44.
+- enemyWeapon: +48.
+
+For attackerType 0 the exact call is:
+
+enemyUnit.pilot.cancelTempActPPs;
+enemyUnit.aiUsePsychicsOnCounterAgainstUnit(
+    allyUnit, allyWeapon, enemyWeapon
+);
+
+The receiver is **enemyUnit**, argument 1 is **allyUnit**, argument 2
+(opponentWeapon) is **allyWeapon**, and argument 3 (withWeapon) is
+**enemyWeapon**. The Pilot whose temporary flags are cleared and then tested
+with battlePPActive / notifyBattleAbilityUsed is the **enemyUnit Pilot**,
+not the allyUnit Pilot. The method therefore clears stale enemy AI selections,
+recalculates the enemy's counter abilities against the player's current
+attack, then checks whether the enemy Pilot has a temporary ability active.
+If so it refreshes the panel, notifies that enemy Pilot and returns a 1.0-second
+delay for engageBattle; otherwise it returns zero delay.
+
+This leaves manually selected temporary PP flags on the player-controlled
+allyUnit Pilot intact. This is consistent with the panel's manual toggle path
+below. The earlier paragraph that assigned enemyWeapon to the
+opponentWeapon parameter and allyWeapon to withWeapon is superseded by this
+correction.
+
+## 2026-12-08 — manual BattleSetup combat-ability buttons traced
+
+BattleUnitStatusPanel.setUnit: (Thumb 0x4c4f8–0x4c61c) stores the Unit in
+the panel, obtains that Unit's Pilot and reads Pilot.isPlayerControlled.
+That Boolean is stored in the panel's isPlayerControlled ivar (+184). The
+five combat-ability buttons therefore accept manual input only when their
+panel Unit belongs to a player-controlled Pilot; the enemy AI status panel
+does not accept manual user toggles when its Pilot is not player-controlled.
+
+Both BattleUnitStatusPanel.baButtonPressed: (Thumb 0x4bc0c–0x4bc9a) and
+toggleCombatAbility: (Thumb 0x4badc–0x4bb6a) implement the same toggle path:
+
+1. Return immediately when panel isPlayerControlled is false.
+2. Resolve the incoming button in battleAbilityButtons with indexOfObject:.
+   NSNotFound (-1) is rejected; the resulting array index is used as the PP
+   index (0–4).
+3. Resolve panel Unit.pilot and read activePPLevel: for that index.
+4. If active, play sound **0x28** and call cancelTempActPP:.
+5. If not active, play sound **0x27** and call tempActPP:.
+6. Call setupController.updateBattleStatus to refresh both sides' displayed
+   forecast and ability-button states.
+
+The active state is thus a Pilot temporary PP flag, not a local UIButton-only
+selection. The array index itself is the PP index passed into activePPLevel:,
+cancelTempActPP: and tempActPP:.
+
+### Availability gate vs actual temporary activation
+
+BattleUnitStatusPanel.updateBattleAbilityButtons (Thumb
+0x4b920–0x4ba32) enables each of the five buttons using
+Pilot.canUseComabatAbility:. It separately sets the button selected state
+from activePPLevel: and hides the button when the learned ppLevel is zero.
+
+Pilot.canUseComabatAbility: (Thumb 0xbf88–0xbfb4) returns true only when
+WillPower is **greater than 49** and the learned PP level is positive. It
+does not call ppDisabled:.
+
+The actual add operation is Pilot.tempActPP: (Thumb 0xcd10–0xcd52), which
+calls Pilot.canUsePP:. That fuller gate (Thumb 0xbf00–0xbf3e) requires:
+WillPower > 49, learned ppLevel > 0, and ppDisabled: == false. Therefore
+the visual enabled gate and the mutation gate are not identical: a button
+may pass canUseComabatAbility: but tempActPP: can still leave the flags
+unchanged when canUsePP: rejects that PP. No claim is made that this
+necessarily occurs for the five standard combat abilities in normal play;
+the binary simply contains the extra disabled-state check on the mutation
+path.
+
+### Manual player PP and enemy AI PP remain separate
+
+For the ordinary player attack setup (attackerType 0), updateAiPsychic clears
+temporary PP selections on enemyUnit.pilot, then asks enemyUnit to choose
+its counter-psychics against allyUnit. It does not clear the manually toggled
+temporary PP flags on allyUnit.pilot. The manual player choices therefore
+remain available to the forecast / battle calculations while the enemy AI
+chooses its own response. The later Battle.finishBattle path separately
+settles temporary PP use and Will cost for both Pilots (previous section).
+
+The corrected argument direction also fixes the sentinel interpretation:
+Evade / Defend set both local status-panel weapon caches negative. In the
+counter pass, the enemy AI receives allyWeapon (-2/-3) as the incoming
+opponentWeapon argument, so Elude/Fortify evaluates that negative fallback
+record; it receives enemyWeapon (-2/-3) as withWeapon, so Aim/Strengthen are
+skipped by the withWeapon < 0 gate. Veto remains its Unit-only branch.
+
+Thumb ranges: BattleSetupController.updateAiPsychic 0x510c8–0x51178;
+BattleUnitStatusPanel.setUnit: 0x4c4f8–0x4c61c;
+toggleCombatAbility: 0x4badc–0x4bb6a; baButtonPressed:
+0x4bc0c–0x4bc9a; updateBattleAbilityButtons 0x4b920–0x4ba32;
+Pilot.canUseComabatAbility: 0xbf88–0xbfb4; Pilot.canUsePP:
+0xbf00–0xbf3e; Pilot.tempActPP: 0xcd10–0xcd52.
