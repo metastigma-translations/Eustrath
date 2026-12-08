@@ -1646,3 +1646,17 @@ toggleCombatAbility: event action. baButtonPressed: is a separate duplicate
 handler, but is not the NIB action string in these two files. PP7/PP11 are
 not part of this five-button group. See docs/OPEN_MAP_UI_ANALYSIS.md.
 No runtime implementation or progress increase.
+
+
+## 2026-12-08 — manual attacker PP choices persist when AttackSetup target changes
+
+BattleSetupController.changeOpponentUnit: stores the new enemy Unit, reruns
+selectWeapons and the counter-weapon selection, rebinds enemyStatus to the
+new target and calls updateBattleStatus. Neither changeOpponentUnit: nor
+selectWeapons clears allyUnit.pilot temporary PP flags. The attacker status
+panel remains bound to the same Pilot and its selected state is redrawn from
+activePPLevel:. Thus manually selected PP0–PP4 for the attacker survive a
+target change; the enemy panel is refreshed against the new opponent. A later
+commandEngage/updateAiPsychic recalculates the current enemy's counter PP from
+scratch. Exact sequence and Thumb ranges are in docs/OPEN_MAP_UI_ANALYSIS.md.
+No runtime implementation or progress increase.
