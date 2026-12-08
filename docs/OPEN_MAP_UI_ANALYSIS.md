@@ -4092,3 +4092,67 @@ maybeDoBattle send at 0x1df92; method body
 GameStage.showAttackPanelForAIAttack 0x177d8–0x1788a.
 Original ARMv7 Mach-O SHA-256:
 495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
+
+
+## 2026-12-08 — runNonPlayerTurn simulates high-index PP through forecast, then rolls flags back
+
+The real GameStage.runNonPlayerTurn path (Thumb 0x1dc20–0x1df9e) has a
+separate PP planning stage before its movement / final attack decision.
+It calls GameStage.unit:mayUsePP:minWill:expectation: for the active Unit
+and multiple high-index PP candidates. The method is a forecast simulation,
+not an activation callback.
+
+### Exact GameStage call sites
+
+The current active Unit is passed as the Unit argument; the map's
+battleExpectation: result is passed as the expectation buffer. The calls
+are:
+
+- PP **9**, minimum Will **110**: objc_msgSend at 0x1de72.
+- PP **10**, minimum Will **110**: objc_msgSend at 0x1de92.
+- PP **12**, minimum Will **125**: objc_msgSend at 0x1deaa.
+
+The expectation is first created by Map.battleExpectation: at
+0x1de58. The first call can update the expectation buffer; the later
+candidate calls receive the current buffer, allowing the candidates to be
+compared in sequence.
+
+### Simulation inside unit:mayUsePP:minWill:expectation:
+
+GameStage.unit:mayUsePP:minWill:expectation: (Thumb
+0x1d980–0x1da3c) does this:
+
+1. Resolve the supplied Unit's Pilot.
+2. Ask Pilot.canUsePP: for the requested index.
+3. Read Pilot.willPower and reject when it is not greater than the
+   supplied minWill threshold.
+4. Call Pilot.tempActPP: for the candidate index.
+5. Recalculate Map.battleExpectation: for the same Unit with that
+   temporary PP flag active.
+6. Call Pilot.cancelTempActPP: for the same index regardless of whether
+   the candidate forecast improved.
+7. Compare the candidate expectation against the caller's current
+   expectation. If improved, copy the candidate struct into the caller's
+   expectation buffer and return YES; otherwise return NO.
+
+The method does not call Pilot.activatePP:. Its temporary selection is
+always cancelled before return. The YES result means the forecast was
+improved and the output expectation was replaced; it does not mean the PP
+remains active or that Will was charged.
+
+### Keep this separate from the later battle-ability AI selector
+
+This planning method is distinct from the later
+Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon: call in
+runNonPlayerTurn (Thumb 0x1df44). That later selector uses the generic
+temporary PP0–PP4 battle-ability methods to prepare the actual participant
+flags for battle calculations. Do not model PP9/10/12 candidates from
+unit:mayUsePP:minWill:expectation: as persistent battle PP selections.
+
+Evidence: runNonPlayerTurn 0x1dc20–0x1df9e; Map.battleExpectation:
+0x9938 onward; GameStage.unit:mayUsePP:minWill:expectation:
+0x1d980–0x1da3c; PP call sites 0x1de72 (9), 0x1de92 (10),
+0x1deaa (12); Pilot.tempActPP: 0xcd10–0xcd52;
+Pilot.cancelTempActPP: 0xb7c0–0xb7da.
+Original Mach-O SHA-256:
+495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
