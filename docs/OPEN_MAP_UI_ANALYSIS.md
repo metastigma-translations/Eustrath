@@ -2167,3 +2167,50 @@ Relevant calls: Unit.aiUseEludeAndFortifyAgainstUnit:opponentWeapon:
 0x28960–0x28982; Unit.weaponInfo:againstUnit: 0x10ee4–0x110ea.
 Original Mach-O SHA-256:
 495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
+
+
+## 2026-12-08 — exact Elude / Fortify comparison sequence with BattleSetup weapon values
+
+The complete temporary-PP simulation order in
+Unit.aiUseEludeAndFortifyAgainstUnit:opponentWeapon: (Thumb
+0x280e4–0x28440) is now traced:
+
+1. It checks the active Unit Pilot's learned PP levels for **1 (Elude)** and
+   **3 (Fortify)**. If neither is learned, the method returns without
+   simulation.
+2. It asks the opponent Unit to calculate its incoming attack against the
+   active Unit using the supplied opponentWeapon value:
+   calculationWithWeapon:againstUnit:.
+3. It temporarily enables the active Pilot's PP1 via tempActPP:1, calculates
+   the same incoming attack again, then cancels that temporary flag using
+   cancelTempActPP:1.
+4. It temporarily enables PP3 via tempActPP:3, repeats the same calculation,
+   then cancels that flag using cancelTempActPP:3.
+5. It compares values from the three returned calculation records and applies
+   additional Pilot/Unit conditions before leaving the chosen temporary
+   battle-ability flag(s) active for the later battle-setup handoff.
+
+Pilot.tempActPP: (Thumb 0xcd10–0xcd52) checks canUsePP: before setting the
+temporary PP flag; it is not Pilot.activatePP: and does not immediately
+commit the normal PP activation/Will-cost path. Pilot.cancelTempActPP:
+clears that temporary flag. The subsequent
+BattleSetupController.updateAiPsychic / BattleSetupController.commandEngage
+sequence checks battlePPActive and then follows the delayed engage path.
+
+The BattleSetup Evade/Defend sentinels therefore reach the *opponent attack
+calculation* used to choose the active Unit's temporary Elude/Fortify
+response. Unit.weaponInfo:againstUnit: detects their negative indices and
+uses its fixed fallback WeaponInfo record rather than a normal weapon-table
+entry. The three calculations still run through the same decision method;
+the exact meaning of every fallback-record field and all final branch
+outcomes are not decoded here. No claim is made that Evade/Defend are
+themselves selected temporary PP indices or that they become Battle weapon
+arguments.
+
+Thumb call sequence inside aiUseEludeAndFortify:
+- baseline calculation: 0x28124–0x28132;
+- temporary Elude: 0x2813c–0x2816a;
+- temporary Fortify: 0x28172–0x28198;
+- final comparisons/selection: 0x2819c–0x28440.
+Pilot.tempActPP: and cancelTempActPP: are confirmed at 0xcd10 and
+0xb7c0 respectively.
