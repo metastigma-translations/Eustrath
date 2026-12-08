@@ -1998,3 +1998,20 @@ prove that map taps can invoke it while the type-1 panel is open. Do not
 classify it as a confirmed user-reproducible type-1 defect until that input
 routing is traced or device-tested. See docs/OPEN_MAP_UI_ANALYSIS.md.
 No runtime implementation or progress increase.
+
+
+## 2026-12-08 — autoPlayMode setting is written but its gameplay getter returns zero
+
+PreferencePanel.autoPlayModeChanged: reads the segmented control's
+selectedSegmentIndex and sends it to DarkTouch.setAutoPlayMode:. The setter
+stores the value in DarkTouch ivar +56 and toggles
+UIApplication.setIdleTimerDisabled: according to whether the value is
+nonzero. However, DarkTouch.autoPlayMode is a two-instruction stub
+(movs r0,#0; bx lr) and always returns zero; it never reads the stored ivar.
+BattleSetupController.beginWithStage:attacker: checks this getter before
+scheduling commandEngage at zero delay, so that automatic engage branch is
+unreachable in the retained binary. GameStage.playATurn also reads the same
+getter and always sees zero. This is an incomplete original preference
+implementation, not a port change; the intended nonzero auto-play behavior
+is not inferred. Full Thumb ranges are in docs/OPEN_MAP_UI_ANALYSIS.md.
+No weighted-progress increase.
