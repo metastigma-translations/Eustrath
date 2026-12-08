@@ -4206,3 +4206,47 @@ accepted re-activation call 0x1da0c; return YES at 0x1da24;
 runNonPlayerTurn PP9 branch 0x1de72–0x1de7e, PP10 call 0x1de92,
 PP12 call 0x1deaa. Original Mach-O SHA-256:
 495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
+
+
+## 2026-12-08 — live runNonPlayerTurn psychic call receiver and argument ownership distinguished from dormant type-2 panel method
+
+The actually executed call in GameStage.runNonPlayerTurn at Thumb
+0x1df32–0x1df44 sends Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon:
+to the **GameStage.activeUnit** receiver. Its explicit arguments are:
+
+| ABI location | Native value |
+|---|---|
+| r2 / first explicit argument | selected target Unit (the Map.battleExpectation opponent) |
+| r3 / second explicit argument | selected target's counter-weapon slot (expectation +0x18), named opponentWeapon |
+| stack argument 0 / third explicit argument | activeUnit's selected weapon slot (expectation +0x08), named withWeapon |
+
+The active Unit is therefore the psychic decision-maker; the selected
+Map opponent is its target. The aggregate routine evaluates the active
+Unit's Veto, Aim, Strengthen and conditional Elude/Fortify decisions with
+the actual selected incoming and own weapon values.
+
+Immediately after that call, runNonPlayerTurn stores the selected target
+into GameStage.opponentUnit (+120), stores **-1** into
+GameStage.opponentWeapon (+124), then proceeds to maybeDoBattle. The
+opponent weapon candidate is therefore consumed by the AI defensive-PP
+decision but is not retained as Battle.counterWeapon on this automatic
+NPC attack path. The eventual Battle has the active Unit's selected
+primary weapon and a no-counter sentinel.
+
+This orientation is the reverse of the implementation inside
+GameStage.showAttackPanelForAIAttack's false branch: if that method were
+called, it would send aiUsePsychicsOnCounterAgainstUnit: to opponentUnit,
+target activeUnit. But the method's selector is merely loaded at
+0x1df4a in runNonPlayerTurn and never messaged; no caller was found. Do not
+attribute the live runNonPlayerTurn call's receiver/arguments to the
+dormant AI-attack-panel method.
+
+The separate aiUsePsychicsAgainst: call at 0x1df44 is a genuine message
+send; the apparent showAttackPanelForAIAttack reference at 0x1df4a is a
+selector-address load followed by direct ivar stores, not an Objective-C
+call.
+
+Evidence: runNonPlayerTurn call frame 0x1df32–0x1df5a; Map report selected
+weapon fields +0x08 / +0x18; activeUnit ivar +112, opponentUnit +120,
+opponentWeapon +124; Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon:
+0x28024–0x280c4; showAttackPanelForAIAttack 0x177d8–0x1788a.
