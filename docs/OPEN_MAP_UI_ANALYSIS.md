@@ -2489,3 +2489,40 @@ baCounterAbilityButton; both contain UIRuntimeEventConnection and the
 toggleCombatAbility: action string. Thumb evidence for array creation:
 viewDidLoad 0x4bf34–0x4c05c; NIB action string is present in both original
 status-panel NIB archives.
+
+
+## 2026-12-08 — manual attacker PP selections survive AttackSetup target changes
+
+The target-change callback does not clear the player-controlled attacker's
+temporary PP selections.
+
+BattleSetupController.changeOpponentUnit: (Thumb 0x512fc–0x51398) performs
+this sequence:
+
+1. Store the new Unit in the controller's enemyUnit ivar (+40).
+2. Call selectWeapons to clear/recompute weapon availability and the current
+   selected weapon values against the new opponent.
+3. Resolve the current GameStage.opponentUnit and recompute the new enemy's
+   counter weapon against the GameStage.activeUnit.
+4. Store the resulting enemyWeapon in the controller.
+5. Call enemyStatus.setUnit: with the newly selected opponent.
+6. Call enemyStatus.setWeapon: with the recalculated counter-weapon.
+7. Call updateBattleStatus.
+
+The method does not call cancelTempActPPs or cancelTempActPP: for
+allyUnit.pilot. selectWeapons also contains no temporary-PP cancellation.
+The allyStatus continues to refer to the attacking Unit/Pilot, and
+updateBattleStatus refreshes the selected/enabled presentation from
+activePPLevel: rather than clearing those flags.
+
+Therefore a player manually selected PP0–PP4 on the attacker panel remains
+selected when the target is changed while AttackSetup stays open. The
+enemyStatus panel is rebound to the new target Pilot, with its own ability
+buttons and status recalculated. This is separate from the next
+commandEngage/updateAiPsychic call, which clears temporary AI selections on
+the current enemy Pilot and runs a fresh counter-ability decision against
+the then-current target/weapon data.
+
+This is a static callback-path result, not a live interaction test.
+Thumb ranges: changeOpponentUnit: 0x512fc–0x51398;
+selectWeapons 0x51658–0x5186a; updateBattleStatus 0x511b8–0x51264.
