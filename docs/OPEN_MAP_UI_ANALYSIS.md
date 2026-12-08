@@ -1414,6 +1414,24 @@ The root view and MapTouchView therefore share the full 1024 × 768 map viewport
 This is direct NIB property/geometry evidence; it does not rely on an assumed view hierarchy or on runtime screenshots.
 
 
+## Touch responder forwarding boundary — the four overrides handle events without calling UIView super — 2026-12-08
+
+The four `MapTouchView` touch-phase overrides were checked directly in the Thumb disassembly:
+
+| Override | Thumb body | Relevant calls | `objc_msgSendSuper2` in body? |
+|---|---:|---|---|
+| `touchesCancelled:withEvent:` | `0x15dc8–0x15e00` | Optional `dragBy:`, then `dragEnded` | No |
+| `touchesBegan:withEvent:` | `0x15e1c–0x15e5a` | `count`, optional `anyObject`, `startTrackingSingleTouch:` | No |
+| `touchesEnded:withEvent:` | `0x15f38–0x16010` | `anyObject`, `locationInView:`, optional cell conversion/validity/tap, `resetTracking` | No |
+| `touchesMoved:withEvent:` | `0x16044–0x161c6` | `count` on pre-drag path, position conversion, `dragBy:` | No |
+
+By contrast, `MapTouchView.awakeFromNib` at Thumb `0x15e98` explicitly calls `objc_msgSendSuper2` at `0x15eae` before it resets and wires the controller. The absence of that super-dispatch in the four touch-phase override bodies is directly visible in their complete instruction ranges.
+
+Therefore the native view does not call the UIView implementation to forward these touch-phase callbacks up the responder chain. It handles the phases itself and communicates with the game through its explicitly stored `MapUiController` callbacks. This matches the NIB hit-test layout: MapTouchView is the full-screen touch view, while the field UIImageView, effect view and time label are archived as user-interaction-disabled.
+
+Apple's UIKit reference notes that the default `UIResponder` touch implementations forward unhandled events up the responder chain and recommends calling `super` when an override intends to forward events it does not handle: [UIResponder.touchesBegan:withEvent:](https://developer.apple.com/documentation/uikit/uiresponder/touchesbegan:withEvent:). The original MapTouchView overrides do not make that call.
+
+
 ## Important boundaries / still not claimed
 
 - This analysis reconstructs tap routing, eligibility gates, and target-selection transitions from the original ARMv7 code.
