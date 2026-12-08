@@ -3088,3 +3088,41 @@ device-level reproduction is claimed. Thumb ranges:
 changeOpponentUnit: 0x512fc–0x51398; selectWeapons
 0x51658–0x5186a; selectWeapon: 0x50d10–0x50dc2;
 updateBattleStatus 0x511b8–0x51264.
+
+
+## 2026-12-08 — Evade / Defend buttons are mutually exclusive latches, not toggles
+
+The button-state writes in the two command handlers are unconditional.
+commandEvade (Thumb 0x50e24–0x50e40) sends setSelected:NO to
+defendButton (controller ivar +16), then setSelected:YES to evadeButton
+(ivar +12). commandDefend sends the inverse pair: evadeButton NO, then
+defendButton YES. Neither method reads isSelected before making these
+writes. Pressing the already selected mode button therefore reapplies the
+same mode; it does not toggle the mode off.
+
+The other traced exit from the selected visual mode is the valid ordinary
+player selectWeapon: callback, which sends setSelected:NO to both buttons
+(Thumb 0x50d5e–0x50d7a). However, for attackerType == 0 that callback only
+writes GameStage.activeWeapon and allyStatus.weapon; it does not restore
+GameStage.opponentWeapon. The button-state reset is therefore not a complete
+mode-state reset, producing the stale counter sentinel described in the
+preceding section.
+
+A target change is not an exit from the latch: changeOpponentUnit: /
+selectWeapons contains no setSelected: call, so the chosen mode button stays
+selected while the recomputed GameStage.opponentWeapon changes to the new
+target's ordinary counter weapon.
+
+This yields the verified transition rules:
+- Evade → Defend: Defend selected, Evade cleared, sentinel becomes -3.
+- Defend → Evade: Evade selected, Defend cleared, sentinel becomes -2.
+- Same-mode press: same button remains selected; no toggle-off.
+- Choose ordinary player weapon: both buttons visually clear and ally panel
+  returns to ordinary weapon, but GameStage.opponentWeapon is not restored.
+- Change target: selected mode button and ally panel sentinel remain, while
+  selectWeapons replaces GameStage weapon fields with ordinary choices.
+
+Evidence: commandEvade 0x50e04–0x50e84; commandDefend
+0x50eb8–0x50f38; selectWeapon: 0x50d10–0x50dc2;
+changeOpponentUnit: 0x512fc–0x51398; selectWeapons
+0x51658–0x5186a; controller ivars evadeButton +12, defendButton +16.
