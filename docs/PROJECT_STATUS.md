@@ -1401,3 +1401,19 @@ the panel instead of accumulating old buttons. Whether map touches can race
 during the final 0.1 s is not established by static code and has not been
 runtime-tested. Exact timing words, IMP ranges and call sequence are in
 docs/OPEN_MAP_UI_ANALYSIS.md. No runtime change or progress increase.
+
+
+## 2026-12-08 — target change resets the manual AttackSetup weapon choice
+
+The original target-change route does more than redraw the aim line. After
+storing the new opponent, BattleSetupController.changeOpponentUnit: calls
+selectWeapons. For player attackerType 0, that clears the seven weapon
+availability bytes, reruns the Unit-level candidate selector against the new
+opponent/current didMove state, then writes the selected result back to
+GameStage.activeWeapon. This replaces the previous selection as an input to
+the setup (the recomputed result may still be the same weapon). The counter
+weapon is recalculated independently and GameStage.opponentWeapon plus the
+Enemy status panel are refreshed. The player's manual selectWeapon: callback
+uses GameStage.setActiveWeapon: when attackerType is 0 and the slot is usable.
+Full original Thumb ranges and selection criteria are recorded in
+docs/OPEN_MAP_UI_ANALYSIS.md. No runtime implementation or progress increase.
