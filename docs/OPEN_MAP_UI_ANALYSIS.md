@@ -1548,3 +1548,42 @@ The original controller order remains:
 `OpenMapUiController.dragEnded` → `normalizeViewWithMargin:(144,144)` → conditional `moveViewBy:(dx,dy)` from the rectangle-edge branch → `snapToGrid` → `moveViewBy:(rx,24-ry)` → `fieldView.center + delta` → `setFieldCenter:` propagation to touchView subviews.
 
 The normalization vector and snap vector are independent sequential translations. The second uses the field frame after any normalization correction; it is not calculated from the original pre-normalized frame. No physical-device trace is claimed.
+
+
+## Wait and Done are two PopUpMenu entries mapped to the same turn-finish callback — 2026-12-08
+
+The original `OpenMapUiController.mapScreenDidLoad` (Thumb body `0x48984`) constructs the UnitMenu as a `PopUpMenu`, using `initWithItems:count:itemSize:direction:target:`. The call supplies **5** items, a **78 × 78** item size (the two float words at VA `0x6c7e8`), direction value **1**, and the OpenMap controller itself as the target. The returned menu is stored in the `unitMenu` ivar (offset +16).
+
+The five static menu-item descriptor pairs are at VA `0x714fc`. Each pair is a constant-string label followed by a constant-string selector name; this is also confirmed by `PopUpMenu.setItems:count:target:` (Thumb body `0x4a4b0`), which iterates the pair array in 8-byte steps, passes the first object through its display/localization path, converts the second string with `NSSelectorFromString`, and installs it as the button target action for control event `0x40`.
+
+| PopUpMenu index | Display key | Action selector |
+|---:|---|---|
+| 0 | `Command_MassAttack` | `commandAreaAttack:` |
+| 1 | `Command_Ability` | `commandUseAbility` |
+| 2 | `Command_Wait` | `commandFinishTurn` |
+| 3 | `Command_Done` | `commandFinishTurn` |
+| 4 | `Command_Cancel` | `commandCancel` |
+
+This establishes that Wait and Done are distinct menu entries/display keys, but they do not have different controller actions: both resolve to exactly the same `commandFinishTurn` selector.
+
+The visibility methods address those same fixed indices:
+- `setUseAbilityButtonHidden:` calls `PopUpMenu.setItemAtIndex:hidden:` for index **1**.
+- `setWaitButtonHidden:` uses index **2**.
+- `setDoneButtonHidden:` uses index **3**.
+- `setAreaAttackButtonHidden:` uses index **0**.
+
+The ordinary pre-movement menu shows Wait, hides Done, and shows Use Ability. The post-move menu hides Wait and Use Ability, shows Done, and hides Area Attack. Thus the label switches from Wait to Done after movement, while both buttons still end the user turn through the same callback. The Cancel entry is index 4 in this five-item PopUpMenu descriptor array.
+
+### Exact turn-finish callback chain
+
+`OpenMapUiController.commandFinishTurn` (Thumb body `0x47ca4`) performs the following sequence:
+
+1. Obtain `SoundManager.soundManager` and play sound **0x16**.
+2. Send `endUserTurn` to the controller's `mapScreen` ivar.
+3. Send `signalTurnFinished` to the controller's `gameStage` ivar.
+
+The screen-side `FieldMapScreen.endUserTurn` (Thumb body `0x2f108`) pauses user interaction, hides FieldInfo, hides UnitInfo, then sends `endUserTurn` to its `uiController`. The OpenMap override `OpenMapUiController.endUserTurn` (Thumb body `0x486e0`) obtains `[OpenMapUiState stateNoControl]` and changes the controller into that state. It does not itself call `GameStage.endUserTurn`.
+
+The separate `GameStage.signalTurnFinished` (Thumb body `0x1ccbc`) waits **0.1 seconds** through `_DLWaitTime`, then sends `signal` to its `turnFinishedCondition` ivar (GameStage ivar offset **152**, symbol `_OBJC_IVAR_$_GameStage.turnFinishedCondition`). This is the scheduler-facing finish signal issued by the same Wait/Done button callback.
+
+Therefore the original Wait and Done actions are identical in sound, UI teardown/state transition and GameStage completion signal. The distinction is menu presentation: Wait is exposed before movement; Done replaces it after movement. This conclusion comes from the static descriptor pair table and the original Thumb call paths; no live iOS button trace is claimed.
