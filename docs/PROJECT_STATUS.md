@@ -1361,3 +1361,23 @@ The standalone UIButton is shown by the OpenMap controller only in `setHealTarge
 MassAttackAim and ArchThunderAim do **not** show the standalone Cancel button. Both keep UnitMenu, hide Tactics and call `showAreaAttackMenu`, which hides Ability/Wait/Done, selects Area Attack and leaves PopUpMenu index 4 (Cancel) available. Their separate cancel callbacks clear their respective effect overlays and return to UnitMenu; Arch Thunder also clears the normal Attack area.
 
 Exact Thumb ranges, the shared position constant and the selector call-site comparison are recorded in `docs/OPEN_MAP_UI_ANALYSIS.md`. This is source-binary research only; no live UIKit trace, implementation change or weighted progress increase is claimed.
+
+
+## 2026-12-08 — BattleSetup Cancel callback mapped
+
+Completed the original ARMv7 trace of the ordinary attack-setup Cancel
+button. `OpenBattleSetupController.prepareViews` creates the inherited
+`cancelButton` programmatically and wires `UIControlEventTouchUpInside`
+(`0x40`) to `BattleSetupController.commandCancel`. The callback clears
+temporary ability flags for both combatants' Pilots (indices 0–14), plays
+sound `0x1b`, calls the OpenBattleSetupController teardown
+(`hideViews` and `FieldMapScreen.hideAiming`), then schedules
+`FieldMapScreen.cancelAttack` after 0.2 seconds. That screen callback
+forwards to the OpenMap UI controller; the AttackSetup state restores the
+saved `lastState` (UnitMenu or UnitMoved, depending on the entry path).
+
+This is a cancellation/rollback path, not attack confirmation: it does not
+create a Battle, consume the selected weapon or signal the turn-finished
+condition. Full Thumb ranges and selector/ivar evidence are recorded in
+`docs/OPEN_MAP_UI_ANALYSIS.md`. This is static original-binary research;
+no new runtime implementation or weighted-progress increase is claimed.
