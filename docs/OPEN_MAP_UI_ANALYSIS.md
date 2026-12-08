@@ -2943,3 +2943,45 @@ Evidence: commandEvade 0x50e04–0x50e84; commandDefend
 0x50eb8–0x50f38; updateBattleStatus 0x511b8–0x51264;
 updateAiPsychic 0x510c8–0x51178; retained Mach-O SHA-256
 495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
+
+
+## 2026-12-08 — enemy Aim / Strengthen are candidate decisions, not unconditional activations
+
+The corrected Evade/Defend argument flow means the aggregate AI selector
+normally receives the enemy's own selected counter weapon as withWeapon:
+when that value is nonnegative, the aggregate method reaches both
+aiUseAimAgainstUnit:withWeapon:isFirst: and
+aiUseStrengthenAgainstUnit:withWeapon:. Reaching these callbacks does not
+mean either PP is automatically selected.
+
+The original method bodies apply independent learned-level and tactical
+gates:
+- aiUseAimAgainstUnit:withWeapon:isFirst: begins with Pilot.ppLevel:0;
+  a nonpositive learned level returns false before the weapon-improvement
+  comparison. Its subsequent branches evaluate the current weapon/target
+  accuracy and state before calling tempActPP:0.
+- aiUseStrengthenAgainstUnit:withWeapon: begins with Pilot.ppLevel:2;
+  a nonpositive learned level returns false. If activePPLevel:2 is already
+  nonzero, it calls cancelTempActPP:2 and returns true (the AI toggles the
+  temporary selection off). Otherwise it compares the predicted weapon
+  result with the Strengthen-adjusted result and only calls tempActPP:2
+  when the improvement test passes.
+- Both successful additions go through Pilot.tempActPP:, which applies the
+  shared Pilot.canUsePP: gate (WillPower > 49, learned PP level > 0 and
+  ppDisabled == false) before setting the temporary flags. Therefore a
+  positive tactical decision is still not enough if the mutation gate fails.
+
+For the direct Evade/Defend selection path, the player's sentinel is the
+negative opponentWeapon input to the enemy AI, while enemyWeapon remains its
+own normal counter-weapon index. This allows Aim / Strengthen to be
+considered when the counter weapon is nonnegative; Elude/Fortify separately
+evaluates the negative incoming-weapon fallback. If the enemy has no usable
+counter weapon (enemyWeapon < 0), the aggregate selector skips both Aim and
+Strengthen before reaching these internal gates.
+
+Evidence: Unit.aiUseAimAgainstUnit:withWeapon:isFirst: Thumb
+0x28640–0x2882e; Unit.aiUseStrengthenAgainstUnit:withWeapon:
+0x28478–0x28610; Pilot.canUsePP: 0xbf00–0xbf3e;
+Pilot.tempActPP: 0xcd10–0xcd52; aggregate selector
+0x27864–0x278bc. Original Mach-O SHA-256:
+495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
