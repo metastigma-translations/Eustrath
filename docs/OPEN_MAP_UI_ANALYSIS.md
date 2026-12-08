@@ -1869,3 +1869,95 @@ Thumb evidence: commandCancel 0x50fd0–0x51044; state Cancel
 OpenMapUiController.cancelAttack 0x48598–0x485ac;
 tryAttackOnCell 0x482b4–0x4832e (opponent write at 0x482fc);
 base finishBattleSetup 0x51294–0x512bc.
+
+
+## 2026-12-08 — audit of retained GameStage attack fields after AttackSetup Cancel
+
+The earlier Cancel trace established that AttackSetup cancellation leaves the
+last GameStage opponent/weapon values in memory. This section follows the
+normal consumers to establish when those values are read and when a later
+branch replaces them. The GameStage ivar offsets were cross-checked against
+the Objective-C ivar metadata; the correct offsets are:
+
+| GameStage ivar | Instance offset |
+|---|---:|
+| activeUnit | +112 |
+| activeWeapon | +116 |
+| opponentUnit | +120 |
+| opponentWeapon | +124 |
+| didAttack | +145 |
+
+### Ordinary finish-turn path does not consume the stale activeWeapon
+
+GameStage.finishTurn (Thumb 0x1da60–0x1dbb0) first checks didAttack at +145
+(0x1da74). When the byte is zero, it branches directly to 0x1daae and skips
+the code at 0x1da78–0x1daac that loads activeUnit / activeWeapon and asks
+activeUnit isAreaWeapon:. AttackSetup Cancel does not set didAttack; neither
+commandCancel nor cancelAttackSetupMode commits an attack. Therefore the
+ordinary Cancel → return to UnitMenu/UnitMoved → Wait/Done route does not
+consume the retained activeWeapon through the didAttack branch of finishTurn.
+
+This conclusion concerns the ordinary player finish-turn route, not every
+possible scripted/event action.
+
+### AreaAttack writes its own activeWeapon before the weapon gate
+
+GameStage.areaAttack (Thumb 0x17a80–0x17bae) resolves the current activeUnit
+and calls areaWeaponIndex. It writes that return value to GameStage.activeWeapon
+(+116) at 0x17ade before testing whether the index is negative and before
+calling the area-attack producer. The stale ordinary-attack weapon index is
+therefore not the value used by this area-attack entry path.
+
+### The non-player scheduler initializes its own battle inputs
+
+GameStage.runNonPlayerTurn (Thumb 0x1dc20–0x1df9e) begins by reading the
+active Unit's Pilot / turn state and then explicitly stores nil into
+GameStage.opponentUnit (+120) at 0x1dc46. It evaluates the AI action and
+weapon/ability choices using current Unit data. In the attack branch it writes
+the newly selected weapon to GameStage.activeWeapon (+116) at 0x1de20 or
+0x1deca, depending on the selected sub-path; it later writes the selected
+opponent Unit to opponentUnit (+120) at 0x1df50 and writes -1 to
+opponentWeapon (+124) at 0x1df5a. The method then calls maybeDoBattle at
+0x1df92. The method's selector sequence includes AI path/attack selection,
+AI temporary PP handling, focus/movement setup and moveAsMovePattern: before
+the maybeDoBattle handoff.
+
+Thus the normal NPC scheduler does not use a retained player AttackSetup
+opponent as its next target: it clears the old target at entry and produces
+its own current action/target fields before the battle gate.
+
+### maybeDoBattle and enterBattle are downstream consumers
+
+GameStage.maybeDoBattle (Thumb 0x18190–0x181dc) calls FieldMapScreen.endUserTurn,
+then tests opponentUnit (+120). If it is non-nil, it sets didAttack = NO,
+removes sys_battledisagreed and dispatches processProvoking on a background
+worker. If nil, it calls signalTurnFinished.
+
+GameStage.processProvoking (Thumb 0x16728–0x1679c) reads activeUnit and
+opponentUnit to collect the provoking event pair and flushes scene events
+before its main-thread continuation. GameStage.enterBattle
+(Thumb 0x18070–0x18148) then passes the current activeUnit (+112),
+activeWeapon (+116), opponentUnit (+120) and opponentWeapon (+124) into
+Battle.initWithUnit:weapon:againstUnit:counterWeapon: before showBattleScene.
+
+The player Confirm/Engage route is the path that deliberately carries a
+selected AttackSetup through maybeDoBattle and on to enterBattle. A normal
+Cancel does not call commandEngage or maybeDoBattle; the next player target
+selection overwrites opponentUnit and reruns selectWeapons. The ordinary
+finish-turn route gates activeWeapon on didAttack, and the next NPC turn
+initializes its own target/weapon fields.
+
+### Scope and remaining limitation
+
+The evidence supports a narrow conclusion: retained GameStage values after
+Cancel are real, but the normal follow-up routes audited above either gate
+their use on the committed didAttack flag or rewrite the relevant fields
+before the next action. This does not prove that no script, event-attack or
+unusual external callback can inspect those values; all possible game-script
+consumers have not been exhaustively audited. This is static analysis of the
+retained ARMv7 Mach-O, not a live-device test.
+
+Thumb ranges: finishTurn 0x1da60–0x1dbb0; areaAttack
+0x17a80–0x17bae; runNonPlayerTurn 0x1dc20–0x1df9e;
+maybeDoBattle 0x18190–0x181dc; processProvoking
+0x16728–0x1679c; enterBattle 0x18070–0x18148.
