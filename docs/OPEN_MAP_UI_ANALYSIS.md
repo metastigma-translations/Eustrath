@@ -3435,3 +3435,61 @@ FieldMapScreen.showAttackPanel: 0x3099c–0x30a2a;
 OpenMapUiController.tryChangeAttackTargetCell call site 0x4826e;
 OpenMapUiStateAttackSetup.tappedCell:withController: 0x492c4;
 OpenMapUiController.tryAttackOnCell: 0x482b4–0x4832e.
+
+
+## 2026-12-08 — DarkTouch autoPlayMode getter is a constant-zero stub
+
+The BattleSetup auto-engage check is present in the caller, but the
+preference getter used by it is not implemented in the retained binary.
+
+### Preference UI and setter
+
+PreferencePanel.autoPlayModeChanged: (Thumb 0x2e0ec–0x2e118) resolves
+DarkTouch.darkTouch, reads the sender's selectedSegmentIndex and sends
+DarkTouch.setAutoPlayMode: with that value.
+
+DarkTouch.setAutoPlayMode: (Thumb 0x2d3c–0x2d62) stores the incoming integer
+in the DarkTouch ivar at offset **+56**. It then obtains
+UIApplication.sharedApplication and sends setIdleTimerDisabled: with
+(value != 0). Thus selecting a nonzero segment does mutate the singleton's
+stored field and also disables the iOS idle timer.
+
+### Getter does not read the stored field
+
+DarkTouch.autoPlayMode (Thumb 0x2a60–0x2a62) is exactly:
+- movs r0, #0
+- bx lr
+
+It does not load the +56 ivar or query preferences. The getter therefore
+returns **0 unconditionally**, regardless of the value just stored by
+setAutoPlayMode:.
+
+### BattleSetup caller
+
+BattleSetupController.beginWithStage:attacker: (Thumb
+0x51598–0x515c6) resolves DarkTouch.darkTouch and sends autoPlayMode.
+If the returned value is nonzero, it schedules commandEngage through
+performSelector:withObject:afterDelay: with zero delay. Since the getter
+always returns zero in this binary, the branch at 0x515ac is never taken;
+the automatic commandEngage scheduling is unreachable through this
+preference in the retained executable.
+
+The same getter is also called by GameStage.playATurn (Thumb
+0x17e8c–0x17eb4), so its constant-zero result also prevents that method
+from selecting its nonzero autoPlayMode branch.
+
+### Conclusion and scope
+
+The settings panel can write a nonzero autoPlayMode ivar and change the
+idle-timer setting, but the getter used by gameplay and BattleSetup ignores
+that ivar. This is a confirmed incomplete/stubbed preference implementation
+in the original binary, not a port regression. No attempt is made here to
+infer the intended nonzero auto-play behavior beyond the guarded call sites.
+
+Evidence: DarkTouch.autoPlayMode 0x2a60–0x2a62;
+DarkTouch.setAutoPlayMode: 0x2d3c–0x2d62 (ivar +56 and
+UIApplication.setIdleTimerDisabled:); PreferencePanel.autoPlayModeChanged:
+0x2e0ec–0x2e118; BattleSetupController.beginWithStage:attacker:
+0x51598–0x515c6; GameStage.playATurn call 0x17e8c–0x17eb4.
+Original ARMv7 Mach-O SHA-256:
+495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
