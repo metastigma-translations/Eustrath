@@ -3259,3 +3259,63 @@ selectWeapons type-1 branch 0x51732–0x51780;
 changeOpponentUnit: 0x512fc–0x51398; showOtherButtons
 0x51994–0x51a32; commandEvade 0x50e04–0x50e84;
 commandDefend 0x50eb8–0x50f38.
+
+
+
+## 2026-12-08 — commandEngage psychic preparation is exclusive to attackerType 0
+
+BattleSetupController.commandEngage (Thumb 0x50f6c–0x50fb4) plays
+sound 0x20, calls updateAiPsychic and uses the returned float as the delay
+for scheduling engageBattle. The updateAiPsychic body begins by reading
+attackerType and immediately returns 0.0 when the value is nonzero
+(Thumb 0x510c8–0x51178, comparison at 0x510dc and early branch to
+0x5116e). Therefore it only performs the counter-psychic selection when
+attackerType == 0.
+
+For type 0, updateAiPsychic clears temporary PP selections on enemyUnit's
+Pilot, then considers Veto, Elude/Fortify and (when enemyWeapon >= 0)
+Aim/Strengthen against the current ally Unit. It returns 1.0 seconds when
+the enemy's temporary battle PP state is active, otherwise 0.0 seconds.
+
+For attackerType 1 and 2, the method does not clear either Pilot's
+temporary PP state, does not call the Unit counter-psychic selector and
+returns 0.0 seconds. These modes do not get a second AI counter-PP
+selection pass from commandEngage.
+
+### Where type 1 / type 2 preparation occurs instead
+
+GameStage.showAttackPanelForAIAttack (Thumb 0x177d8–0x1788a) is called
+from GameStage.runNonPlayerTurn (call site 0x1df86). It reads the current
+active Unit's Pilot and checks isPlayerControlled:
+- YES: calls FieldMapScreen.showAttackPanel:1. This route does not call
+  aiUsePsychicsAgainst:opponentWeapon:withWeapon: before opening the panel.
+  The visible type-1 panel is the interactive selection path; temporary PP
+  buttons / Evade / Defend are then presented through the status panels.
+- NO: calls activeUnit.aiUsePsychicsAgainst:opponentWeapon:withWeapon:
+  first, then calls FieldMapScreen.showAttackPanel:2. The AI temporary-PP
+  choice is therefore prepared before entering the type-2 presentation.
+  Type 2 hides Evade/Defend/Cancel controls.
+
+The direct GameStage branch establishes that the AI PP selection call is
+on the type-2 side, before the BattleSetup panel; it is not the work of
+BattleSetupController.updateAiPsychic. maybeNotifyAbility is a separate
+presentation/notification check: for type 1 it tests the relevant Pilot's
+battlePPActive state; for type 2 it checks the participant paths and sends
+disableUserInteraction / notifyBattleAbilityUsed (and the applicable
+enableUserInteraction continuation). It does not replace the PP-selection
+producer.
+
+### Practical meaning
+
+The previously documented updateAiPsychic explanation applies only to
+attackerType 0. It must not be used to describe the AI preparation of
+type 2, which is already performed by GameStage before the panel opens, or
+type 1, which is the interactive mode where the user-facing response
+controls are exposed. The shared commandEngage selector still schedules
+the same engageBattle handoff; for nonzero types its psychic-preparation
+delay is zero.
+
+Thumb ranges: commandEngage 0x50f6c–0x50fb4; updateAiPsychic
+0x510c8–0x51178; GameStage.showAttackPanelForAIAttack
+0x177d8–0x1788a; GameStage.runNonPlayerTurn call 0x1df86;
+maybeNotifyAbility 0x5189c–0x51972.
