@@ -54,6 +54,10 @@ The decryption utility does not emit scenario text to stdout. The decoded story 
 
 The 42 NIB files expose archived UIKit objects, labels, image views, buttons, view controllers, outlet names, and external image placeholders. All 42 archives were parsed using the version-1.9 NIBArchive binary layout; the object-level resource graph contains 240 image placeholders, 173 distinct filenames and 361 consumer edges. See [NIB_ARCHIVE_FORMAT.md](NIB_ARCHIVE_FORMAT.md), [ASSET_REFERENCE_INDEX.md](ASSET_REFERENCE_INDEX.md), and [NIB_RESOURCE_INDEX.csv](NIB_RESOURCE_INDEX.csv). This guides screen reconstruction but does not replace the missing image payloads or Objective-C controller implementations.
 
+### Music and named sound resources
+
+Although the supplied archive has no music or sound payload bytes, the original Mach-O does establish the bundle lookup formats. Scenario BGM names are loaded as `Music_<id>.m4a` through `NSBundle.mainBundle pathForResource:ofType:`; named `#playsound` events load `<name>.wav` through the corresponding `SoundManager.soundDataNamed:` path. The current scenario corpus has seven BGM identifiers and six named SFX resources. The internal M4A codec and WAV sample encoding remain unknown without the payloads. The exact call chains and Objective-C string constants are documented in [MEDIA_RESOURCE_FORMAT.md](MEDIA_RESOURCE_FORMAT.md).
+
 ### Original executable
 
 The Mach-O binary is a useful behavioral reference. Its retained runtime metadata and strings include names associated with systems such as:
@@ -77,7 +81,7 @@ It also contains references to Apple frameworks, including UIKit, CoreGraphics, 
 | UI layout | Partial | Rebuild screens from NIB structure; obtain or recreate art |
 | Battle and unit rules | Unknown-to-partial | Recover state transitions, formulas, AI behavior, and event ordering from binary behavior |
 | Graphics | Blocked for visual fidelity | Obtain the missing image payloads or recreate licensed/authorized replacements |
-| Audio | Blocked for audio fidelity | Obtain the missing audio payloads and understand sound/music timing |
+| Audio | Lookup formats verified; media fidelity still blocked | Obtain original audio payloads, verify internal codecs/sample properties, and reproduce timing/loop behavior; exact `.m4a` BGM and `.wav` named-SFX lookup is documented |
 | Platform support | Feasible after core exists | Implement portable rendering/input/audio/platform adapters |
 
 ## Recommended technical direction
