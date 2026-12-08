@@ -3755,3 +3755,67 @@ status is downgraded to unresolved.
 Evidence: Battle.finishBattle 0x279e4–0x27c7c; selector ref
 0x79fd0; Battle.showBattleScene 0x28988–0x28aa2; original Mach-O
 SHA-256 495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
+
+
+## 2026-12-08 — ordinary Battle scene completes through battleSceneFinished, not finishBattle
+
+The actual ordinary battle-scene completion path was traced through the
+Battle and BattleScreen callers.
+
+### Scene producer
+
+Battle.showBattleAnimation (Thumb 0x27f08–0x27fee) checks
+DarkTouch.showBattle. On the non-animation path it obtains the current
+GameStage / FieldMapScreen and calls showBattleScreenForBattle:; the scene
+path submits the attack result effects through showEffectWithAttackResult:.
+At the end of the method it sends **Battle.battleSceneFinished** to itself
+(selector reference at 0x7a2f8, call at 0x27fdc).
+
+### Screen disappearance callback
+
+BattleScreen.viewDidDisappear: (Thumb 0x227c4–0x22802) schedules
+battleSceneFinished on its Battle object through
+performSelector:withObject:afterDelay:. The delay is formed from the
+animation-finished flag and the native timing constants (1.0 / 1.5 seconds).
+This is a second callback path to battleSceneFinished, not to finishBattle.
+
+### Actual battleSceneFinished sequence
+
+Battle.battleSceneFinished (Thumb 0x27ccc–0x27d5c) has these relevant
+selector calls:
+1. applyAttackResult:by:target: for the stored result/participants;
+2. inspect opponentCountered;
+3. resolve currentGameStage;
+4. signalUserTouch;
+5. setDidAttack: (the completion reset);
+6. signalTurnFinished.
+
+The method does not send finishBattle, battlePPUsed or
+consumeTempActPPsCost. Neither Battle.showBattleAnimation nor
+BattleScreen.viewDidDisappear: sends finishBattle. A binary-wide direct
+selector/IMP reference scan still found no static caller to
+Battle.finishBattle (Thumb 0x279e4–0x27c7c).
+
+### Consequence for temporary PP settlement
+
+The implementation of Battle.finishBattle remains valid as an isolated
+method: if invoked, it clears the battle-PP-used flags and calls
+Pilot.consumeTempActPPsCost for both Pilots. However, the normal
+showBattleAnimation / viewDidDisappear → battleSceneFinished completion
+sequence does not call it. Thus the original binary's ordinary Battle
+scene path has no currently identified automatic caller for the Will-cost
+loop. It is not safe to claim that each ordinary battle charges temporary
+PP Will costs through Battle.finishBattle. The intended caller or an
+alternate cleanup route remains unresolved and should be searched before
+implementing a guaranteed cost deduction in the port.
+
+This section supersedes any earlier implication that Battle.finishBattle
+is the proven normal Battle-screen completion callback. The actual
+screen-completion callback is battleSceneFinished.
+
+Evidence: Battle.showBattleAnimation 0x27f08–0x27fee;
+BattleScreen.viewDidDisappear: 0x227c4–0x22802;
+Battle.battleSceneFinished 0x27ccc–0x27d5c;
+Battle.finishBattle 0x279e4–0x27c7c.
+Mach-O SHA-256:
+495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
