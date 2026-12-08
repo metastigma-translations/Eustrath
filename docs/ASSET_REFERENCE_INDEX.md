@@ -133,7 +133,7 @@ The nine PNG names referenced by `TitleScreen.nib` are already captured in the i
 
 ## Audio boundary
 
-Scenario metadata contains seven BGM identifiers (`02`, `05`, `06`, `07`, `08`, `09`, `10`). The six distinct `#playsound` names are `Tianerx_Init`, `Tianerx_Appear`, `Tianerx_Bump`, `Scream`, `Explode`, and `Shoot`. The executable contains a `Music_` string prefix and SoundManager selectors, but the supplied archive and recovered resource-name inventory contain no audio payloads and no verified audio extension. The index therefore does **not** invent filenames such as `Music_08.m4a` or assign a format to the original sounds.
+Scenario metadata contains seven BGM identifiers (`02`, `05`, `06`, `07`, `08`, `09`, `10`). The original SoundManager resolves these as `Music_<id>.m4a`; its named sound-data loader resolves the six distinct `#playsound` names (`Tianerx_Init`, `Tianerx_Appear`, `Tianerx_Bump`, `Scream`, `Explode`, and `Shoot`) as `<name>.wav`. Both extensions and their call chains are confirmed from the original Mach-O, not inferred from the resource prefix. The archive and recovered 260-name resource inventory still contain no audio payload bytes, so internal codecs and audio properties remain unknown. See [MEDIA_RESOURCE_FORMAT.md](MEDIA_RESOURCE_FORMAT.md) for the exact method/CFString evidence.
 
 ## Reproducibility
 
