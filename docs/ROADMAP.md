@@ -35,6 +35,7 @@ The project-wide progress calculation and persistent handoff instructions live i
 - [ ] Identify the exact native consumer and visible effect, if any, of the Stage38 `equipable=false` marker.
 - [x] Build a byte-level NIBArchive specification and object-level image-reference index: 42 parsed NIBs, 240 placeholders, 173 filenames and 361 consumer edges; cross-reference the 260-name resource inventory and preserve the 87 runtime/name-only entries separately.
 - [x] Document the `.fd` text-grid format, all 37 native `fieldType` records, the 33 codes used by the 55 original maps, and their Walk/Hover/Fly movement-cost columns.
+- [x] Recover exact original bundle media lookup names from Mach-O: scenario BGM IDs use `Music_<id>.m4a`; named `#playsound` resources use `<name>.wav`. Preserve the still-unknown inner codecs/audio properties because the payload files are absent.
 
 **Exit condition:** the observed `.isn`, `.fd`, and NIB byte/data formats have deterministic parsers or reproducible indexers with corpus-level validation. Unknown command/UI/media semantics remain explicitly open and are not filled with guesses.
 
