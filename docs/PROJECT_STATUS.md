@@ -1570,3 +1570,20 @@ Fortify remain eligible; Aim/Strengthen are skipped. It is still a
 pre-battle temporary-PP path, not a GameStage/Battle constructor weapon
 transfer. Full Thumb range evidence is in docs/OPEN_MAP_UI_ANALYSIS.md.
 No runtime implementation or progress increase.
+
+
+## 2026-12-08 — Battle completion consumes temporary battle-PP Will cost
+
+Battle.finishBattle calls Pilot.battlePPUsed and then
+Pilot.consumeTempActPPsCost for both the attacker's and defender's Pilots.
+The cost method scans temporary PP slots 0–14; for each active temporary
+selection whose second per-slot flag is zero, it obtains AbilityManager's
+abilityCost and applies a negative Will change through
+Pilot.accumulateWillPowerChange:. This is a separate post-Battle settlement,
+not Pilot.activatePP:. The separate Pilot.activateTempActPPs method (which
+sends setEffect: for active temporary slots) has no direct static selector
+call site identified in the executable-wide scan, so its invocation and
+relationship to the actual battle-effect path remain unresolved. Do not
+conflate that method with the verified cost settlement. Thumb ranges and
+the two Battle.finishBattle call pairs are documented in
+docs/OPEN_MAP_UI_ANALYSIS.md. No runtime/progress change.
