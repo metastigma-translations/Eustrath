@@ -1829,3 +1829,43 @@ This is static original-binary evidence, not a claim about a rendered tap test.
 Thumb ranges: BattleSetupController.selectWeapon: 0x50d10–0x50dc2;
 changeOpponentUnit: 0x512fc–0x51398; selectWeapons 0x51658–0x5186a;
 Unit.weaponForAttackAgainst:hasMoved:isCounter:usability: 0x29468–0x295d0.
+
+
+## 2026-12-08 — AttackSetup Cancel restores UI state but leaves GameStage attack fields intact
+
+The cancellation chain does not clear the pending attack's GameStage fields.
+The exact callbacks are:
+
+- BattleSetupController.commandCancel clears temporary PP selections for
+  both participant Pilots, plays sound 0x1b and starts the panel close.
+- OpenMapUiStateAttackSetup.cancelActionWithController: forwards to
+  OpenMapUiController.cancelAttackSetupMode.
+- OpenMapUiController.cancelAttackSetupMode (Thumb 0x47fa4–0x47fb6) reads
+  the saved lastState and calls changeToUiState:. Its body contains no
+  GameStage lookup or setter.
+- OpenMapUiController.cancelAttack (Thumb 0x48598–0x485ac) only forwards
+  cancelActionWithController: to the current UI state.
+- The panel-close completion reaches BattleSetupController.finishBattleSetup,
+  which calls unloadViews, FieldMapScreen.showActiveUnitInfo and
+  FieldMapScreen.updateBasicInfoPanels. OpenBattleSetupController.unloadViews
+  removes/releases presentation objects; it does not clear GameStage combat
+  fields.
+
+Consequently, Cancel rolls back the temporary PP selections and restores the
+saved OpenMap UI state, but it does not write nil/-1 into
+GameStage.opponentUnit, GameStage.activeWeapon or GameStage.opponentWeapon.
+Those values remain the last attack-setup values until another path overwrites
+them. The next ordinary attack target tap does overwrite opponentUnit in
+OpenMapUiController.tryAttackOnCell: immediately before entering AttackSetup;
+the subsequent beginWithStage:attacker: / selectWeapons path then recomputes
+both weapon indices.
+
+This establishes retained field values, not a gameplay defect: whether a
+non-attack action can observe or use the stale opponent/weapon values before
+the next attack setup is a separate call-site audit and is not inferred here.
+
+Thumb evidence: commandCancel 0x50fd0–0x51044; state Cancel
+0x492b0–0x492be; cancelAttackSetupMode 0x47fa4–0x47fb6;
+OpenMapUiController.cancelAttack 0x48598–0x485ac;
+tryAttackOnCell 0x482b4–0x4832e (opponent write at 0x482fc);
+base finishBattleSetup 0x51294–0x512bc.
