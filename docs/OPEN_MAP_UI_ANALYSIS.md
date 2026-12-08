@@ -1587,3 +1587,58 @@ The screen-side `FieldMapScreen.endUserTurn` (Thumb body `0x2f108`) pauses user 
 The separate `GameStage.signalTurnFinished` (Thumb body `0x1ccbc`) waits **0.1 seconds** through `_DLWaitTime`, then sends `signal` to its `turnFinishedCondition` ivar (GameStage ivar offset **152**, symbol `_OBJC_IVAR_$_GameStage.turnFinishedCondition`). This is the scheduler-facing finish signal issued by the same Wait/Done button callback.
 
 Therefore the original Wait and Done actions are identical in sound, UI teardown/state transition and GameStage completion signal. The distinction is menu presentation: Wait is exposed before movement; Done replaces it after movement. This conclusion comes from the static descriptor pair table and the original Thumb call paths; no live iOS button trace is claimed.
+
+
+## The standalone Cancel control is the Heal-target replacement for Tactics — 2026-12-08
+
+The original `OpenMapUiController.mapScreenDidLoad` (Thumb `0x48984–0x48ac6`) creates **two separate UIButton instances in code** after creating the five-entry UnitMenu. Neither button is a `FieldMapScreen.nib` outlet, and neither is one of the five PopUpMenu item views.
+
+### Construction and placement
+
+The method obtains `[mapScreen view]` and retains it as the parent view for the new controls. It then:
+
+1. Calls `+[UIButton(Darkland) buttonWithImageNamed:]` for the Cancel control, stores it with `setCancelButton:`, and calls `addTarget:action:forControlEvents:` with the OpenMap controller as target, selector `commandCancel`, and event mask **0x40**.
+2. Sends `setHidden:YES` to that button.
+3. Sends `setCenter:` using the CGPoint constant at VA `0x6c7f0`: **(42.0, 726.0)**.
+4. Adds the Cancel UIButton as a subview of `mapScreen.view`.
+5. Repeats the construction for the Tactics UIButton, stores it with `setTacticsButton:`, assigns target/action `self / commandTactics` with the same event mask **0x40**, hides it initially, sets the **same center (42.0, 726.0)**, and adds it to the same parent view.
+
+The two standalone controls therefore occupy the same screen position and are intended as alternate controls, not simultaneous toolbar buttons. Their creation and initial-hidden state are explicit in the method body; the shared point is loaded once into registers and reused for the second button.
+
+The helpers are direct visibility wrappers:
+- `hideTacticsButton` (Thumb `0x48740`) → `tacticsButton.setHidden:YES`.
+- `showTacticsButton` (Thumb `0x48760`) → `tacticsButton.setHidden:NO`.
+- `hideCancelButton` (Thumb `0x48780`) → `cancelButton.setHidden:YES`.
+- `showCancelButton` (Thumb `0x487a0`) → `cancelButton.setHidden:NO`.
+
+The button actions share the already documented Cancel dispatcher: both the standalone UIButton and PopUpMenu item 4 target `commandCancel`. That callback plays sound **0x1b** and forwards `cancelActionWithController:self` to the current OpenMap state. Thus two different visual controls converge on the same state-dependent cancellation method.
+
+### Which mode uses which Cancel control
+
+The original OpenMap controller has exactly one direct call site for `showCancelButton`: `setHealTargetMode` at Thumb `0x47f1c`, call at `0x47f72`. The call-site scan also finds separate references in FocusedMapUiController, but no other OpenMap method shows this standalone control.
+
+`setHealTargetMode` performs this sequence:
+1. Hide Tactics.
+2. Hide UnitMenu.
+3. Hide the normal action area.
+4. Hide the current focus marker.
+5. Highlight the active Unit's Heal targets.
+6. Show the standalone Cancel UIButton.
+
+This is the PP11 / SelectHealTarget mode. Its state-specific Cancel callback reaches `cancelHealTargetMode` (Thumb `0x47eb8`), which clears the repair-area overlay, hides the standalone Cancel button, restores focus to the active Unit and changes to UnitMenu. UnitMenu's `beginWithController:` then restores the selected Unit action area and calls `showBasicUnitMenu`; that basic menu shows Tactics again. The same-position Tactics/Cancel controls therefore switch roles during entry to and exit from Heal-target selection.
+
+MassAttack and ArchThunder use a different presentation:
+- Their state entry calls `setMassAttackAimMode` or `setArchThunderAimMode`.
+- Both methods hide Tactics and call `showAreaAttackMenu`; neither calls `showCancelButton`.
+- They do not hide UnitMenu. `showAreaAttackMenu` hides the Ability, Wait and Done entries, selects the Area Attack entry, and leaves PopUpMenu index **4** (Cancel) untouched.
+- Their Cancel route is therefore the **PopUpMenu Cancel item**, not the standalone screen UIButton. `cancelMassAttackAimMode` clears the MassAttack area; `cancelArchThunderAimMode` clears both MassAttack and normal Attack areas. Each hides UnitMenu and changes back to UnitMenu state.
+
+The contrast is explicit in the original code: Heal-target entry hides UnitMenu and shows the separate Cancel UIButton; MassAttack/ArchThunder keep the UnitMenu available and rely on its fifth Cancel entry. The shared action selector does not imply the same visual control or the same mode teardown.
+
+### Relevant Thumb evidence
+
+- `mapScreenDidLoad`: `0x48984–0x48ac6` (button allocation, setters, targets, initial hidden flags, shared center and parent view).
+- Visibility wrappers: `hideTacticsButton` `0x48740`; `showTacticsButton` `0x48760`; `hideCancelButton` `0x48780`; `showCancelButton` `0x487a0`.
+- Heal mode: `setHealTargetMode` `0x47f1c–0x47f78`; `cancelHealTargetMode` `0x47eb8–0x47efc`.
+- Area modes: `setMassAttackAimMode` `0x48c3c–0x48cde`; `setArchThunderAimMode` `0x48d94–0x48e76`; `showAreaAttackMenu` `0x47dd0–0x47e04`.
+- Area-mode cancellation: `cancelMassAttackAimMode` `0x47d00–0x47d42`; `cancelArchThunderAimMode` `0x47d60–0x47dae`.
