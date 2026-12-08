@@ -3720,3 +3720,38 @@ toggle or the preceding type-2 AI decision; the Will-cost settlement remains
 Battle.finishBattle → Pilot.consumeTempActPPsCost.
 
 Thumb range: Pilot.notifyBattleAbilityUsed 0xcd64–0xcda2.
+
+
+## 2026-12-08 — correction: Battle.finishBattle Will-cost method has no identified static caller
+
+The Battle.finishBattle implementation is confirmed to settle temporary
+PP flags and Will cost when it is invoked, but the original binary's
+invocation path has not been established.
+
+A cross-reference check of the retained Mach-O found:
+- Battle.finishBattle is present as a method at Thumb 0x279e4–0x27c7c.
+- Its selector string has one __objc_selrefs entry at VM address 0x79fd0.
+- The corresponding pointer value occurs once in the executable file, in
+  the literal/data area after GameStage.finishTurn. No Thumb PC-relative
+  load was found that addresses that literal, and no direct BL/BLX target
+  to the Battle.finishBattle IMP (0x279e5) was found in the __text dump.
+- The previously traced Battle.showBattleScene body (0x28988–0x28aa2)
+  does not send finishBattle or branch directly to its IMP.
+
+Therefore the safe statement is conditional: **if Battle.finishBattle is
+invoked**, it calls battlePPUsed and consumeTempActPPsCost for both
+participants, and the latter method computes the Will-cost deductions from
+the per-index temporary-selection and used flags. The current static trace
+does not prove that this cleanup method runs automatically after every
+Battle.showBattleScene or every ordinary battle result. Do not model its
+Will-cost settlement as guaranteed end-of-battle behavior until the actual
+caller / callback path is located.
+
+This supersedes stronger wording in the earlier temporary-PP sections that
+described Battle.finishBattle as an already established post-Battle
+consumer. The method's internal behavior remains valid; only its invocation
+status is downgraded to unresolved.
+
+Evidence: Battle.finishBattle 0x279e4–0x27c7c; selector ref
+0x79fd0; Battle.showBattleScene 0x28988–0x28aa2; original Mach-O
+SHA-256 495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
