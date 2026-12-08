@@ -784,6 +784,42 @@ On completion, `FocusedMapUiController.dragEnded` (Thumb `0x473cc`) converts the
 
 The base `MapUiController` returns NO from `wantsRelativeDrag` and has empty `dragBy:` / `dragEnded` implementations. OpenMap overrides relative drag to YES and implements view panning. FocusedMap overrides relative drag to NO and implements cell-focus movement. These are concrete class-specific behaviors; they do not prove that FocusedMap is instantiated by the normal FieldMapScreen construction path, which remains unresolved as recorded above.
 
+## OpenMap pan normalization and shared field-center propagation
+
+The drag-end calls above resolve to a shared view-center adjustment pipeline. The individual methods have separate responsibilities:
+
+### `moveViewBy:` computes a new field center
+
+`FieldMapScreen.moveViewBy:` (Thumb `0x30808`) reads `fieldView.center`, adds the incoming CGPoint delta component-wise, and passes the resulting point to `FieldMapScreen.setFieldCenter:`. OpenMap's per-move callback therefore computes a translated center; it does not write a center only to the FieldView object itself.
+
+### `setFieldCenter:` propagates the center to all touch-view subviews
+
+`FieldMapScreen.setFieldCenter:` (Thumb `0x31094`) obtains `touchView.subviews` and walks that collection with Objective-C fast enumeration (`countByEnumeratingWithState:objects:count:`). For every subview in the snapshot/current enumeration, it sends `setCenter:` with the supplied CGPoint. The collection is the subview list of the FieldMapScreen `touchView` ivar (+152 / `0x84888`); the `fieldView` reference is the separate ivar at +156 / `0x84884`.
+
+This keeps the map-view layers that are children of the touch view synchronized at one shared center. The center read by `moveViewBy:` is the FieldView's center; the setter then propagates the new point across the touch-view's subviews.
+
+### `normalizeViewWithMargin:` computes a boundary correction
+
+`FieldMapScreen.normalizeViewWithMargin:` (Thumb `0x31478`) uses both view geometries:
+
+- Reads `touchView.bounds` (touchView ivar +152).
+- Reads `fieldView.frame` (fieldView ivar +156).
+- Calls `CGRectInset` on the field-view frame with the **negative** of the supplied x/y margins, expanding that frame by the requested amount on all four sides.
+- Compares the expanded field frame against the touch-view bounds, independently on horizontal and vertical axes, and calculates any necessary corrective x/y shift.
+- When the resulting correction is nonzero, calls `moveViewBy:` with that correction; a zero correction returns without an additional move.
+
+It is a clamp/normalization pass at drag completion. It does not update the focus cell and does not replace the per-frame panning path.
+
+### `snapToGrid` is a separate final alignment pass
+
+`FieldMapScreen.snapToGrid` (Thumb `0x3114c`) is called only after `normalizeViewWithMargin:` in OpenMap's `dragEnded`. It reads the field-view geometry, uses `fmodf` with the native **24.0-point** interval for the x/y alignment calculation, and then passes its adjusted center through `setFieldCenter:`. Since map cell conversion uses 48 points per cell, the snap interval is half a cell.
+
+The verified OpenMap drag-end order is therefore:
+
+`touch delta → moveViewBy: → fieldView.center + delta → setFieldCenter: (all touchView subviews) → normalizeViewWithMargin:(144,144) → optional corrective moveViewBy: → snapToGrid (24-point alignment)`
+
+The normalization and snap are two distinct calls. The former keeps the visible touch-view viewport within the expanded map-frame margin; the latter aligns the final field center to the half-cell grid.
+
 ## Important boundaries / still not claimed
 
 - This analysis reconstructs tap routing, eligibility gates, and target-selection transitions from the original ARMv7 code.
