@@ -951,7 +951,7 @@ Thus one Unit uses the 528×528 target rectangle established in the previous sec
 5. Expand the final union with `CGRectInset(unionRect, -96, -96)`.
 6. Send `makeRectVisible:` once with that expanded group rectangle.
 
-The `-96) values are the same float literal **−96.0** (`0xc2c00000`) written to both inset arguments. The helper does not call `makeUnitVisible:` or `makeCellVisible:` once per Unit; it computes one bounding rectangle and issues one shared scroll request.
+The `-96` values are the same float literal **−96.0** (`0xc2c00000`) written to both inset arguments. The helper does not call `makeUnitVisible:` or `makeCellVisible:` once per Unit; it computes one bounding rectangle and issues one shared scroll request.
 
 For a one-Unit array, the nominal rectangle passed onward is 48×48 expanded by 96 on every edge, i.e. **240×240**. For multiple Units, the starting rectangle is the minimal axis-aligned union of all their 48×48 cells, then expanded outward by 96 points on every edge. The final rectangle can include empty cells between separated Units because it is a bounding union, not a per-cell target list.
 
