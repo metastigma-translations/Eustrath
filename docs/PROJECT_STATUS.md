@@ -2288,3 +2288,23 @@ this helper does not charge Will. These are tactical forecast simulations,
 not persistent battle PP choices. They are separate from the later
 aiUsePsychicsAgainst: PP0–PP4 selection in the same NPC-turn path.
 Exact call order and ranges are in docs/OPEN_MAP_UI_ANALYSIS.md.
+
+
+## 2026-12-08 — correction: accepted PP9 / PP10 / PP12 remain temporarily active
+
+Correction to the previous status statement that
+unit:mayUsePP:minWill:expectation: always cancels its temporary PP before
+return. The method first activates a candidate for the trial, calculates a
+new Map expectation, then cancels the trial PP. If and only if the new
+score is strictly greater than the accepted score, it calls tempActPP:
+again, copies the candidate expectation and returns YES. Rejected probes
+remain inactive; accepted PP candidates remain selected.
+
+The runNonPlayerTurn caller short-circuits PP10 and PP12 when PP9 improves.
+If PP9 does not improve, it tries PP10 and then PP12. An accepted PP10
+therefore remains active while PP12 is evaluated, so the PP12 candidate
+forecast includes PP10 plus the temporary PP12 trial. An accepted PP12
+also remains active into the following AI decision path. This is a
+probe-then-conditional-commit operation, not a pure forecast simulation.
+This correction supersedes the earlier "always cancelled before return"
+wording. Exact instruction sequence is in docs/OPEN_MAP_UI_ANALYSIS.md.
