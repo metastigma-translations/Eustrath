@@ -2308,3 +2308,24 @@ also remains active into the following AI decision path. This is a
 probe-then-conditional-commit operation, not a pure forecast simulation.
 This correction supersedes the earlier "always cancelled before return"
 wording. Exact instruction sequence is in docs/OPEN_MAP_UI_ANALYSIS.md.
+
+
+## 2026-12-08 — live NPC psychic selector receiver differs from dormant AI panel branch
+
+The actual runNonPlayerTurn message at Thumb 0x1df44 sends
+Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon: to GameStage.activeUnit.
+Its first argument is the selected Map opponent, r3/opponentWeapon is the
+opponent's chosen counter-weapon slot from expectation +0x18, and stack
+argument withWeapon is the active Unit's own selected weapon from
+expectation +0x08. The active NPC is the psychic decision-maker against
+the selected target. After the call, the routine stores that target to
+GameStage.opponentUnit and writes opponentWeapon=-1 before maybeDoBattle,
+so the AI decision uses the target counterweapon candidate but the actual
+Battle is committed as no-counter.
+
+This is the reverse receiver/target orientation from the internal
+showAttackPanelForAIAttack false branch (opponentUnit acts against activeUnit).
+That panel method's selector is loaded at 0x1df4a but not sent; its caller
+remains unproven. Do not merge the live NPC psychic route with the dormant
+type-2 panel implementation. Exact register/stack evidence is in
+docs/OPEN_MAP_UI_ANALYSIS.md.
