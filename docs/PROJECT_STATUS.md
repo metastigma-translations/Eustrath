@@ -2270,3 +2270,21 @@ an external/dynamic caller or runtime invocation that has not yet been
 located. This supersedes prior status text treating type 1 as the proven
 incoming-AI-attack UI. Full xref evidence is in
 docs/OPEN_MAP_UI_ANALYSIS.md.
+
+
+## 2026-12-08 — AI runNonPlayerTurn PP9 / PP10 / PP12 are forecast simulations
+
+Before its final movement/attack handoff, the actual runNonPlayerTurn path
+calls GameStage.unit:mayUsePP:minWill:expectation: for its active Unit:
+PP9 with minWill 110 (0x1de72), PP10 with minWill 110 (0x1de92),
+and PP12 with minWill 125 (0x1deaa). The current baseline comes from
+Map.battleExpectation:. Inside the helper, the Pilot.canUsePP: and
+Will-threshold gates are checked, Pilot.tempActPP: temporarily enables
+the candidate, Map.battleExpectation: is recalculated, and
+Pilot.cancelTempActPP: is called before the method returns. A better
+forecast is copied to the output and the helper returns YES, but the
+temporary flag is not left active, no Pilot.activatePP: is called and
+this helper does not charge Will. These are tactical forecast simulations,
+not persistent battle PP choices. They are separate from the later
+aiUsePsychicsAgainst: PP0–PP4 selection in the same NPC-turn path.
+Exact call order and ranges are in docs/OPEN_MAP_UI_ANALYSIS.md.
