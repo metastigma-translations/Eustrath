@@ -1120,6 +1120,58 @@ The FocusedMap method callsites are confirmed in the original executable, but th
 
 The listed direct callsites are established from the original ARMv7 instruction bodies and selector references. They are evidence of concrete native callers, not a claim that the table exhausts every indirect Objective-C dispatch that could occur at runtime.
 
+## Mach-O section boundary and Objective-C class metadata cross-check — 2026-12-08
+
+The original executable was rematerialized from the retained Library item and re-verified before reading metadata:
+
+- File: `Eustrath HD`, 1,152,992 bytes.
+- SHA-256: `495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148`.
+- Mach-O header: 32-bit little-endian ARMv7, `MH_EXECUTE`; 21 load commands and 2,712 bytes of load-command data.
+
+### Exact section/file mapping
+
+The containing `__DATA` segment has VM address `0x6d000` and file offset `0x6c000`. Therefore the inspected addresses in this segment map to file offsets by subtracting `0x1000`.
+
+| Section | VM address | Size | File offset | End (exclusive) |
+|---|---:|---:|---:|---:|
+| `__objc_classrefs` | `0x7b244` | `0x228` | `0x7a244` | `0x7b46c` |
+| `__objc_const` | `0x7b650` | `0x1200c` | `0x7a650` | `0x8d65c` |
+| `__objc_classlist` | `0x8d65c` | `0x22c` | `0x8c65c` | `0x8d888` |
+
+The `__objc_const` end address is exactly the `__objc_classlist` start address: the two sections are adjacent, with no gap or overlap. The class list contains 139 32-bit class pointers. The class-reference table contains 138 pointer slots, of which 89 are nonzero in the on-disk image.
+
+### Class data pointers and the low-bit mask
+
+For these 32-bit class objects, decode the `class_t.data` pointer with `data & ~3` before reading the class read-only metadata. Do not use `data & ~7`.
+
+This matters for `FocusedMapUiController`: its class object at `0x78e28` contains data pointer `0x8abf4`. Clearing two low bits preserves the actual `class_ro` address `0x8abf4`; clearing three would incorrectly move the read to `0x8abf0`, four bytes before the structure, and misalign every following field. The pointer is 4-byte aligned, not 8-byte aligned.
+
+### Cross-check of the five map-related classes
+
+All five class objects occur as distinct entries in `__objc_classlist`; the class-ro objects, method lists and ivar lists are inside `__objc_const`.
+
+| Class | `class_t` | Superclass | `class_ro` | Method list / count | Ivar list / count |
+|---|---:|---:|---:|---:|---:|
+| `MapTouchView` | `0x77f28` | nil | `0x7f6ac` | `0x7f5d0` / 13 | `0x7f53c` / 7 |
+| `FieldMapScreen` | `0x782e8` | `0x78158` | `0x8483c` | `0x84180` / 129 | `0x83f7c` / 22 |
+| `MapUiController` | `0x78c98` | nil | `0x8a0e0` | `0x89f20` / 30 | `0x89edc` / 3 |
+| `FocusedMapUiController` | `0x78e28` | `0x78c98` | `0x8abf4` | `0x8a7b4` / 80 | `0x8a6e4` / 10 |
+| `OpenMapUiController` | `0x78e50` | `0x78c98` | `0x8aff4` | `0x8acb0` / 63 | `0x8ac44` / 5 |
+
+The corresponding class-list pointer slots are `0x8d69c` (MapTouchView), `0x8d6fc` (FieldMapScreen), `0x8d7f4` (MapUiController), `0x8d81c` (FocusedMapUiController), and `0x8d820` (OpenMapUiController). The class-list scan decoded valid names for all 139 entries.
+
+### Direct class-reference check
+
+Two direct map-related entries are present in `__objc_classrefs`:
+
+- Slot `0x7b2e4` points to `FieldMapScreen` class `0x782e8`.
+- Slot `0x7b3b4` points to `OpenMapUiController` class `0x78e50`.
+
+There is no direct classref slot pointing to `FocusedMapUiController` (`0x78e28`) or `MapTouchView` (`0x77f28`). This is consistent with the previously recovered direct allocation of OpenMapUiController by FieldMapScreen, and with MapTouchView being NIB-owned. It does **not** prove that FocusedMapUiController is dead or impossible to instantiate: the class is registered in the class list and has 80 methods / 10 ivars, while a dynamic lookup or indirect owner would not require a direct classref. Its runtime construction site remains unresolved.
+
+This is a metadata/section-layout audit only. It corrects the class-data pointer decoding rule and independently confirms the class-list/classref distinction; it adds no gameplay implementation and does not change weighted project progress.
+
+
 ## Important boundaries / still not claimed
 
 - This analysis reconstructs tap routing, eligibility gates, and target-selection transitions from the original ARMv7 code.
