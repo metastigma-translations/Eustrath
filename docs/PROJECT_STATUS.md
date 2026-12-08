@@ -1523,3 +1523,19 @@ availability and active selections; since Evade/Defend first cancel indices
 panel/forecast effect, not evidence that the sentinel is passed to the Battle
 constructor. Full original Thumb ranges are in docs/OPEN_MAP_UI_ANALYSIS.md.
 No runtime implementation or progress increase.
+
+
+## 2026-12-08 — negative Evade/Defend weapon values enter the Unit fallback record
+
+The pre-battle counter-psychic path passes BattleSetup's opponentWeapon
+sentinel (-2 Evade / -3 Defend) into Unit.aiUseEludeAndFortifyAgainstUnit:,
+which obtains an attack calculation through Unit.calculationWithWeapon:.
+That calculation delegates weapon lookup to Unit.weaponInfo:againstUnit:.
+The original method branches on weapon index < 0 before its ordinary
+weapon-table bounds/indexing logic and copies a fixed fallback WeaponInfo
+record. Therefore -2/-3 are recognized as negative/no-table-index values by
+this AI calculation; they do not resolve to actual weapon-table entries.
+The fallback structure fields and exact Elude/Fortify outcome are still
+under investigation, so no zero-damage or committed Battle-result claim is
+made. See docs/OPEN_MAP_UI_ANALYSIS.md for exact Thumb ranges. No runtime or
+weighted-progress change.
