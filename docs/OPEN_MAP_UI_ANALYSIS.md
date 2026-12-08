@@ -3126,3 +3126,82 @@ Evidence: commandEvade 0x50e04–0x50e84; commandDefend
 0x50eb8–0x50f38; selectWeapon: 0x50d10–0x50dc2;
 changeOpponentUnit: 0x512fc–0x51398; selectWeapons
 0x51658–0x5186a; controller ivars evadeButton +12, defendButton +16.
+
+
+## 2026-12-08 — correction: Evade / Defend visibility depends on attackerType
+
+The prior sentinel transition notes must be scoped by the panel's
+attackerType. BattleSetupController.showOtherButtons (Thumb
+0x51994–0x51a32) reads the stored attackerType and applies three exact
+presentation policies:
+
+| attackerType | Evade button | Defend button | Cancel button |
+|---:|---|---|---|
+| 0 | hidden | hidden | shown |
+| 1 | shown | shown | hidden |
+| 2 | hidden | hidden | hidden |
+
+The button ivars are evadeButton +12, defendButton +16 and cancelButton +8.
+The selectors used are setHidden:; the values are written directly in each
+branch. Thus the Evade/Defend UI is available only in the attackerType 1
+BattleSetup presentation.
+
+### Proven entry paths
+
+FieldMapScreen.showAttackPanel: (Thumb 0x3099c–0x30a2a) forwards its
+integer argument as the attacker parameter to
+OpenBattleSetupController.beginWithStage:attacker:. The ordinary player
+attack callbacks do not enable Evade/Defend:
+- FocusedMapUiController.commandAttack calls showAttackPanel:NO;
+- OpenMapUiController.setAttackSetupMode calls showAttackPanel:NO.
+Both therefore enter attackerType 0, where Evade/Defend are hidden and
+Cancel is shown.
+
+The only traced caller that chooses type 1 or 2 is
+GameStage.showAttackPanelForAIAttack (Thumb 0x177d8–0x1788a), called by
+GameStage.runNonPlayerTurn (call site 0x1df86). It reads the active Unit's
+Pilot.isPlayerControlled:
+- YES → FieldMapScreen.showAttackPanel:1;
+- NO → it first calls aiUsePsychicsAgainst:opponentWeapon:withWeapon: and
+  then FieldMapScreen.showAttackPanel:2.
+Thus the visible Evade/Defend buttons belong to the type-1 AI-attack
+presentation, not the ordinary player-initiated type-0 attack panel.
+Type 2 hides all three controls.
+
+### Corrected scope of prior sentinel-state findings
+
+The previous "normal player weapon selection clears Evade/Defend but leaves
+GameStage.opponentWeapon stale" description concerns the attackerType 0
+selectWeapon: branch. In type 0, the buttons are hidden; this is not a
+normal user-accessible Evade/Defend → weapon-selection sequence and must not
+be reported as an ordinary visible UI bug. It remains a theoretical
+programmatic/hidden-action edge unless a separate type-0 invocation is found.
+
+For type 1, selectWeapon: takes the nonzero attackerType branch and writes
+the newly selected slot through GameStage.setOpponentWeapon:. Therefore a
+visible Evade/Defend → normal weapon choice restores the GameStage counter
+weapon as well as clearing the two button highlights; the stale-sentinel
+sequence documented for type 0 does not apply to the normal type-1 UI path.
+
+The target-change case remains relevant to the visible type-1 path:
+changeOpponentUnit: invokes selectWeapons; the type-1 weapon-selection
+branch recalculates/writes the GameStage opponent weapon, while the
+selectWeapons / changeOpponentUnit: bodies do not call setSelected: on the
+Evade/Defend buttons. The selected visual mode can therefore remain
+highlighted while the GameStage counter-weapon field has been recomputed.
+The local status-panel cache and unit-role mapping across this incoming
+attack mode must be kept distinct; no broader claim is made here until the
+type-1 panel binding / participant orientation is separately verified.
+
+This correction supersedes any earlier blanket claim that Evade/Defend are
+visible in ordinary type-0 OpenMap AttackSetup or that normal weapon choice
+after selecting the mode is a confirmed visible type-0 bug.
+
+Evidence: showOtherButtons 0x51994–0x51a32; FieldMapScreen.showAttackPanel:
+0x3099c–0x30a2a; FocusedMapUiController.commandAttack 0x462e4; OpenMap
+setAttackSetupMode 0x47fc0; GameStage.showAttackPanelForAIAttack
+0x177d8–0x1788a; GameStage.runNonPlayerTurn call 0x1df86;
+BattleSetupController.selectWeapon: 0x50d10–0x50dc2;
+selectWeapons 0x51658–0x5186a.
+Original ARMv7 Mach-O SHA-256:
+495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
