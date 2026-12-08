@@ -2102,3 +2102,16 @@ cancelAllBattleAbilities call. Thus opening/rebinding the type-1 or type-2
 status panel does not itself clear the relevant Pilot temporary PP flags.
 Explicit toggles/AI selection and the Evade/Defend ally-panel clear remain
 the traced mutation sources. See docs/OPEN_MAP_UI_ANALYSIS.md.
+
+
+### 2026-12-08 — notifyBattleAbilityUsed does not mutate temporary PP
+
+Pilot.notifyBattleAbilityUsed scans activePPLevel for PP indices 0–4,
+plays notification sound 0x27 and runs the notification wait/presentation.
+It does not call tempActPP:, cancelTempActPP:, cancelTempActPPs,
+activatePP: or consumeTempActPPsCost. The type-1/type-2
+maybeNotifyAbility callback therefore only locks interaction, displays the
+active-ability notification and unlocks interaction; it preserves the
+temporary PP state chosen by the panel toggle or earlier type-2 AI decision.
+Actual temporary PP Will-cost settlement remains in Battle.finishBattle.
+Exact Thumb range: 0xcd64–0xcda2; see docs/OPEN_MAP_UI_ANALYSIS.md.
