@@ -3991,3 +3991,54 @@ activeUnit / opponentUnit ivar-offset loads and argument setup
 0x1784a–0x1786e; showAttackPanel:2 call 0x1787e;
 GameStage ivars activeUnit +112, activeWeapon +116, opponentUnit +120,
 opponentWeapon +124.
+
+
+## 2026-12-08 — correction: AI attack panel type is selected from opponentUnit.pilot, not activeUnit.pilot
+
+The earlier attackerType description incorrectly attributed the
+isPlayerControlled check to GameStage.activeUnit.pilot. The register trace
+shows that the receiver is GameStage.opponentUnit.
+
+In GameStage.showAttackPanelForAIAttack (Thumb 0x177d8–0x1788a):
+- The method loads GameStage.opponentUnit from ivar +120.
+- It sends pilot to that Unit.
+- It sends Pilot.isPlayerControlled to the returned Pilot.
+- YES calls FieldMapScreen.showAttackPanel:1.
+- NO sends aiUsePsychicsOnCounterAgainstUnit:opponentWeapon:withWeapon:
+  to GameStage.opponentUnit, targeting GameStage.activeUnit, then calls
+  FieldMapScreen.showAttackPanel:2.
+
+This changes the correct meaning of the two modes:
+- Type 1 is the interactive response panel for an incoming AI attack whose
+  target (opponentUnit) has a player-controlled Pilot. Evade / Defend and
+  normal response-weapon selection are exposed to the player.
+- Type 2 is the automatic response path when the target Unit's Pilot is
+  not player-controlled. The counter-psychic AI decision is made on
+  opponentUnit.pilot before the type-2 panel is shown; the three controls
+  remain hidden.
+
+The primary attacker is GameStage.activeUnit; the incoming target is
+GameStage.opponentUnit. Type 1 does not mean that activeUnit is player-
+controlled. This matches the type-1 selectWeapons branch: it selects the
+opponentUnit's response weapon against activeUnit and writes
+GameStage.opponentWeapon, while preserving the already selected primary
+GameStage.activeWeapon.
+
+The separate beginWithStage:attacker: binding still chooses allyStatus and
+enemyStatus using Unit.isAllyUnit / Pilot.faction, not playerControlled.
+For an ordinary enemy-versus-player encounter, the expected faction mapping
+places the player-controlled opponentUnit in the ally panel and the AI
+activeUnit in the enemy panel; a mission-specific faction check is still
+needed before asserting that mapping universally.
+
+This correction supersedes the earlier sentences stating that
+showAttackPanelForAIAttack checks activeUnit.pilot.isPlayerControlled or
+that type 1 is selected because the active Unit is player-controlled.
+
+Evidence: GameStage.showAttackPanelForAIAttack Thumb 0x177d8–0x1788a;
+opponentUnit ivar load +120 at 0x177f6 / 0x17822; pilot send at
+0x1782a; isPlayerControlled send at 0x17832; type-1 showAttackPanel:
+at 0x17848; type-2 aggregate selector send at 0x1786e and showAttackPanel:
+at 0x1787e. GameStage.activeUnit +112, activeWeapon +116,
+opponentUnit +120, opponentWeapon +124. Mach-O SHA-256:
+495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
