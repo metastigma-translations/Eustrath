@@ -1304,11 +1304,34 @@ Consequences that are directly supported by the code:
 - During an already active drag, the current `touchesMoved:` set cardinality is not consulted at all. The handler gates on the previously saved value.
 - `touchesEnded:` and `touchesCancelled:` likewise use the saved value and do not call `count` on their callback set.
 
-The exact runtime behavior of adding a second finger separately depends on whether this particular UIView is configured to receive multiple touches. That property has not yet been confirmed from the FieldMapScreen NIB/initialization path, so no unconditional claim is made here about whether a second finger reaches these methods. If a separate one-touch began callback is delivered, `touchesBegan:` will take its exactly-one path and call `startTrackingSingleTouch:`, which overwrites the origin and clears `inDrag`; this is a conditional consequence of the observed code, not yet a claim about normal device delivery.
+The FieldMapScreen NIB confirms that `MapTouchView` is configured to receive multiple touches: object #65 is `UIClassSwapper` with `UIClassName = MapTouchView`, `UIOriginalClassName = UIView`, and the archived `UIMultipleTouchEnabled = true` flag. Therefore the multi-touch callbacks are enabled for this view. A separately delivered one-touch began callback (for example, a second finger beginning after the first) takes the exactly-one path in `touchesBegan:` and calls `startTrackingSingleTouch:`; that overwrites both touch position baselines and clears `inDrag`, even though another touch may still be down. If multiple touches begin in the same callback set, its count is greater than one, so `startTrackingSingleTouch:` is skipped and `inDrag` is not cleared by that path.
 
 Apple UIKit reference: [UIResponder.touchesBegan:withEvent:](https://developer.apple.com/documentation/uikit/uiresponder/touchesbegan:withEvent:) and the related `touchesMoved:withEvent:` callback describe phase-specific touch sets; [UIEvent.allTouches](https://developer.apple.com/documentation/uikit/uievent/alltouches) is a separate way to access all touches associated with an event.
 
 
+
+
+## NIB confirms multi-touch is enabled on MapTouchView — 2026-12-08
+
+The original `FieldMapScreen.nib` contains an explicit property on the `MapTouchView` object:
+
+- NIB object **#65**: `UIClassSwapper`
+- `UIClassName` → object #46, NSString `MapTouchView`
+- `UIOriginalClassName` → object #42, NSString `UIView`
+- `UIMultipleTouchEnabled = true`
+- `UIClipsToBounds = true`
+- `UIAutoresizeSubviews = true`
+
+The root `UIView` object #7 also has `UIMultipleTouchEnabled = true`, but the decisive flag for this input front-end is on object #65 itself. This is serialized NIB data, not an inference from UIKit defaults.
+
+Combining this setting with the already-decoded callback state machine gives the following concrete behavior:
+
+- When one finger begins, the callback set count is one; `touchesBegan:` calls `startTrackingSingleTouch:` and initializes the gesture.
+- When a second finger begins in a separate callback, UIKit supplies that newly-began touch in the phase-specific `touches` set. Its count can again be one; the original method therefore calls `startTrackingSingleTouch:` again, replacing the origin/last-position baseline and clearing `inDrag`. It does not consult `UIEvent.allTouches` to discover that the first finger is still down.
+- If multiple fingers begin in one callback set, the count is greater than one; the method stores that cardinality but skips `startTrackingSingleTouch:`, so it does not clear a pre-existing `inDrag` value in this branch.
+- During movement, the saved count only rises in the non-drag path; it is not the current active-finger count. Once a drag is active, movement handling does not even call `count`.
+
+This explains why the source must be described as a callback-set-count state machine, not a robust all-active-touches recognizer. The exact interaction visible to the user still depends on UIKit's event grouping and the movement phases delivered after each finger change; no simulator/device trace is claimed here.
 
 
 ## Important boundaries / still not claimed
