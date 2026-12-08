@@ -68,6 +68,9 @@ These are explicit engineering estimates, not measured percentages emitted by th
 
 ### Progress change record
 
+- **2026-12-08 — Stage38 `equipable=false` selector cross-check.** Disassembled `ItemListViewController.showEquipablePane` (Thumb body `0x326cc–0x3270a`) and confirmed it only plays sound `0x16` then schedules `UpgradePanel.selectEquipmentsTab` on its `panel` property (type `UpgradePanel`, offset +132). The paired `showEnhancingPane` schedules `selectExpendablesTab`; `UpgradePanel` exposes separate equipment/expendable list controllers. The UI selector has no Unit argument and does not read script attributes. The native `Unit.setAttribute:value:withInterpreter:` dispatch body (`0x7694–0x7cda`) contains no `equipable` branch/key. Thus this similarly named UI method is **not** evidence for the two Stage38 assignments; their exact consumer/visible effect remains unresolved. Findings recorded in `SCRIPT_SEMANTICS.md`. Analysis only; port remains **37.5%**, documentation coverage remains **70.6%**.
+
+
 - **2026-12-08 — Stage 1 data-format documentation expanded.** Added the NIBArchive byte-level specification and reproducible 42-file image-resource index; the 240 object-level placeholders, 173 direct filenames and 361 consumer edges; the `.fd` grid specification and all 37 native fieldType rows; typed `.isn` reference/header forms; a lossless speaker/choice prefix parser; all 20 verified `#set` attribute branches and compound movepattern forms; and the implemented attribute-qualified `#if` semantics. Stage38 `equipable=false` remains explicitly bounded as an unresolved UI-facing marker. Stage 1 documentation coverage is revised from 90% to 95%; overall documentation coverage rises from 70.1% to **70.6% (71% rounded)**. **Port completion remains 37.5%**; this is documentation work, not new runtime implementation.
 
 
