@@ -2034,3 +2034,58 @@ until that handoff is found. The transfer/commit path remains open.
 
 Evidence is from the retained ARMv7 Mach-O,
 SHA-256 495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
+
+
+## 2026-12-08 — Evade / Defend sentinels are not written to GameStage weapon fields
+
+Completed a cross-reference audit from the BattleSetup panel callbacks to
+the fields consumed by Battle construction.
+
+The -2 / -3 sentinels set by commandEvade / commandDefend are stored in the
+two BattleUnitStatusPanel objects. updateBattleStatus copies those panel
+values into BattleSetupController.allyWeapon (+44) and .enemyWeapon (+48).
+The only downstream use of these two controller caches found in the traced
+ordinary player setup is updateAiPsychic, which passes them to
+Unit.aiUsePsychicsOnCounterAgainstUnit:opponentWeapon:withWeapon:. In that
+Unit method (Thumb 0x27864–0x278bc), Veto and Elude/Fortify are considered
+before the sign check; Aim and Strengthen are called only when withWeapon
+is nonnegative. Thus the panel sentinel values are definitely inputs to
+pre-battle temporary-PP selection.
+
+They are not copied into GameStage.activeWeapon (+116) or
+GameStage.opponentWeapon (+124) by the Evade/Defend handlers. A binary-wide
+Objective-C call-site scan found no setActiveWeapon: or setOpponentWeapon:
+send from commandEvade, commandDefend, updateBattleStatus,
+updateAiPsychic, commandEngage or engageBattle. The direct GameStage ivar
+write scan found only these non-setter writers:
+- GameStage.areaAttack writes a fresh activeUnit.areaWeaponIndex to
+  activeWeapon.
+- GameStage.runNonPlayerTurn writes its own newly selected activeWeapon and
+  writes opponentWeapon = -1.
+The synthesized GameStage setters are the other field writers. The
+BattleSetupController normal weapon-selection path calls the setters
+during selectWeapons / selectWeapon / changeOpponentUnit; the Evade and
+Defend handlers do not.
+
+The ordinary handoff is also explicit: commandEngage calls updateAiPsychic
+and schedules engageBattle; engageBattle only calls finishBattleSetup and
+schedules GameStage.maybeDoBattle. GameStage.enterBattle later constructs
+Battle with the current GameStage activeUnit, activeWeapon, opponentUnit and
+opponentWeapon. The two panel sentinel values are therefore **not proven
+to be the weapon arguments passed to Battle.initWithUnit:weapon:againstUnit:counterWeapon:**.
+In the audited ordinary route, the Battle constructor receives the current
+GameStage weapon fields instead.
+
+This does not by itself prove a defect: Evade/Defend may be intended to
+affect the pre-battle psychic-ability selection while retaining the ordinary
+weapon arguments, or another semantic effect may exist elsewhere. The exact
+combat meaning of the two panel modes is still open; do not model them as
+Battle weapon indices without further evidence.
+
+Evidence: full Objective-C selector-call scan of the retained Mach-O;
+direct GameStage activeWeapon/opponentWeapon ivar-write scan; method ranges
+commandEvade 0x50e04–0x50e84, commandDefend 0x50eb8–0x50f38,
+updateBattleStatus 0x511b8–0x51264, updateAiPsychic 0x510c8–0x51178,
+commandEngage 0x50f6c–0x50fb4, engageBattle 0x5107c–0x510ac,
+GameStage.enterBattle 0x18070–0x18148. Binary SHA-256:
+495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
