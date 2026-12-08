@@ -1891,3 +1891,28 @@ GameStage weapon fields while the selected mode visual and ally panel
 sentinel persist. These transition rules and exact controller ivar offsets
 are recorded in docs/OPEN_MAP_UI_ANALYSIS.md. This remains static source
 analysis, not a live-device test. No runtime change or progress increase.
+
+
+## 2026-12-08 — correction: Evade / Defend controls are only visible for attackerType 1
+
+BattleSetupController.showOtherButtons has three explicit policies:
+attackerType 0 hides Evade/Defend and shows Cancel; attackerType 1 shows
+Evade/Defend and hides Cancel; attackerType 2 hides all three. The ordinary
+FocusedMap and OpenMap player commandAttack paths pass NO (attackerType 0),
+so they do not expose the Evade/Defend buttons. The only traced type-1
+entry is GameStage.showAttackPanelForAIAttack from runNonPlayerTurn when
+the active Unit's Pilot.isPlayerControlled is true; the false branch runs
+the AI counter-psychic callback and opens type 2.
+
+This narrows earlier sentinel findings. The stale GameStage.opponentWeapon
+after type-0 selectWeapon: follows a branch whose Evade/Defend controls are
+hidden, so it is not a normal visible player sequence and must not be
+described as a confirmed ordinary UI bug. In type 1, selecting a normal
+weapon enters the nonzero selectWeapon: branch and writes
+GameStage.setOpponentWeapon:, clearing the stale sentinel. The target-change
+case is still potentially visible in type 1: selectWeapons recomputes and
+writes GameStage weapon fields, but does not clear the selected Evade/Defend
+button state. The exact participant/panel orientation for this incoming
+attack path remains under audit. Detailed branches, entry methods and
+Thumb ranges are in docs/OPEN_MAP_UI_ANALYSIS.md. No runtime change or
+progress increase.
