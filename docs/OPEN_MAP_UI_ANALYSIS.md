@@ -4319,3 +4319,40 @@ Pilot.activatePP: 0xbe04–0xbec0; AbilityManager.abilityCost:
 selector reference 0x79??? (resolved in the method literal pool);
 Pilot.accumulateWillPowerChange: call in activatePP: at 0xbeb4;
 GameStage.finishTurn 0x1da60–0x1dbb0.
+
+
+## 2026-12-08 — correction: Pilot.activatePP: charges PP5 through adjustWillPower:, not the WillPowerChange accumulator
+
+Correction to the immediately preceding PP5 cost note. The ARMv7 body of
+Pilot.activatePP: (Thumb 0xbe04–0xbec0) does **not** call
+accumulateWillPowerChange:. Its ordinary PP branch loads the
+adjustWillPower: selector and, after obtaining the ability cost, sends
+Pilot.adjustWillPower: with the negated cost.
+
+The exact sequence at the end of the ordinary PP branch is:
+- 0xbe9a–0xbea8: obtain AbilityManager.abilityCost: for PP index 5;
+- 0xbeac: restore the adjustWillPower: selector reference (selref
+  0x79478);
+- 0xbeae: negate the returned ability cost;
+- 0xbeb2–0xbeb4: send adjustWillPower: to the Pilot.
+
+Pilot.adjustWillPower: (Thumb 0xcca4–0xccfc) applies the signed delta
+directly to the Pilot's WillPower ivar after its two eligibility guards,
+then clamps the result according to the native upper/lower limits. This is
+an immediate Will mutation, not a pending WillPowerChange accumulator entry.
+
+Therefore PP5 Full Force, when accepted by Unit.aiUseFullForce, is charged
+immediately by Pilot.activatePP:5 through adjustWillPower:. It does not
+depend on the ordinary GameStage.finishTurn triggerWillPowerChange: flush.
+
+This remains distinct from accepted PP9/PP10/PP12 candidates: those use
+Pilot.tempActPP: and leave temporary selection flags active. Their separate
+AbilityManager cost settlement is Pilot.consumeTempActPPsCost, whose
+normal Battle-screen caller remains unresolved as recorded above.
+
+This correction supersedes the prior statement that PP5's ordinary
+activatePP: cost enters accumulateWillPowerChange:.
+
+Evidence: Pilot.activatePP: 0xbe04–0xbec0; abilityCost: selref
+0x7988c; adjustWillPower: selref 0x79478; Pilot.adjustWillPower:
+0xcca4–0xccfc; Unit(Battle).aiUseFullForce 0x293c0–0x2944a.
