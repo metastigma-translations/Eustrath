@@ -13,8 +13,31 @@ from pathlib import Path
 from typing import Any, Mapping
 
 try:
+    from tools.ai_full_force import evaluate_native_ai_use_full_force, NativeAIFullForceReport
+    from tools.ai_psychics import (
+        NativeAIAimReport, NativeAIEludeFortifyReport, NativeAIStrengthenReport, NativeAIVetoReport,
+        evaluate_native_ai_use_aim_against_unit,
+        evaluate_native_ai_use_elude_and_fortify_against_unit,
+        evaluate_native_ai_use_strengthen_against_unit,
+        evaluate_native_ai_use_veto_against_unit,
+    )
+    from tools.ai_expectation import (
+        NativeBattleExpectation, NativePPExpectationAttempt,
+        NativeDefensivePPActionsReport, NativeMapBattleExpectationReport,
+        try_activate_pp_for_better_expectation,
+        evaluate_native_defensive_pp_sequence,
+        evaluate_native_map_battle_expectation,
+    )
+    from tools.ai_move_pattern import (
+        NativeAIMovePatternSelection, NativeAIMovePatternRoute,
+        select_native_ai_move_pattern_target, route_native_ai_move_pattern,
+    )
+    from tools.ai_repair import (
+        AIRepairExecution, AIRepairSelection, GameStageRepairApplication,
+        prepare_ai_repair_map, select_ai_repair_action, apply_game_stage_repair,
+    )
     from tools.ai_turn import NonPlayerTurnPPReport, prepare_non_player_turn_pp_activations as _prepare_non_player_turn_pp_activations
-    from tools.runtime_state import RuntimeState, UnitState, PilotState, Position, AttackResult, BattleState, AreaAttackResultRecord
+    from tools.runtime_state import RuntimeState, UnitState, PilotState, Position, Region, AttackAreaState, AttackResult, BattleState, AreaAttackResultRecord
     from tools.attack_result import (apply_battle_scene_results, BattleSceneResultsApplication, adjusted_hp, PilotExperienceApplication, prepare_pilot_experience_gain, commit_pilot_experience_gain)
     from tools.attack_result import attack_result_with_weapon, area_attack_result_with_weapon
     from tools.attack_result import EventAttackDamageReport, apply_event_attack_damage_argument
@@ -25,11 +48,12 @@ try:
     )
     from tools.combat_calculation import (
         ArchThunderTargetSelection, select_arch_thunder_targets, area_weapon_range,
+        AttackExpectation, attack_expectation_with_weapon, calculate_attack_with_weapon,
     )
     from tools.attack_area_geometry import (
-        EventAreaTargetSelection, NativeAIAreaAimSelection,
+        EventAreaTargetSelection, NativeAIAreaAimSelection, NativePlayerAreaTargetSelection,
         resolve_mass_attack_area_shape, select_event_area_attack_targets,
-        select_ai_area_attack_aim_point, select_ai_area_attack_targets,
+        select_ai_area_attack_aim_point, select_ai_area_attack_targets, select_player_area_attack_targets,
     )
     from tools.event_attack_movement import EventAttackCellSelection, EventAttackMovementExecution, select_event_attack_cell
     from tools.scenario_parser import CommentLine, Directive, ScenarioDocument, TextLine, parse_file
@@ -42,7 +66,7 @@ try:
     from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS
     from tools.combat_resources import (
         NativeAreaWeaponSelection, WeaponResourceUse,
-        unit_area_weapon_selection, use_weapon_resources,
+        unit_area_weapon_selection, unit_is_weapon_available, use_weapon_resources,
     )
     from tools.pilot_info import find_pilot_info, resolve_pilot_info, apply_battle_pilot_pp_usage, BattlePilotPPUsage, pilot_battle_pp_used
     from tools.battle_finish import (BattleFinishExperienceReport, BattleFinishWillReport, BattleWillSideAdjustment, apply_battle_finish_will_adjustments, prepare_battle_finish_experience, prepare_area_attack_will_adjustment, commit_area_attack_will_adjustment)
@@ -57,8 +81,31 @@ try:
     from tools.area_attack import make_area_attack_result_record, decode_area_attack_result_record
     from tools.turn_progression import (ActiveUnitSelectionReport, FinishTurnUnitEffects, TurnStartReport, TurnResultsFlushReport, FinishTurnCombatBranchReport, prepare_active_unit_turn, select_next_active_unit, select_finish_turn_combat_branch, wait_for_turn_finished_signal, apply_signaled_finish_turn_effects, flush_live_unit_will_power_changes, prepare_waiting_user_touch, mark_turn_results_shown, signal_user_touch, wait_for_user_touch_signal)
 except ModuleNotFoundError:  # pragma: no cover - direct script execution
+    from ai_full_force import evaluate_native_ai_use_full_force, NativeAIFullForceReport
+    from ai_psychics import (
+        NativeAIAimReport, NativeAIEludeFortifyReport, NativeAIStrengthenReport, NativeAIVetoReport,
+        evaluate_native_ai_use_aim_against_unit,
+        evaluate_native_ai_use_elude_and_fortify_against_unit,
+        evaluate_native_ai_use_strengthen_against_unit,
+        evaluate_native_ai_use_veto_against_unit,
+    )
+    from ai_expectation import (
+        NativeBattleExpectation, NativePPExpectationAttempt,
+        NativeDefensivePPActionsReport, NativeMapBattleExpectationReport,
+        try_activate_pp_for_better_expectation,
+        evaluate_native_defensive_pp_sequence,
+        evaluate_native_map_battle_expectation,
+    )
+    from ai_move_pattern import (
+        NativeAIMovePatternSelection, NativeAIMovePatternRoute,
+        select_native_ai_move_pattern_target, route_native_ai_move_pattern,
+    )
+    from ai_repair import (
+        AIRepairExecution, AIRepairSelection, GameStageRepairApplication,
+        prepare_ai_repair_map, select_ai_repair_action, apply_game_stage_repair,
+    )
     from ai_turn import NonPlayerTurnPPReport, prepare_non_player_turn_pp_activations as _prepare_non_player_turn_pp_activations
-    from runtime_state import RuntimeState, UnitState, PilotState, Position, AttackResult, BattleState, AreaAttackResultRecord
+    from runtime_state import RuntimeState, UnitState, PilotState, Position, Region, AttackAreaState, AttackResult, BattleState, AreaAttackResultRecord
     from attack_result import (apply_battle_scene_results, BattleSceneResultsApplication, adjusted_hp, PilotExperienceApplication, prepare_pilot_experience_gain, commit_pilot_experience_gain)
     from attack_result import attack_result_with_weapon, area_attack_result_with_weapon
     from attack_result import EventAttackDamageReport, apply_event_attack_damage_argument
@@ -69,6 +116,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     )
     from combat_calculation import (
         ArchThunderTargetSelection, select_arch_thunder_targets, area_weapon_range,
+        AttackExpectation, attack_expectation_with_weapon, calculate_attack_with_weapon,
     )
     from attack_area_geometry import (
         EventAreaTargetSelection, NativeAIAreaAimSelection,
@@ -86,7 +134,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from weapon_info import OPTIMUS_TIANERX_WEAPONS
     from combat_resources import (
         NativeAreaWeaponSelection, WeaponResourceUse,
-        unit_area_weapon_selection, use_weapon_resources,
+        unit_area_weapon_selection, unit_is_weapon_available, use_weapon_resources,
     )
     from pilot_info import find_pilot_info, resolve_pilot_info, apply_battle_pilot_pp_usage, BattlePilotPPUsage, pilot_battle_pp_used
     from battle_finish import (BattleFinishExperienceReport, BattleFinishWillReport, BattleWillSideAdjustment, apply_battle_finish_will_adjustments, prepare_battle_finish_experience, prepare_area_attack_will_adjustment, commit_area_attack_will_adjustment)
@@ -155,6 +203,66 @@ class FinishTurnPresentationReport:
     battle_screen_cleared: bool
     battle_music_stop_requested: bool
     event_flush: EventFlushReport
+
+
+@dataclass(frozen=True)
+class FinishTurnBeforeUserTouchReport:
+    """Composed finishTurn prefix through the external user-touch wait."""
+
+    combat: FinishTurnCombatExecutionReport
+    unit_effects: FinishTurnUnitEffects | None
+    turn_results: TurnResultsFlushReport | None
+    awaiting_user_touch: bool
+    completed: bool
+    unsupported_reason: str | None = None
+
+
+@dataclass(frozen=True)
+class ProcessProvokingReport:
+    """Background processProvoking worker and its main-thread handoff."""
+
+    active_unit_name: str
+    opponent_unit_name: str
+    matched_event_lines: tuple[int | None, ...]
+    event_flush: EventFlushReport
+    main_thread_callback_requested: bool
+    completed: bool
+
+
+@dataclass(frozen=True)
+class EnterBattleReport:
+    """Battle object creation and Battle.showBattleScene request from enterBattle."""
+
+    active_unit_name: str
+    opponent_unit_name: str
+    active_weapon_index: int
+    opponent_weapon_index: int
+    battle_created: bool
+    battle_scene_requested: bool
+
+
+@dataclass(frozen=True)
+class FinishedProvokingBattleHandoffReport:
+    """One-call continuation from finishedProvoking into Battle.showBattleScene."""
+
+    finished_provoking: FinishedProvokingReport
+    battle_scene: BattleShowSceneReport | None
+    awaiting_battle_scene_finish: bool
+    turn_finished_condition_signaled: bool
+
+
+@dataclass(frozen=True)
+class FinishedProvokingReport:
+    """Main-thread finishedProvoking branch after processProvoking has flushed."""
+
+    active_unit_name: str
+    opponent_unit_name: str
+    disagreed_flag_present: bool
+    dispatch_selector: str
+    turn_finished_condition_signaled: bool
+    battle_entry: EnterBattleReport | None
+
+
 
 
 @dataclass
@@ -363,9 +471,22 @@ class GenericAreaAttackProductionReport:
     area_class_name: str
     aim_point: Position
     area_reach: int
-    gain: int
+    gain: int | None
     candidate_points_tested: int
     targets: tuple[ArchThunderProducedTarget, ...]
+
+
+@dataclass(frozen=True)
+class NonPlayerAIAreaAttackExecutionReport:
+    """Headless mirror of GameStage.areaAttackByAI:isEvent:damage:."""
+
+    active_unit_name: str
+    weapon_index: int
+    area_weapon_id: int
+    producer: GenericAreaAttackProductionReport
+    resources: WeaponResourceUse
+    presentation_requested: bool
+    area_results_queued: int
 
 
 @dataclass(frozen=True)
@@ -449,6 +570,20 @@ class CounterBattleAttackReport:
     result: AttackResult
     resources: WeaponResourceUse
 
+@dataclass(frozen=True)
+class BattleShowSceneReport:
+    """Headless Battle.showBattleScene producer and resource sequence."""
+
+    attacker_unit: str
+    opponent_unit: str
+    player_pilot_save_requested: bool
+    primary_attack: PrimaryBattleAttackReport
+    counter_attack: CounterBattleAttackReport | None
+    counter_skipped_reason: str | None
+    animation_requested: bool
+    awaiting_battle_scene_finish: bool
+
+
 
 @dataclass(frozen=True)
 class FinishTurnCombatExecutionReport:
@@ -520,6 +655,88 @@ class EventAreaAttackCommandReport:
 
 
 @dataclass(frozen=True)
+class NonPlayerTurnRepairBranchReport:
+    """Verified early-repair branch reached from GameStage.runNonPlayerTurn."""
+
+    pp_report: NonPlayerTurnPPReport
+    active_unit_name: str
+    can_repair: bool
+    repair_execution: AIRepairExecution | None
+    turn_finished_condition_signaled: bool
+    callback_returned_early: bool
+    ai_policy_continues: bool
+
+
+@dataclass(frozen=True)
+class NonPlayerTurnAreaAttackBranchReport:
+    """Verified area-weapon branch reached after the first repair attempt."""
+
+    repair_branch: NonPlayerTurnRepairBranchReport
+    active_unit_name: str
+    pathfinding_preparation_requested: bool
+    move_pattern: int
+    attack_preference: int | None
+    area_weapon_index: int
+    area_weapon_id: int
+    weapon_available: bool
+    aim_selection: NativeAIAreaAimSelection | None
+    area_attack: NonPlayerAIAreaAttackExecutionReport | None
+    callback_returned_early: bool
+    ai_policy_continues: bool
+
+
+@dataclass(frozen=True)
+class NonPlayerTurnPostPPActionReport:
+    """Headless representation of the branch immediately after defensive PP."""
+
+    active_unit_name: str
+    action: str
+    opponent_unit_name: str | None
+    selected_position: Position | None
+    selected_own_weapon_index: int
+    selected_opponent_weapon_index: int
+    movement_waypoints: tuple[Position, ...]
+    logical_movement_applied: bool
+    ai_use_full_force_requested: bool
+    ai_use_full_force_report: NativeAIFullForceReport | None
+    ai_use_psychics_requested: bool
+    ai_use_veto_report: NativeAIVetoReport | None
+    attack_panel_requested: bool
+    move_as_move_pattern_requested: bool
+    movement_pattern_selection: NativeAIMovePatternSelection | None
+    movement_pattern_route: NativeAIMovePatternRoute | None
+    move_pattern_attack_panel_argument: int | None
+    maybe_do_battle_requested: bool
+    provoking_background_requested: bool
+    wait_argument_u32: int | None
+    turn_finished_condition_signaled: bool
+    ai_use_aim_report: NativeAIAimReport | None = None
+    ai_use_strengthen_report: NativeAIStrengthenReport | None = None
+    ai_use_elude_fortify_report: NativeAIEludeFortifyReport | None = None
+    ai_use_elude_fortify_expectation: AttackExpectation | None = None
+
+
+@dataclass(frozen=True)
+class NonPlayerTurnAreaAndDefensivePPReport:
+    """Headless composition of the area branch, PP policy and post-PP action."""
+
+    area_branch: NonPlayerTurnAreaAttackBranchReport
+    defensive_pp: NativeDefensivePPActionsReport | None
+    post_pp_action: NonPlayerTurnPostPPActionReport | None = None
+
+    @property
+    def callback_returned_early(self) -> bool:
+        return self.area_branch.callback_returned_early
+
+    @property
+    def ai_policy_continues(self) -> bool:
+        return (
+            self.area_branch.ai_policy_continues
+            and self.defensive_pp is not None
+        )
+
+
+@dataclass(frozen=True)
 class EventAttackCommandReport:
     """Composed ordinary Tianerx Optimus scripted event-attack setup."""
 
@@ -558,6 +775,7 @@ class HeadlessScenarioRuntime:
         self.state = state or RuntimeState()
         self.allow_placeholders = allow_placeholders
         self.map_directory = Path(map_directory) if map_directory is not None else None
+        self._active_scenario_document: ScenarioDocument | None = None
 
     def _unit(self, name: str, *, newly_created: list[bool] | None = None) -> UnitState:
         existed = name in self.state.units
@@ -809,6 +1027,77 @@ class HeadlessScenarioRuntime:
                 else "; native numWeapons decrement retained as unknown"
             )
         return detail
+
+    def _apply_go_stage(self, directive: Directive) -> str:
+        """Mirror ScriptInterpreter.goStageCommand -> GameStage.goStage:.
+
+        Native ARMv7 GameStage.goStage: tests the exact string prefixes
+        "Ending" and "end" before choosing endingName, isFinalStage, or
+        nextScenarioName. This is a state transition request only; loading the
+        next scenario / ending is performed later by the stage runner.
+        """
+        values = [
+            token.value[1:-1] if token.kind == "STRING" else token.value
+            for token in directive.tokens
+            if token.kind in {"ATOM", "STRING"}
+        ]
+        if len(values) != 1 or not values[0]:
+            raise ValueError("#gostage requires exactly one non-empty stage name")
+        stage_name = values[0]
+        stage = self.state.stage
+
+        if stage_name.startswith("Ending"):
+            stage.ending_name = stage_name
+            transition_kind = "ending"
+            detail = f"GameStage.endingName set to {stage_name!r}"
+        elif stage_name.startswith("end"):
+            stage.is_final_stage = True
+            transition_kind = "final_stage"
+            detail = "GameStage.isFinalStage set to YES"
+        else:
+            stage.next_scenario_name = stage_name
+            transition_kind = "next_scenario"
+            detail = f"GameStage.nextScenarioName set to {stage_name!r}"
+
+        self.state.scene_events.append({
+            "type": "stage_transition_requested",
+            "method": "GameStage.goStage:",
+            "stage_name": stage_name,
+            "transition_kind": transition_kind,
+            "next_scenario_name": stage.next_scenario_name,
+            "ending_name": stage.ending_name,
+            "is_final_stage": stage.is_final_stage,
+            "scenario_loaded": False,
+        })
+        return detail + "; scenario loading remains the stage-runner responsibility"
+
+    def _apply_add_visual(self, directive: Directive) -> str:
+        """Record GameStage.addVisual: as an external presentation request."""
+        asset = directive.payload.strip()
+        if not asset:
+            raise ValueError("#addvis requires a visual asset name")
+        if len(directive.tokens) != 1 or directive.tokens[0].kind not in {"ATOM", "STRING"}:
+            raise ValueError("#addvis currently supports one plain visual asset name")
+        if directive.tokens[0].kind == "STRING":
+            asset = directive.tokens[0].value[1:-1]
+        self.state.scene_events.append({
+            "type": "scene_visual_add_requested",
+            "method": "GameStage.addVisual:",
+            "asset": asset,
+            "rendered": False,
+        })
+        return f"GameStage.addVisual: requested for {asset!r}; visual rendering is external"
+
+    def _apply_remove_visual(self, directive: Directive) -> str:
+        """Record GameStage.removeVisual as an external presentation request."""
+        if directive.payload.strip():
+            raise ValueError("#subvis takes no arguments")
+        self.state.scene_events.append({
+            "type": "scene_visual_remove_requested",
+            "method": "GameStage.removeVisual",
+            "rendered": False,
+        })
+        return "GameStage.removeVisual requested; visual rendering is external"
 
     def _apply_earn(self, directive: Directive) -> str:
         """Mirror ScriptInterpreter.earnCommand and GameStage.addItems:/addItem:.
@@ -1580,12 +1869,13 @@ class HeadlessScenarioRuntime:
     def check_game_over(self) -> bool:
         """Mirror -[GameStage checkGameOver] at ARMv7 0x1b8e4.
 
-        The native method walks liveUnits in order. For each Unit it asks its
-        mounted Pilot isAlly first (faction == 0); only an ally is queried for
-        isLuke (pilotId == 1). The first matching Pilot sets isGameOver to YES.
-        There is no matching branch that writes NO, so the state is monotonic.
-        A nil Pilot follows Objective-C nil-message behavior and matches neither
-        predicate. Missing non-nil Pilot data fails closed in this headless model.
+        The native method enumerates GameStage.destroyedUnits in order
+        (ivar +0x48; liveUnits is the separate ivar at +0x44). For each
+        destroyed Unit it asks the mounted Pilot isAlly first (faction == 0);
+        only an ally is queried for isLuke (pilotId == 1). The first match sets
+        isGameOver to YES. There is no branch that writes NO, so the state is
+        monotonic. A nil Pilot follows Objective-C nil-message behavior and
+        matches neither predicate. Missing non-nil Pilot data fails closed.
         """
         current = self.state.stage.is_game_over
         if not isinstance(current, bool):
@@ -1593,11 +1883,11 @@ class HeadlessScenarioRuntime:
 
         matched_unit: str | None = None
         matched_pilot: str | None = None
-        for unit_name in list(self.state.stage.live_units):
+        for unit_name in list(self.state.stage.destroyed_units):
             unit = self.state.units.get(unit_name)
             if unit is None:
                 raise ValueError(
-                    f"live Unit {unit_name!r} is not loaded during checkGameOver"
+                    f"destroyed Unit {unit_name!r} is not loaded during checkGameOver"
                 )
             if unit.pilot_name is None:
                 continue
@@ -2778,16 +3068,18 @@ class HeadlessScenarioRuntime:
         self,
         field_grid: FieldTypeGrid,
         rolls_by_target: dict[str, tuple[int, int | None]],
+        *,
+        aim_selection: NativeAIAreaAimSelection | None = None,
     ) -> GenericAreaAttackProductionReport:
-        """Mirror the generic non-event branch called by GameStage.areaAttack.
+        """Mirror genericAreaAttackByUnit:weapon:isEvent:damage: for isEvent=NO.
 
-        GameStage.aimAreaAttackByAI:target:nil first chooses a shape aim point.
-        genericAreaAttackByUnit:weapon:isEvent:damage: then walks a snapshot of
-        liveUnits, skips activeUnit, tests each cell against that shape and
-        calls attackWithAreaWeaponBy:opponent: for every included target.
-        That wrapper builds one area AttackResult and queues its 0x30-byte copy.
-        The enclosing areaAttackByAI method consumes Unit.usedWeapon: once
-        after this method returns.
+        The caller's aimAreaAttackByAI:target:nil result may be supplied as
+        aim_selection; direct generic-area callers can omit it and let this
+        helper perform the nil-target aim search itself. The generic method
+        snapshots liveUnits, skips activeUnit, tests each cell against the
+        selected shape, builds one AttackResult per target and queues its
+        copied 0x30-byte record. Weapon resources are spent by the enclosing
+        areaAttack or areaAttackByAI wrapper, not by this target loop.
         """
         attacker_name = self.state.stage.active_unit
         if not isinstance(attacker_name, str) or not attacker_name:
@@ -2809,12 +3101,21 @@ class HeadlessScenarioRuntime:
         if not isinstance(rolls_by_target, dict):
             raise ValueError("generic area rolls must map target Unit names to (hit, critical) pairs")
 
-        aim_selection: NativeAIAreaAimSelection = select_ai_area_attack_aim_point(
-            self.state,
-            attacker_name,
-            area_id,
-            field_grid=field_grid,
-        )
+        if aim_selection is None:
+            aim_selection = select_ai_area_attack_aim_point(
+                self.state,
+                attacker_name,
+                area_id,
+                field_grid=field_grid,
+            )
+        elif (
+            aim_selection.attacker_unit_name != attacker_name
+            or aim_selection.area_weapon_id != area_id
+            or not aim_selection.selected
+        ):
+            raise ValueError(
+                "provided AI area aim selection does not match the active Unit/weapon or was not selected"
+            )
         target_selection = select_ai_area_attack_targets(self.state, aim_selection)
         target_names = tuple(target.unit_name for target in target_selection.targets)
         if set(rolls_by_target) != set(target_names):
@@ -2897,6 +3198,251 @@ class HeadlessScenarioRuntime:
             targets=tuple(queued),
         )
 
+    def produce_player_mass_attack_results(
+        self,
+        field_grid: FieldTypeGrid,
+        rolls_by_target: dict[str, tuple[int, int | None]],
+        *,
+        attack_area: AttackAreaState,
+    ) -> GenericAreaAttackProductionReport:
+        """Produce player MassAttack results from the selected MapEffectView area.
+
+        This deliberately bypasses aimAreaAttackByAI:target:nil. The selected
+        AttackArea already owns its origin, aim point, shape and reach.
+        """
+        attacker_name = self.state.stage.active_unit
+        if not isinstance(attacker_name, str) or not attacker_name:
+            raise ValueError("GameStage.activeUnit is unknown during player area attack")
+        active_weapon = self.state.stage.active_weapon
+        if isinstance(active_weapon, bool) or not isinstance(active_weapon, int):
+            raise ValueError("GameStage.activeWeapon is unresolved during player area attack")
+        weapon_selection = unit_area_weapon_selection(self.state, attacker_name)
+        if weapon_selection.weapon_index != active_weapon:
+            raise ValueError("GameStage.activeWeapon does not match Unit.areaWeaponIndex")
+        if not isinstance(attack_area, AttackAreaState):
+            raise ValueError("player generic area producer requires selected AttackAreaState")
+        if (
+            attack_area.attacker_unit_name != attacker_name
+            or attack_area.weapon_index != active_weapon
+            or attack_area.area_weapon_id != weapon_selection.area_weapon_id
+        ):
+            raise ValueError("selected AttackArea does not match active Unit/weapon")
+        if not isinstance(rolls_by_target, dict):
+            raise ValueError("player area rolls must map target Unit names to (hit, critical) pairs")
+
+        target_selection: NativePlayerAreaTargetSelection = select_player_area_attack_targets(
+            self.state, attack_area
+        )
+        target_names = target_selection.target_unit_names
+        if set(rolls_by_target) != set(target_names):
+            missing = sorted(set(target_names) - set(rolls_by_target))
+            extra = sorted(set(rolls_by_target) - set(target_names))
+            raise ValueError(
+                f"player area rolls must exactly match selected AttackArea targets "
+                f"(missing={missing}, extra={extra})"
+            )
+
+        produced: list[tuple[str, AttackResult, AreaAttackResultRecord]] = []
+        for target_name in target_names:
+            rolls = rolls_by_target[target_name]
+            if not isinstance(rolls, tuple) or len(rolls) != 2:
+                raise ValueError(
+                    f"player area target {target_name!r} requires (hit, critical) rolls"
+                )
+            hit_roll, critical_roll = rolls
+            if (
+                isinstance(hit_roll, bool) or not isinstance(hit_roll, int)
+                or not 0 <= hit_roll < 100
+            ):
+                raise ValueError(
+                    f"player area target {target_name!r} hit roll must be in 0..99"
+                )
+            if critical_roll is not None and (
+                isinstance(critical_roll, bool) or not isinstance(critical_roll, int)
+                or not 0 <= critical_roll < 100
+            ):
+                raise ValueError(
+                    f"player area target {target_name!r} critical roll must be in 0..99"
+                )
+            result = area_attack_result_with_weapon(
+                self.state,
+                attacker_name,
+                target_name,
+                active_weapon,
+                field_grid,
+                hit_die_roll=hit_roll,
+                critical_die_roll=critical_roll,
+            )
+            record = make_area_attack_result_record(target_name, result)
+            produced.append((target_name, result, record))
+
+        queued: list[ArchThunderProducedTarget] = []
+        for target_name, result, _record in produced:
+            record = self.queue_area_attack_result(target_name, result)
+            target = self.state.units[target_name]
+            assert target.cell_position is not None
+            distance = abs(target.cell_position.x - target_selection.attack_position.x) + abs(
+                target.cell_position.y - target_selection.attack_position.y
+            )
+            queued.append(ArchThunderProducedTarget(
+                unit_name=target_name,
+                distance=distance,
+                result=result,
+                record=record,
+            ))
+
+        self.state.scene_events.append({
+            "type": "player_mass_attack_results_produced",
+            "method": "-[GameStage genericAreaAttackByUnit:weapon:isEvent:damage:]",
+            "attacker": attacker_name,
+            "weapon_index": active_weapon,
+            "area_weapon_id": target_selection.area_weapon_id,
+            "area_class_name": target_selection.area_class_name,
+            "aim_point": {
+                "x": target_selection.aim_point.x,
+                "y": target_selection.aim_point.y,
+            },
+            "reach": target_selection.reach,
+            "aim_source": "MapEffectView.massAttackArea.attackArea",
+            "queued_target_count": len(queued),
+            "target_order": [target.unit_name for target in queued],
+            "is_event": False,
+        })
+        return GenericAreaAttackProductionReport(
+            attacker_unit_name=attacker_name,
+            area_weapon_id=target_selection.area_weapon_id,
+            area_class_name=target_selection.area_class_name,
+            aim_point=target_selection.aim_point,
+            area_reach=target_selection.reach,
+            gain=None,
+            candidate_points_tested=0,
+            targets=tuple(queued),
+        )
+
+    def execute_area_attack_by_ai(
+        self,
+        field_grid: FieldTypeGrid,
+        rolls_by_target: dict[str, tuple[int, int | None]],
+        *,
+        aim_selection: NativeAIAreaAimSelection,
+    ) -> NonPlayerAIAreaAttackExecutionReport:
+        """Mirror GameStage.areaAttackByAI:isEvent:damage: for non-event AI.
+
+        Native method order (IMP 0x178bd):
+        1. Request FieldMapScreen.showAreaAttackSceneByUnit:.
+        2. Read Unit.areaWeaponIndex (the runNonPlayerTurn caller has already
+           stored the expected index in GameStage.activeWeapon).
+        3. Call genericAreaAttackByUnit:weapon:isEvent:damage: with isEvent=NO
+           and damage=0; that method builds/queues each live target result.
+        4. Call Unit.usedWeapon: once after the complete target loop.
+
+        Unlike GameStage.areaAttack, this AI wrapper does not save the Player
+        Pilot, set didAttack, clear attackArea, or signal turnFinishedCondition.
+        The surrounding runNonPlayerTurn caller performs didAttack and the
+        turn-finished signal after this method returns.
+        """
+        stage = self.state.stage
+        active_name = stage.active_unit
+        if not isinstance(active_name, str) or not active_name:
+            raise ValueError("GameStage.activeUnit is unknown during areaAttackByAI")
+        active_unit = self.state.units.get(active_name)
+        if active_unit is None:
+            raise ValueError(f"GameStage.activeUnit {active_name!r} is not loaded")
+        weapon_index = stage.active_weapon
+        if isinstance(weapon_index, bool) or not isinstance(weapon_index, int):
+            raise ValueError("GameStage.activeWeapon must be set by runNonPlayerTurn before areaAttackByAI")
+        if stage.area_attack_resources_consumed:
+            raise ValueError("previous area-attack resource handoff has not been finalized")
+        if stage.area_attack_results:
+            raise ValueError("GameStage.areaAttackResults must be empty before areaAttackByAI")
+        if stage.turn_finished_condition_signaled:
+            raise ValueError("turnFinishedCondition must be unsignaled before areaAttackByAI")
+
+        # First native side effect in this wrapper: request the area scene.
+        self.state.scene_events.append({
+            "type": "area_attack_scene_requested",
+            "method": "FieldMapScreen.showAreaAttackSceneByUnit:",
+            "unit": active_name,
+            "weapon_index": weapon_index,
+            "rendered": False,
+            "blocking_wait_simulated": False,
+            "source": "GameStage.areaAttackByAI",
+        })
+
+        # The wrapper re-reads areaWeaponIndex after the scene request.
+        selection = unit_area_weapon_selection(self.state, active_name)
+        self.state.scene_events.append({
+            "type": "ai_area_attack_weapon_index_read",
+            "method": "Unit.areaWeaponIndex",
+            "unit": active_name,
+            "weapon_index": selection.weapon_index,
+            "area_weapon_id": selection.area_weapon_id,
+            "source": "GameStage.areaAttackByAI",
+        })
+        if selection.weapon_index != weapon_index:
+            raise ValueError(
+                "GameStage.activeWeapon does not match the wrapper's Unit.areaWeaponIndex"
+            )
+        if not 1 <= selection.area_weapon_id <= 6:
+            raise ValueError(
+                f"AI generic area wrapper does not support areaWeaponId {selection.area_weapon_id}"
+            )
+
+        preview_state = deepcopy(self.state)
+        preview_resources = use_weapon_resources(
+            preview_state, active_name, weapon_index
+        )
+
+        producer = self.produce_generic_area_attack_results(
+            field_grid,
+            rolls_by_target,
+            aim_selection=aim_selection,
+        )
+        resources = use_weapon_resources(self.state, active_name, weapon_index)
+        if resources != preview_resources:
+            raise AssertionError(
+                "Unit.usedWeapon: result changed after AI area-result producer preflight"
+            )
+
+        stage.area_attack_resources_consumed = True
+        stage.area_attack_resource_unit = active_name
+        stage.area_attack_resource_weapon = weapon_index
+        self.state.scene_events.append({
+            "type": "area_attack_weapon_resources_consumed",
+            "method": "Unit.usedWeapon:",
+            "unit": resources.unit_name,
+            "weapon_index": resources.weapon_index,
+            "weapon": resources.weapon_name,
+            "ammo_before": resources.ammo_before,
+            "ammo_after": resources.ammo_after,
+            "energy_before": resources.energy_before,
+            "energy_cost": resources.energy_cost,
+            "energy_after": resources.energy_after,
+            "will_power_change_delta": resources.will_power_change_delta,
+            "source": "GameStage.areaAttackByAI",
+        })
+        self.state.scene_events.append({
+            "type": "ai_area_attack_wrapper_completed",
+            "method": "GameStage.areaAttackByAI:isEvent:damage:",
+            "unit": active_name,
+            "weapon_index": weapon_index,
+            "area_weapon_id": selection.area_weapon_id,
+            "is_event": False,
+            "damage_argument": 0,
+            "queued_target_count": len(producer.targets),
+            "did_attack_set_by_wrapper": False,
+            "turn_finished_signaled_by_wrapper": False,
+        })
+        return NonPlayerAIAreaAttackExecutionReport(
+            active_unit_name=active_name,
+            weapon_index=weapon_index,
+            area_weapon_id=selection.area_weapon_id,
+            producer=producer,
+            resources=resources,
+            presentation_requested=True,
+            area_results_queued=len(producer.targets),
+        )
+
     def area_attack(
         self,
         field_grid: Any,
@@ -2910,9 +3456,10 @@ class HeadlessScenarioRuntime:
           2. Read Unit.areaWeaponIndex and store it as GameStage.activeWeapon.
           3. Request showAreaAttackSceneByUnit:.
           4. Branch on areaWeaponId: ID0 runs the dedicated Arch Thunder
-             producer; IDs1..6 run the AI nil-target aim search and generic
-             non-event target/result fan-out. Both queue copied 0x30-byte
-             AttackResults in liveUnits order.
+             producer; generic IDs1..6 use the player's selected
+             MapEffectView AttackArea when the active Pilot is player-controlled,
+             and the reconstructed nil-target aim search for the non-player
+             active-turn caller. Both queue copied 0x30-byte AttackResults.
           5. Call activeUnit.usedWeapon:activeWeapon exactly once after the
              selected producer has returned.
           6. Set didAttack, clear attackArea, then signal turnFinishedCondition.
@@ -3015,9 +3562,23 @@ class HeadlessScenarioRuntime:
             producer = self.produce_arch_thunder_attack_results(
                 field_grid, rolls_by_target
             )
+        elif player_controlled:
+            selected_area = stage.attack_area
+            if not isinstance(selected_area, AttackAreaState):
+                raise ValueError(
+                    "player GameStage.areaAttack requires the selected MapEffectView.massAttackArea"
+                )
+            producer = self.produce_player_mass_attack_results(
+                field_grid,
+                rolls_by_target,
+                attack_area=selected_area,
+            )
         else:
+            # The non-player caller reaches GameStage.areaAttack with the
+            # AI-computed nil-target selection, not a player MapEffectView.
             producer = self.produce_generic_area_attack_results(
-                field_grid, rolls_by_target
+                field_grid,
+                rolls_by_target,
             )
         resources = use_weapon_resources(
             self.state, active_name, selection.weapon_index
@@ -3115,12 +3676,16 @@ class HeadlessScenarioRuntime:
         attacker_name = self.state.stage.active_unit
         if not isinstance(attacker_name, str) or not attacker_name:
             raise ValueError("GameStage.activeUnit is unknown during Arch Thunder attack")
-        # GameStage.archThunderAttack first reads its own focusCell and
-        # copies that CGPoint into the Unit class-global before selecting targets.
-        focus_cell = self.state.stage.focus_cell
+        # GameStage.archThunderAttack reads GameStage.fieldScreen.focusCell.
+        # FieldMapScreen owns the CGPoint; it is not a GameStage focusCell ivar.
+        focus_cell = self.state.field_screen_focus_cell
         if not isinstance(focus_cell, Position):
             raise ValueError(
-                "GameStage.focusCell is unresolved for archThunderAttack"
+                "GameStage.fieldScreen.focusCell is unresolved for archThunderAttack"
+            )
+        if self.state.map_controller_focus_cell != focus_cell:
+            raise ValueError(
+                "MapUiController.focusCell disagrees with GameStage.fieldScreen.focusCell"
             )
         self.set_arch_thunder_aim_point(focus_cell)
         aim_point = self.state.arch_thunder_aim_point
@@ -3188,6 +3753,7 @@ class HeadlessScenarioRuntime:
             "method": "-[GameStage archThunderAttack]",
             "attacker": attacker_name,
             "aim_point": {"x": aim_point.x, "y": aim_point.y},
+            "aim_source": "GameStage.fieldScreen.focusCell",
             "attack_range": selection.attack_range,
             "selected_target_count": len(produced),
         })
@@ -3955,6 +4521,217 @@ class HeadlessScenarioRuntime:
             resources=resources,
         )
 
+    def execute_battle_show_battle_scene(
+        self,
+        field_grid: object,
+        *,
+        primary_hit_die_roll: int,
+        primary_critical_die_roll: int | None = None,
+        counter_hit_die_roll: int | None = None,
+        counter_critical_die_roll: int | None = None,
+    ) -> BattleShowSceneReport:
+        """Compose the recovered ordinary Battle.showBattleScene call (0x28989).
+
+        Verified native order:
+          1. savePlayerStatus (which persists the active Pilot only when its
+             isPlayerControlled getter is true);
+          2. attackUnit.attackResultWithWeapon:againstUnit:counterWeapon:
+             using GameStage.opponentWeapon as counterWeapon;
+          3. store Battle.attackResult, then attackUnit.usedWeapon:;
+          4. unless the primary result destroyed the opponent or
+             GameStage.opponentWeapon is negative, build the reverse result
+             on opponentUnit with counterWeapon=-1, store Battle.counterResult,
+             then opponentUnit.usedWeapon:;
+          5. call Battle.showBattleAnimation.
+
+        Dice are injected. The battle-screen animation / wait is represented
+        as a request only; the later Battle.battleSceneFinished callback is
+        exposed separately by finish_battle_scene().
+        """
+        stage = self.state.stage
+        battle = stage.battle
+        if not isinstance(battle, BattleState):
+            raise ValueError("Battle.showBattleScene requires an active BattleState")
+        if battle.is_event is not False:
+            raise ValueError("Battle.showBattleScene ordinary path requires Battle.isEvent == NO")
+        for label, value in (
+            ("Battle.attackUnit", battle.attack_unit),
+            ("Battle.opponentUnit", battle.opponent_unit),
+        ):
+            if not isinstance(value, str) or not value:
+                raise ValueError(f"{label} is unresolved")
+            if value not in self.state.units:
+                raise ValueError(f"{label} {value!r} is not loaded")
+        if stage.active_unit != battle.attack_unit:
+            raise ValueError("Battle.attackUnit does not match GameStage.activeUnit")
+        if stage.opponent_unit != battle.opponent_unit:
+            raise ValueError("Battle.opponentUnit does not match GameStage.opponentUnit")
+        if stage.active_weapon != battle.attack_weapon:
+            raise ValueError("Battle.attackWeapon does not match GameStage.activeWeapon")
+        if (
+            isinstance(stage.opponent_weapon, bool)
+            or not isinstance(stage.opponent_weapon, int)
+            or stage.opponent_weapon != battle.counter_weapon
+        ):
+            raise ValueError(
+                "Battle.counterWeapon must match the resolved GameStage.opponentWeapon"
+            )
+        if battle.primary_weapon_resources_consumed:
+            raise ValueError("Battle primary weapon resources were already consumed")
+        if battle.counter_weapon_resources_consumed:
+            raise ValueError("Battle counter weapon resources were already consumed")
+
+        attacker_name = battle.attack_unit
+        opponent_name = battle.opponent_unit
+        primary_weapon = battle.attack_weapon
+        counter_weapon = battle.counter_weapon
+        if isinstance(primary_weapon, bool) or not isinstance(primary_weapon, int):
+            raise ValueError("Battle.attackWeapon is unresolved")
+        if isinstance(counter_weapon, bool) or not isinstance(counter_weapon, int):
+            raise ValueError("Battle.counterWeapon is unresolved")
+
+        attacker = self.state.units[attacker_name]
+        player_pilot_save = False
+        if attacker.pilot_name is not None:
+            pilot = self.state.pilots.get(attacker.pilot_name)
+            if pilot is None:
+                raise ValueError(
+                    f"Battle attackUnit {attacker_name!r} references an unloaded Pilot"
+                )
+            if type(pilot.player_controlled) is not bool:
+                raise ValueError(
+                    f"Pilot {pilot.name!r} player-controlled state is unknown"
+                )
+            player_pilot_save = pilot.player_controlled
+
+        # Preflight the complete primary + optional counter sequence on a
+        # detached RuntimeState. An unsupported defender weapon or missing
+        # resource value must not leave the attacker's ammo/EN partially spent.
+        preview_state = deepcopy(self.state)
+        preview_primary = attack_result_with_weapon(
+            preview_state,
+            attacker_name,
+            opponent_name,
+            primary_weapon,
+            field_grid,
+            hit_die_roll=primary_hit_die_roll,
+            critical_die_roll=primary_critical_die_roll,
+            counter_weapon=counter_weapon,
+        )
+        preview_primary_resources = use_weapon_resources(
+            preview_state,
+            attacker_name,
+            primary_weapon,
+        )
+
+        should_counter = not preview_primary.destroyed and counter_weapon >= 0
+        preview_counter = None
+        preview_counter_resources = None
+        if should_counter:
+            if counter_hit_die_roll is None:
+                raise ValueError(
+                    "counter_hit_die_roll must be supplied when the defender has an opponent weapon"
+                )
+            preview_counter = attack_result_with_weapon(
+                preview_state,
+                opponent_name,
+                attacker_name,
+                counter_weapon,
+                field_grid,
+                hit_die_roll=counter_hit_die_roll,
+                critical_die_roll=counter_critical_die_roll,
+                counter_weapon=-1,
+            )
+            preview_counter_resources = use_weapon_resources(
+                preview_state,
+                opponent_name,
+                counter_weapon,
+            )
+        elif counter_hit_die_roll is not None or counter_critical_die_roll is not None:
+            raise ValueError(
+                "counter dice must be omitted when the primary destroys the target "
+                "or no opponent weapon was selected"
+            )
+
+        self.state.scene_events.append({
+            "type": "battle_show_battle_scene_started",
+            "method": "Battle.showBattleScene",
+            "attacker": attacker_name,
+            "opponent": opponent_name,
+        })
+        self.state.scene_events.append({
+            "type": "battle_save_player_status_called",
+            "method": "Battle.savePlayerStatus",
+            "attacker": attacker_name,
+        })
+        if player_pilot_save:
+            self.state.scene_events.append({
+                "type": "field_screen_player_pilot_save_requested",
+                "method": "FieldScreen.savePlayerPilot:",
+                "pilot": attacker.pilot_name,
+                "source": "Battle.savePlayerStatus",
+                "persisted": False,
+            })
+
+        primary = self.resolve_primary_battle_attack(
+            field_grid,
+            hit_die_roll=primary_hit_die_roll,
+            critical_die_roll=primary_critical_die_roll,
+            counter_weapon=counter_weapon,
+        )
+        if primary.result != preview_primary or primary.resources != preview_primary_resources:
+            raise AssertionError("primary Battle.showBattleScene result differs from preflight")
+
+        counter = None
+        skipped_reason = None
+        if should_counter:
+            # At this point the actual primary usedWeapon: has run, matching
+            # the native ordering before the reverse AttackResult calculation.
+            counter = self.resolve_counter_battle_attack(
+                field_grid,
+                hit_die_roll=counter_hit_die_roll,
+                critical_die_roll=counter_critical_die_roll,
+            )
+            if counter is None:
+                raise AssertionError("preflight selected a counter but runtime skipped it")
+            if (
+                counter.result != preview_counter
+                or counter.resources != preview_counter_resources
+            ):
+                raise AssertionError("counter Battle.showBattleScene result differs from preflight")
+        else:
+            self.resolve_counter_battle_attack(
+                field_grid,
+                hit_die_roll=0,
+                critical_die_roll=None,
+            )
+            skipped_reason = (
+                "primary_attack_destroyed_target"
+                if preview_primary.destroyed
+                else "no_opponent_weapon_selected"
+            )
+
+        self.state.scene_events.append({
+            "type": "battle_animation_requested",
+            "method": "Battle.showBattleAnimation",
+            "attacker": attacker_name,
+            "opponent": opponent_name,
+            "primary_result_ready": True,
+            "counter_result_ready": True,
+            "rendered": False,
+            "battle_scene_finished": False,
+        })
+        return BattleShowSceneReport(
+            attacker_unit=attacker_name,
+            opponent_unit=opponent_name,
+            player_pilot_save_requested=player_pilot_save,
+            primary_attack=primary,
+            counter_attack=counter,
+            counter_skipped_reason=skipped_reason,
+            animation_requested=True,
+            awaiting_battle_scene_finish=True,
+        )
+
     def finish_turn_combat_branch(
         self,
         document: ScenarioDocument,
@@ -4217,6 +4994,81 @@ class HeadlessScenarioRuntime:
             pp_usage=pp_usage,
         )
 
+    def finish_turn_before_user_touch(
+        self,
+        document: ScenarioDocument,
+    ) -> FinishTurnBeforeUserTouchReport | None:
+        """Execute the verified GameStage.finishTurn path up to user input.
+
+        Native order after turnFinishedCondition is signaled:
+          1. finishAreaAttack / Battle.finishBattle when didAttack is set;
+          2. active-Unit finish effects (final-cell moved events / PP10,
+             idle Will trigger 10, and action-gauge decrement);
+          3. prepareWaitingUserTouch, then showTurnResults / Will flush;
+          4. stop at waitForUserTouch. The external UI callback must signal
+             userTouchCondition before finish_turn_presentation() is called.
+
+        Existing leaves remain the source of truth; this method only connects
+        them in native order. It never blocks or fabricates a touch event.
+        """
+        if not wait_for_turn_finished_signal(self.state):
+            return None
+
+        stage = self.state.stage
+        if (
+            stage.user_touch_wait_prepared is True
+            or stage.turn_results_shown is True
+            or stage.turn_presentation_completed is True
+        ):
+            raise ValueError("finishTurn user-touch phase has already been prepared")
+
+        combat = self.finish_turn_combat_branch(document)
+        if combat is None:
+            return None
+        if combat.unsupported_reason is not None or not combat.branch.supported_here:
+            reason = combat.unsupported_reason or combat.branch.unsupported_reason or (
+                "native finishTurn combat branch is not supported by the headless runtime"
+            )
+            self.state.scene_events.append({
+                "type": "finish_turn_pipeline_stopped",
+                "reason": reason,
+                "after_combat_branch": True,
+                "unit_accounting_applied": False,
+                "turn_results_shown": False,
+            })
+            return FinishTurnBeforeUserTouchReport(
+                combat=combat,
+                unit_effects=None,
+                turn_results=None,
+                awaiting_user_touch=False,
+                completed=False,
+                unsupported_reason=reason,
+            )
+
+        unit_effects = self.apply_signaled_finish_turn_accounting()
+        if unit_effects is None:
+            raise RuntimeError(
+                "turnFinishedCondition became unsignaled during finishTurn execution"
+            )
+
+        self.prepare_waiting_user_touch()
+        turn_results = self.show_turn_results()
+        awaiting_user_touch = not self.wait_for_user_touch()
+        self.state.scene_events.append({
+            "type": "finish_turn_waiting_for_user_touch",
+            "method": "waitForUserTouch",
+            "condition": "userTouchCondition",
+            "blocking_wait_simulated": False,
+            "awaiting_user_touch": awaiting_user_touch,
+        })
+        return FinishTurnBeforeUserTouchReport(
+            combat=combat,
+            unit_effects=unit_effects,
+            turn_results=turn_results,
+            awaiting_user_touch=awaiting_user_touch,
+            completed=True,
+        )
+
     def prepare_waiting_turn_finished(self) -> None:
         """Mirror GameStage.prepareWaitingTurnFinished / BooleanCondition.prepareWaiting.
 
@@ -4281,6 +5133,1330 @@ class HeadlessScenarioRuntime:
         })
         return report
 
+    def execute_map_repair_by_ai(
+        self,
+        terrain_types: list[int] | tuple[int, ...],
+        width: int,
+        height: int,
+        *,
+        terrain_costs: Mapping[int, tuple[int, ...] | list[int]] | None = None,
+    ) -> AIRepairExecution:
+        """Execute the complete native Map.repairByAI: action when a target exists.
+
+        The native Map method builds reachability, selects one ally and an
+        adjacent approach cell, moves the active Unit only when the chosen
+        cell differs from its start, then calls GameStage.repairUnit: and
+        returns YES. This does not execute the surrounding runNonPlayerTurn
+        policy/canRepair gate or its subsequent signalTurnFinished callback.
+        """
+        prepared = prepare_ai_repair_map(
+            self.state,
+            terrain_types,
+            width,
+            height,
+            terrain_costs=terrain_costs,
+        )
+        selection = select_ai_repair_action(
+            self.state,
+            prepared.mobility_map,
+            prepared.unit_placed,
+        )
+        if selection is None:
+            self.state.scene_events.append({
+                "type": "map_repair_by_ai_no_target",
+                "method": "Map.repairByAI:",
+                "active_unit": self.state.stage.active_unit,
+                "returned": False,
+            })
+            return AIRepairExecution(
+                selection=None,
+                movement_path=(),
+                repair=None,
+            )
+
+        movement_path: tuple[Position, ...] = ()
+        if selection.move_required:
+            # Map.moveUnit:toCell: first constructs the back-path and makes
+            # the moving Unit visible, then requests the move sound and
+            # animates each decoded waypoint. Rendering/audio are not run.
+            self.state.scene_events.append({
+                "type": "map_unit_visibility_requested",
+                "method": "Map.makeUnitVisible:",
+                "unit": selection.active_unit_name,
+                "rendered": False,
+            })
+            self.state.scene_events.append({
+                "type": "map_movement_sound_requested",
+                "method": "Map.playMoveSound",
+                "unit": selection.active_unit_name,
+                "played": False,
+            })
+            moved = self.apply_backpointer_movement_path(
+                selection.active_unit_name,
+                prepared.mobility_map.backpointers,
+                width,
+                height,
+                selection.destination,
+            )
+            movement_path = tuple(moved)
+            if movement_path:
+                self.state.scene_events.append({
+                    "type": "map_focus_cell_requested",
+                    "method": "FieldMapScreen.setFocusOnCell:",
+                    "position": {
+                        "x": selection.destination.x,
+                        "y": selection.destination.y,
+                    },
+                    "rendered": False,
+                })
+
+        repair = apply_game_stage_repair(
+            self.state,
+            selection.repair_unit_name,
+        )
+        self.state.scene_events.append({
+            "type": "map_repair_by_ai_completed",
+            "method": "Map.repairByAI:",
+            "active_unit": selection.active_unit_name,
+            "repair_unit": selection.repair_unit_name,
+            "destination": {
+                "x": selection.destination.x,
+                "y": selection.destination.y,
+            },
+            "moved": selection.move_required,
+            "repair_amount": repair.repair_amount,
+            "hp_restored": repair.hp_restored,
+            "returned": True,
+        })
+        return AIRepairExecution(
+            selection=selection,
+            movement_path=movement_path,
+            repair=repair,
+        )
+
+    def try_non_player_turn_defensive_pp_sequence(
+        self,
+        initial_expectation: NativeBattleExpectation | None = None,
+        evaluate_candidate=None,
+        *,
+        field_grid: FieldTypeGrid | None = None,
+    ) -> NativeDefensivePPActionsReport:
+        """Run PP9 -> PP10 -> PP12, retaining the native Map result in force.
+
+        When no evaluator is supplied, use evaluate_native_map_battle_expectation
+        for the baseline and each temporary-PP candidate. The selected native
+        Map report advances only when its score strictly improves the currently
+        accepted expectation. If a baseline score is supplied explicitly, it
+        must agree with the freshly calculated Map score.
+        """
+        active_name = self.state.stage.active_unit
+        if not isinstance(active_name, str) or not active_name:
+            raise ValueError("GameStage.activeUnit is unknown during defensive PP sequence")
+
+        evaluator_injected = evaluate_candidate is not None
+        resolved_grid = field_grid
+        accepted_map_report: NativeMapBattleExpectationReport | None = None
+        accepted_score: float | None = None
+
+        if evaluate_candidate is None:
+            if resolved_grid is None:
+                resolved_grid = self._load_current_map_grid()
+
+            def run_native_map_evaluation(candidate_state, candidate_unit, kind):
+                nonlocal accepted_map_report, accepted_score
+                native_report = evaluate_native_map_battle_expectation(
+                    candidate_state,
+                    candidate_unit,
+                    resolved_grid,
+                )
+                if (
+                    accepted_score is None
+                    or native_report.expectation.score > accepted_score
+                ):
+                    accepted_score = native_report.expectation.score
+                    accepted_map_report = native_report
+                selected = native_report.selected_unit_report
+                pilot_name = candidate_state.units[candidate_unit].pilot_name
+                pilot = candidate_state.pilots.get(pilot_name) if pilot_name else None
+                self.state.scene_events.append({
+                    "type": "non_player_turn_map_battle_expectation_evaluated",
+                    "method": "Map.battleExpectation:",
+                    "unit": candidate_unit,
+                    "evaluation_kind": kind,
+                    "score": native_report.expectation.score,
+                    "selected_position": (
+                        None if native_report.selected_position is None else {
+                            "x": native_report.selected_position.x,
+                            "y": native_report.selected_position.y,
+                        }
+                    ),
+                    "selected_opponent": (
+                        None if selected is None else selected.opponent_unit_name
+                    ),
+                    "selected_own_weapon_index": (
+                        -1 if selected is None else selected.selected_weapon_index
+                    ),
+                    "selected_opponent_weapon_index": (
+                        -1 if selected is None else selected.opponent_weapon_index
+                    ),
+                    "evaluated_position_count": len(native_report.evaluated_positions),
+                    "field_grid": resolved_grid.path,
+                    "temporary_pp_flags": (
+                        list(pilot.temp_pp_flags) if pilot is not None else None
+                    ),
+                    "active_pp_flags": (
+                        list(pilot.pp_flags) if pilot is not None else None
+                    ),
+                })
+                return native_report
+
+            baseline_map_report = run_native_map_evaluation(
+                self.state, active_name, "initial"
+            )
+            if initial_expectation is None:
+                initial_expectation = baseline_map_report.expectation
+            elif initial_expectation.score != baseline_map_report.expectation.score:
+                raise ValueError(
+                    "supplied initial expectation does not match the native Map.battleExpectation: score"
+                )
+
+            def evaluate_candidate(candidate_state, candidate_unit):
+                return run_native_map_evaluation(
+                    candidate_state, candidate_unit, "temporary_pp_candidate"
+                ).expectation
+
+        if initial_expectation is None:
+            initial_expectation = evaluate_candidate(self.state, active_name)
+            if not isinstance(initial_expectation, NativeBattleExpectation):
+                raise ValueError(
+                    "initial Map expectation evaluator must return NativeBattleExpectation"
+                )
+
+        report = evaluate_native_defensive_pp_sequence(
+            self.state,
+            active_name,
+            initial_expectation,
+            evaluate_candidate,
+        )
+        if accepted_map_report is not None:
+            report = replace(report, map_expectation_report=accepted_map_report)
+        self.state.scene_events.append({
+            "type": "non_player_turn_defensive_pp_sequence_reported",
+            "method": "GameStage.runNonPlayerTurn",
+            "active_unit": active_name,
+            "attempted_indices": [
+                attempt.ability_index for attempt in report.attempts
+            ],
+            "activated_indices": list(report.activated_indices),
+            "initial_score": report.initial_expectation.score,
+            "final_score": report.final_expectation.score,
+            "map_expectation_evaluator_injected": evaluator_injected,
+            "native_map_scorer_used": not evaluator_injected,
+            "field_grid": (
+                resolved_grid.path if not evaluator_injected and resolved_grid is not None
+                else None
+            ),
+        })
+        return report
+
+    def execute_non_player_turn_defensive_pp_fallback(
+        self,
+        area_branch: NonPlayerTurnAreaAttackBranchReport,
+        *,
+        initial_expectation: NativeBattleExpectation | None = None,
+        evaluate_candidate=None,
+        field_grid: FieldTypeGrid | None = None,
+    ) -> NativeDefensivePPActionsReport:
+        """Continue runNonPlayerTurn after repair and area-weapon branches decline.
+
+        The ARMv7 branch at 0x1de3c first evaluates Map.battleExpectation:,
+        then calls unit:mayUsePP:minWill:expectation: for PP9 (Will >110),
+        PP10 (>110) and PP12 (>125), with PP9 improvement short-circuiting the
+        later probes. This method requires the preceding area-branch report to
+        prove the callback actually reached that continuation.
+
+        It intentionally stops after the defensive PP sequence. The returned
+        28-byte native struct contains process-local Unit identity in its
+        opaque tail; the headless scorer preserves the selected Unit by stable
+        name in its report but does not fabricate a host pointer or claim the
+        following move / ordinary attack / battle wait is implemented.
+        """
+        if not isinstance(area_branch, NonPlayerTurnAreaAttackBranchReport):
+            raise ValueError("area_branch must be a NonPlayerTurnAreaAttackBranchReport")
+        if area_branch.callback_returned_early or not area_branch.ai_policy_continues:
+            raise ValueError(
+                "defensive PP fallback is only reachable when the area branch continues"
+            )
+        active_name = self.state.stage.active_unit
+        if active_name != area_branch.active_unit_name:
+            raise ValueError(
+                "area branch active Unit does not match the current GameStage.activeUnit"
+            )
+        self.state.scene_events.append({
+            "type": "non_player_turn_defensive_pp_fallback_entered",
+            "method": "GameStage.runNonPlayerTurn",
+            "active_unit": active_name,
+            "after": "repair_and_area_weapon_branches_declined",
+            "area_weapon_index": area_branch.area_weapon_index,
+            "area_weapon_id": area_branch.area_weapon_id,
+        })
+        return self.try_non_player_turn_defensive_pp_sequence(
+            initial_expectation,
+            evaluate_candidate,
+            field_grid=field_grid,
+        )
+
+    def execute_non_player_turn_post_pp_action(
+        self,
+        composed_report: NonPlayerTurnAreaAndDefensivePPReport,
+        *,
+        full_force_random_value: int | None = None,
+        field_grid: FieldTypeGrid | None = None,
+    ) -> NonPlayerTurnPostPPActionReport:
+        """Mirror the immediate runNonPlayerTurn branch after PP9/PP10/PP12.
+
+        With an opponent, the native sequence calls Unit.aiUseFullForce,
+        optionally waits, hides focus, moves to the winning cell, focuses the
+        active Unit, then calls aiUsePsychicsAgainst:opponentWeapon:withWeapon:.
+        The actual call passes expectation +0x08 (active Unit weapon) as the
+        second explicit argument and +0x18 (opponent counter weapon) as the
+        third stack argument. It stores opponentUnit/opponentWeapon=-1 and
+        calls maybeDoBattle. Although runNonPlayerTurn loads the
+        showAttackPanelForAIAttack selector, it never sends it.
+
+        maybeDoBattle calls endUserTurn. With a non-nil opponent it clears
+        didAttack, removes sys_battledisagreed and schedules processProvoking
+        on a background thread. With no opponent it signals
+        turnFinishedCondition immediately. The provoking thread and its later
+        finishedProvoking -> enterBattle / signalTurnFinished continuation
+        remain asynchronous requests, not simulated UI work.
+        """
+        if not isinstance(composed_report, NonPlayerTurnAreaAndDefensivePPReport):
+            raise ValueError("composed_report must be a NonPlayerTurnAreaAndDefensivePPReport")
+        if composed_report.callback_returned_early:
+            raise ValueError("post-PP continuation is unreachable after a repair/area early return")
+        defensive = composed_report.defensive_pp
+        if defensive is None or defensive.map_expectation_report is None:
+            raise ValueError(
+                "post-PP continuation requires the native Map expectation report; "
+                "injected evaluator results do not contain a selected opponent or cell"
+            )
+
+        map_report = defensive.map_expectation_report
+        stage = self.state.stage
+        active_name = stage.active_unit
+        if active_name != map_report.unit_name or active_name != defensive.unit_name:
+            raise ValueError("native Map expectation report does not match GameStage.activeUnit")
+        active = self.state.units.get(active_name)
+        if active is None or active.cell_position is None:
+            raise ValueError("active Unit has no current cellPosition")
+
+        selected = map_report.selected_unit_report
+        selected_position = map_report.selected_position
+        movement_waypoints: tuple[Position, ...] = ()
+        logical_movement_applied = False
+        full_force_requested = False
+        full_force_report: NativeAIFullForceReport | None = None
+        psychics_requested = False
+        veto_report: NativeAIVetoReport | None = None
+        aim_report: NativeAIAimReport | None = None
+        strengthen_report: NativeAIStrengthenReport | None = None
+        elude_fortify_report: NativeAIEludeFortifyReport | None = None
+        elude_fortify_expectation: AttackExpectation | None = None
+        elude_fortify_gate: str | None = None
+        panel_requested = False
+        pattern_move_requested = False
+        provoking_background_requested = False
+        wait_argument: int | None = None
+        action = "move_as_move_pattern"
+        opponent_name: str | None = None
+
+        if selected is not None and selected.opponent_unit_name is not None:
+            if selected_position is None:
+                raise ValueError("selected opponent exists without a native selected position")
+            opponent_name = selected.opponent_unit_name
+            if opponent_name not in self.state.units:
+                raise ValueError(f"selected opponent Unit {opponent_name!r} is not loaded")
+
+            # Unit.aiUseFullForce is called before the selected-cell comparison.
+            full_force_requested = True
+            full_force_report = evaluate_native_ai_use_full_force(
+                self.state,
+                active_name,
+                random_value=full_force_random_value,
+            )
+            self.state.scene_events.append({
+                "type": "unit_ai_use_full_force_requested",
+                "method": "Unit.aiUseFullForce",
+                "unit": active_name,
+                "ability_index": 5,
+                "can_use_pp": full_force_report.can_use_pp,
+                "will_power_level": full_force_report.will_power_level,
+                "attack_type": full_force_report.attack_type,
+                "threshold": full_force_report.threshold,
+                "random_value": full_force_report.random_value,
+                "random_modulo": full_force_report.random_modulo,
+                "rolled": full_force_report.rolled,
+                "pp_activated": full_force_report.activated,
+            })
+            stage.active_weapon = selected.selected_weapon_index
+
+            if selected_position != active.cell_position:
+                stage.did_move = True
+                wait_argument = 0x33333333
+                self.state.scene_events.append({
+                    "type": "native_wait_requested",
+                    "method": "_DLWaitTime",
+                    "raw_argument_u32": wait_argument,
+                    "duration_seconds_decoded": None,
+                })
+                self.state.scene_events.append({
+                    "type": "map_focus_hidden_requested",
+                    "method": "Map.hideFocus",
+                    "unit": active_name,
+                    "visual_focus_simulated": False,
+                })
+                self.state.scene_events.append({
+                    "type": "map_move_unit_to_cell_requested",
+                    "method": "Map.moveUnit:toCell:",
+                    "unit": active_name,
+                    "destination": {
+                        "x": selected_position.x,
+                        "y": selected_position.y,
+                    },
+                    "path_source": "Map.battleExpectation: mobility backpointers",
+                    "visual_animation_simulated": False,
+                })
+                waypoints = self.apply_backpointer_movement_path(
+                    active_name,
+                    map_report.mobility_map.backpointers,
+                    map_report.mobility_map.width,
+                    map_report.mobility_map.height,
+                    selected_position,
+                )
+                movement_waypoints = tuple(waypoints)
+                logical_movement_applied = active.cell_position == selected_position
+                self.state.scene_events.append({
+                    "type": "game_stage_focus_active_unit_requested",
+                    "method": "GameStage.focusActiveUnit",
+                    "unit": active_name,
+                    "visual_focus_simulated": False,
+                })
+
+            # Native Unit.aiUsePsychicsAgainst: order is Veto -> Aim(isFirst=YES)
+            # -> Strengthen -> conditional Elude/Fortify. The caller ABI is
+            # recovered from runNonPlayerTurn: expectation +0x18 is passed in
+            # r3 as opponentWeapon (the defender counter slot), while +0x08 is
+            # copied to the stack as withWeapon (the active Unit's weapon).
+            veto_report = evaluate_native_ai_use_veto_against_unit(
+                self.state,
+                active_name,
+                opponent_name,
+            )
+            self.state.scene_events.append({
+                "type": "unit_ai_use_veto_completed",
+                "method": "Unit.aiUseVetoAgainstUnit:",
+                "unit": active_name,
+                "opponent_unit": opponent_name,
+                "native_return_value": veto_report.native_return_value,
+                "pp4_level": veto_report.pp4_level,
+                "doom_pilot": veto_report.doom_pilot,
+                "overlap_sum": veto_report.overlap_sum,
+                "will_margin": veto_report.will_margin,
+                "margin_threshold": veto_report.margin_threshold,
+                "temporary_activation_succeeded": veto_report.temporary_activation_succeeded,
+            })
+
+            # Aim and Strengthen calculate against the selected target with
+            # the active Unit's +0x08 weapon slot. They need the original map
+            # FieldTypeGrid for terrain-sensitive AttackCalculation.
+            psychics_field_grid = field_grid
+            if (
+                psychics_field_grid is None
+                and self.map_directory is not None
+                and self.state.stage.map_data_filename is not None
+            ):
+                psychics_field_grid = self._load_current_map_grid()
+
+            if psychics_field_grid is not None:
+                aim_report = evaluate_native_ai_use_aim_against_unit(
+                    self.state,
+                    active_name,
+                    opponent_name,
+                    selected.selected_weapon_index,
+                    psychics_field_grid,
+                    is_first=True,
+                )
+                self.state.scene_events.append({
+                    "type": "unit_ai_use_aim_completed",
+                    "method": "Unit.aiUseAimAgainstUnit:withWeapon:isFirst:",
+                    "unit": active_name,
+                    "opponent_unit": opponent_name,
+                    "weapon_index": selected.selected_weapon_index,
+                    "is_first": True,
+                    "pp0_level": aim_report.pp0_level,
+                    "baseline_hit_chance": aim_report.baseline_hit_chance,
+                    "candidate_hit_chance": aim_report.candidate_hit_chance,
+                    "native_score": aim_report.native_score,
+                    "score_threshold": aim_report.score_threshold,
+                    "selection_passed": aim_report.selection_passed,
+                    "native_return_value": aim_report.native_return_value,
+                    "skip_reason": aim_report.skip_reason,
+                })
+
+                strengthen_report = evaluate_native_ai_use_strengthen_against_unit(
+                    self.state,
+                    active_name,
+                    opponent_name,
+                    selected.selected_weapon_index,
+                    psychics_field_grid,
+                )
+                self.state.scene_events.append({
+                    "type": "unit_ai_use_strengthen_completed",
+                    "method": "Unit.aiUseStrengthenAgainstUnit:withWeapon:",
+                    "unit": active_name,
+                    "opponent_unit": opponent_name,
+                    "weapon_index": selected.selected_weapon_index,
+                    "pp2_level": strengthen_report.pp2_level,
+                    "lethal_candidate": strengthen_report.lethal_candidate,
+                    "hit_threshold": strengthen_report.hit_threshold,
+                    "will_margin": strengthen_report.will_margin,
+                    "will_threshold": strengthen_report.will_threshold,
+                    "selection_passed": strengthen_report.selection_passed,
+                    "native_return_value": strengthen_report.native_return_value,
+                    "skip_reason": strengthen_report.skip_reason,
+                })
+
+            # The outer selector uses the native per-weapon expectation leaf
+            # for the active Unit's outgoing weapon. Its nested calculation
+            # supplies the raw damage/hit words used by the conditional
+            # Elude/Fortify branch; the expectation also preserves the native
+            # lethal reward, accuracy band and binary64 score for diagnostics.
+            if psychics_field_grid is not None and selected.opponent_weapon_index >= 0:
+                elude_fortify_expectation = attack_expectation_with_weapon(
+                    self.state,
+                    active_name,
+                    opponent_name,
+                    selected.selected_weapon_index,
+                    psychics_field_grid,
+                    is_counter=False,
+                )
+                own_attack = elude_fortify_expectation.calculation
+                target_hp = elude_fortify_expectation.defender_hp
+                if not elude_fortify_expectation.lethal:
+                    elude_fortify_gate = "own_attack_nonlethal"
+                else:
+                    attack_type = active.attack_type
+                    thresholds = {3: 39, 2: 69, 1: 89}
+                    if attack_type in thresholds and own_attack.hit_chance <= thresholds[attack_type]:
+                        elude_fortify_gate = "lethal_hit_chance_gate"
+                    else:
+                        elude_fortify_gate = "lethal_attack_declined"
+                self.state.scene_events.append({
+                    "type": "unit_ai_elude_fortify_gate_evaluated",
+                    "method": "Unit.attackExpectationWithWeapon:againstUnit:isCounter:",
+                    "unit": active_name,
+                    "opponent_unit": opponent_name,
+                    "own_weapon_index": selected.selected_weapon_index,
+                    "opponent_weapon_index": selected.opponent_weapon_index,
+                    "is_counter": elude_fortify_expectation.is_counter,
+                    "normal_damage": own_attack.normal_damage,
+                    "raw_hit_chance": own_attack.hit_chance,
+                    "expectation_damage_value": elude_fortify_expectation.expectation_damage_value,
+                    "expectation_hit_chance": elude_fortify_expectation.expectation_hit_chance,
+                    "accuracy_multiplier": elude_fortify_expectation.accuracy_multiplier,
+                    "expectation_score": elude_fortify_expectation.score,
+                    "lethal": elude_fortify_expectation.lethal,
+                    "opponent_hp": target_hp,
+                    "gate": elude_fortify_gate,
+                })
+                if elude_fortify_gate in ("own_attack_nonlethal", "lethal_hit_chance_gate"):
+                    elude_fortify_report = evaluate_native_ai_use_elude_and_fortify_against_unit(
+                        self.state,
+                        active_name,
+                        opponent_name,
+                        selected.opponent_weapon_index,
+                        psychics_field_grid,
+                    )
+                    self.state.scene_events.append({
+                        "type": "unit_ai_use_elude_fortify_completed",
+                        "method": "Unit.aiUseEludeAndFortifyAgainstUnit:opponentWeapon:",
+                        "unit": active_name,
+                        "opponent_unit": opponent_name,
+                        "opponent_weapon_index": selected.opponent_weapon_index,
+                        "branch": elude_fortify_report.branch,
+                        "selected_pp_indices": list(elude_fortify_report.selected_pp_indices),
+                        "activation_results": [
+                            {"ability_index": index, "succeeded": succeeded}
+                            for index, succeeded in elude_fortify_report.final_activation_results
+                        ],
+                    })
+            psychics_requested = True
+            self.state.scene_events.append({
+                "type": "unit_ai_use_psychics_requested",
+                "method": "Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon:",
+                "unit": active_name,
+                "opponent_unit": opponent_name,
+                "opponentWeapon_argument": selected.opponent_weapon_index,
+                "withWeapon_argument": selected.selected_weapon_index,
+                "native_struct_active_weapon_index": selected.selected_weapon_index,
+                "native_struct_opponent_weapon_index": selected.opponent_weapon_index,
+                "veto_leaf_simulated": True,
+                "aim_leaf_simulated": aim_report is not None,
+                "strengthen_leaf_simulated": strengthen_report is not None,
+                "elude_fortify_gate": elude_fortify_gate,
+                "elude_fortify_leaf_simulated": elude_fortify_report is not None,
+            })
+
+            # runNonPlayerTurn loads the showAttackPanelForAIAttack selector
+            # address but does not issue objc_msgSend with it. The panel state
+            # belongs to the later provoking/battle presentation path.
+            stage.opponent_unit = opponent_name
+            stage.opponent_weapon = -1
+            action = "attack_selected_opponent"
+        else:
+            pattern_move_requested = True
+            self.state.scene_events.append({
+                "type": "map_move_as_move_pattern_requested",
+                "method": "Map.moveAsMovePattern:",
+                "unit": active_name,
+                "move_pattern": active.move_pattern,
+                "native_method_imp": "0xabed",
+                "movement_policy_simulated": False,
+                "reason": "native targetless movement policy is not yet ported",
+            })
+
+        movement_pattern_selection: NativeAIMovePatternSelection | None = None
+        movement_pattern_route: NativeAIMovePatternRoute | None = None
+        move_pattern_attack_panel_argument: int | None = None
+        move_unit_to_cell_called = False
+        if pattern_move_requested:
+            resolved_field_grid = field_grid
+            if (
+                resolved_field_grid is None
+                and self.map_directory is not None
+                and self.state.stage.map_data_filename is not None
+            ):
+                resolved_field_grid = self._load_current_map_grid()
+
+            if resolved_field_grid is None:
+                self.state.scene_events.append({
+                    "type": "map_move_pattern_target_selection_skipped",
+                    "method": "Map.moveAsMovePattern:",
+                    "unit": active_name,
+                    "move_pattern": active.move_pattern,
+                    "reason": "original .fd FieldTypeGrid was not supplied",
+                    "approach_routing_simulated": False,
+                })
+            else:
+                movement_pattern_selection = select_native_ai_move_pattern_target(
+                    self.state,
+                    resolved_field_grid,
+                )
+                self.state.scene_events.append({
+                    "type": "map_move_pattern_target_selected",
+                    "method": "Map.moveAsMovePattern:",
+                    "unit": active_name,
+                    "move_pattern": movement_pattern_selection.move_pattern,
+                    "selection_kind": movement_pattern_selection.selection_kind,
+                    "selected_unit": movement_pattern_selection.selected_unit_name,
+                    "selected_position": (
+                        None if movement_pattern_selection.selected_position is None else {
+                            "x": movement_pattern_selection.selected_position.x,
+                            "y": movement_pattern_selection.selected_position.y,
+                        }
+                    ),
+                    "selection_score": movement_pattern_selection.selection_score,
+                    "ai_mobility_plus_10000": True,
+                    "approach_routing_simulated": True,
+                    "move_unit_to_cell_called": False,
+                })
+
+                movement_pattern_route = route_native_ai_move_pattern(
+                    self.state,
+                    movement_pattern_selection,
+                )
+                approach = movement_pattern_route.selected_approach_position
+                resolved = movement_pattern_route.resolved_destination
+                self.state.scene_events.append({
+                    "type": "map_move_pattern_approach_selected",
+                    "method": "Map.moveAsMovePattern:",
+                    "unit": active_name,
+                    "target": {
+                        "x": movement_pattern_route.target_position.x,
+                        "y": movement_pattern_route.target_position.y,
+                    },
+                    "approach_position": (
+                        None if approach is None else {"x": approach.x, "y": approach.y}
+                    ),
+                    "resolved_destination": (
+                        None if resolved is None else {"x": resolved.x, "y": resolved.y}
+                    ),
+                    "queue_positions": [
+                        {"x": point.x, "y": point.y}
+                        for point in movement_pattern_route.queue_positions
+                    ],
+                    "route_backpointers": True,
+                })
+
+                requested = movement_pattern_route.move_unit_requested_position
+                if requested is not None:
+                    # MoveAsMovePattern's caller owns the wait/focus transition;
+                    # Map.moveUnit:toCell: resolves the enemy-safe landing cell.
+                    stage.did_move = True
+                    wait_argument = 0x33333333
+                    self.state.scene_events.append({
+                        "type": "native_wait_requested",
+                        "method": "_DLWaitTime",
+                        "raw_argument_u32": wait_argument,
+                        "duration_seconds_decoded": None,
+                        "source": "Map.moveAsMovePattern:",
+                    })
+                    self.state.scene_events.append({
+                        "type": "field_map_focus_hidden_requested",
+                        "method": "FieldMapScreen.hideFocus",
+                        "unit": active_name,
+                        "visual_focus_simulated": False,
+                        "source": "Map.moveAsMovePattern:",
+                    })
+                    self.state.scene_events.append({
+                        "type": "map_move_unit_to_cell_requested",
+                        "method": "Map.moveUnit:toCell:",
+                        "unit": active_name,
+                        "requested_position": {"x": requested.x, "y": requested.y},
+                        "destination": (
+                            None if resolved is None else {"x": resolved.x, "y": resolved.y}
+                        ),
+                        "path_source": "Map.moveAsMovePattern: target-rooted scratchPad",
+                        "visual_animation_simulated": False,
+                    })
+                    move_unit_to_cell_called = True
+                    applied = self.apply_resolved_movement_path(
+                        active_name,
+                        list(movement_pattern_route.movement_waypoints),
+                    )
+                    movement_waypoints = tuple(applied)
+                    logical_movement_applied = (
+                        resolved is not None and active.cell_position == resolved
+                    )
+                    self.state.scene_events.append({
+                        "type": "map_move_unit_to_cell_completed",
+                        "method": "Map.moveUnit:toCell:",
+                        "unit": active_name,
+                        "logical_destination": (
+                            None if active.cell_position is None else {
+                                "x": active.cell_position.x, "y": active.cell_position.y
+                            }
+                        ),
+                        "logical_movement_applied": logical_movement_applied,
+                        "visual_animation_simulated": False,
+                    })
+                    # Map.moveAsMovePattern: sends FieldMapScreen.showAttackPanel:2
+                    # only after the non-origin approach point has been moved.
+                    move_pattern_attack_panel_argument = 2
+                    self.state.scene_events.append({
+                        "type": "field_map_attack_panel_requested",
+                        "method": "FieldMapScreen.showAttackPanel:",
+                        "unit": active_name,
+                        "argument": move_pattern_attack_panel_argument,
+                        "visual_panel_simulated": False,
+                        "source": "Map.moveAsMovePattern:",
+                    })
+                else:
+                    self.state.scene_events.append({
+                        "type": "map_move_pattern_no_move_required",
+                        "method": "Map.moveAsMovePattern:",
+                        "unit": active_name,
+                        "selected_approach_position": (
+                            None if approach is None else {"x": approach.x, "y": approach.y}
+                        ),
+                        "reason": (
+                            "no target/approach position"
+                            if approach is None else "approach point equals current Unit position"
+                        ),
+                    })
+
+        # GameStage.maybeDoBattle first asks the map UI controller to end the
+        # user's turn; it then branches on its stored opponentUnit ivar.
+        self.state.scene_events.append({
+            "type": "map_ui_end_user_turn_requested",
+            "method": "endUserTurn",
+            "source": "GameStage.maybeDoBattle",
+            "ui_transition_simulated": False,
+        })
+        self.state.scene_events.append({
+            "type": "game_stage_maybe_do_battle_requested",
+            "method": "GameStage.maybeDoBattle",
+            "active_unit": active_name,
+            "selected_opponent": stage.opponent_unit,
+            "battle_dispatch_simulated": False,
+        })
+
+        if stage.opponent_unit is not None:
+            # Native maybeDoBattle resets didAttack before removing the
+            # disagreement marker and scheduling processProvoking.
+            stage.did_attack = False
+            self.state.flags.discard("sys_battledisagreed")
+            self.state.scene_events.append({
+                "type": "native_flag_removed",
+                "method": "removeFlag:",
+                "flag": "sys_battledisagreed",
+                "source": "GameStage.maybeDoBattle",
+            })
+            provoking_background_requested = True
+            self.state.scene_events.append({
+                "type": "native_background_selector_requested",
+                "method": "performSelectorInBackground:withObject:",
+                "selector": "processProvoking",
+                "source": "GameStage.maybeDoBattle",
+                "provoking_thread_simulated": False,
+            })
+        else:
+            # The nil-opponent arm calls signalTurnFinished synchronously.
+            stage.turn_finished_condition_signaled = True
+            self.state.scene_events.append({
+                "type": "native_condition_signaled",
+                "method": "signalTurnFinished",
+                "condition": "turnFinishedCondition",
+                "predicate": True,
+                "source": "GameStage.maybeDoBattle",
+            })
+
+        return NonPlayerTurnPostPPActionReport(
+            active_unit_name=active_name,
+            action=action,
+            opponent_unit_name=opponent_name,
+            selected_position=selected_position,
+            selected_own_weapon_index=(
+                -1 if selected is None else selected.selected_weapon_index
+            ),
+            selected_opponent_weapon_index=(
+                -1 if selected is None else selected.opponent_weapon_index
+            ),
+            movement_waypoints=movement_waypoints,
+            logical_movement_applied=logical_movement_applied,
+            ai_use_full_force_requested=full_force_requested,
+            ai_use_full_force_report=full_force_report,
+            ai_use_psychics_requested=psychics_requested,
+            ai_use_veto_report=veto_report,
+            attack_panel_requested=panel_requested,
+            move_as_move_pattern_requested=pattern_move_requested,
+            movement_pattern_selection=movement_pattern_selection,
+            movement_pattern_route=movement_pattern_route,
+            move_pattern_attack_panel_argument=move_pattern_attack_panel_argument,
+            maybe_do_battle_requested=True,
+            provoking_background_requested=provoking_background_requested,
+            wait_argument_u32=wait_argument,
+            turn_finished_condition_signaled=stage.turn_finished_condition_signaled,
+            ai_use_aim_report=aim_report,
+            ai_use_strengthen_report=strengthen_report,
+            ai_use_elude_fortify_report=elude_fortify_report,
+            ai_use_elude_fortify_expectation=elude_fortify_expectation,
+        )
+
+    def execute_non_player_turn_area_then_defensive_pp_fallback(
+        self,
+        terrain_types: list[int] | tuple[int, ...],
+        width: int,
+        height: int,
+        *,
+        field_grid: FieldTypeGrid | None = None,
+        rolls_by_target: dict[str, tuple[int, int | None]] | None = None,
+        terrain_costs: Mapping[int, tuple[int, ...] | list[int]] | None = None,
+        random_nibbles: tuple[int, ...] = (),
+        initial_expectation: NativeBattleExpectation | None = None,
+        evaluate_candidate=None,
+        full_force_random_value: int | None = None,
+    ) -> NonPlayerTurnAreaAndDefensivePPReport:
+        """Compose the recovered runNonPlayerTurn callback through maybeDoBattle.
+
+        The single call executes the PP activation prefix, repair early-return
+        branch, shortest-path preparation, generic area-weapon branch, native
+        Map expectation with PP9/PP10/PP12 probes, selected-target movement or
+        MovePattern fallback, PP5 and psychic PP decisions, then the native
+        maybeDoBattle state changes. A successful repair or area attack takes
+        its native early signal-and-return path and skips later branches.
+
+        The final processProvoking work is recorded as a background-selector
+        request. Its actual worker thread, main-thread finishedProvoking
+        callback, UI/animation/audio and blocking waits are not executed.
+
+        Native GameStage.runNonPlayerTurn (ARMv7 IMP 0x1dc21) clears the
+        GameStage.opponentUnit ivar at 0x1dc46 before the repair/area/Map
+        decision chain. This must happen for every NPC turn, including early
+        repair/area returns and the targetless MovePattern fallback, so a
+        previous turn's opponent is never reused accidentally.
+        """
+
+        stage = self.state.stage
+        previous_opponent = stage.opponent_unit
+        stage.opponent_unit = None
+        self.state.scene_events.append({
+            "type": "native_non_player_turn_opponent_cleared",
+            "method": "GameStage.runNonPlayerTurn",
+            "native_ivar": "opponentUnit",
+            "previous_opponent": previous_opponent,
+            "opponent_unit": None,
+            "native_store_address": "0x1dc46",
+        })
+
+        area_report = self.execute_non_player_turn_area_attack_branch(
+            terrain_types,
+            width,
+            height,
+            field_grid=field_grid,
+            rolls_by_target=rolls_by_target,
+            terrain_costs=terrain_costs,
+            random_nibbles=random_nibbles,
+        )
+        defensive_report = None
+        if area_report.ai_policy_continues and not area_report.callback_returned_early:
+            defensive_report = self.execute_non_player_turn_defensive_pp_fallback(
+                area_report,
+                initial_expectation=initial_expectation,
+                evaluate_candidate=evaluate_candidate,
+                field_grid=field_grid,
+            )
+        post_pp_action = None
+        if (
+            defensive_report is not None
+            and isinstance(
+                defensive_report.map_expectation_report,
+                NativeMapBattleExpectationReport,
+            )
+        ):
+            composed = NonPlayerTurnAreaAndDefensivePPReport(
+                area_branch=area_report,
+                defensive_pp=defensive_report,
+            )
+            post_pp_action = self.execute_non_player_turn_post_pp_action(
+                composed,
+                full_force_random_value=full_force_random_value,
+                field_grid=field_grid,
+            )
+
+        return NonPlayerTurnAreaAndDefensivePPReport(
+            area_branch=area_report,
+            defensive_pp=defensive_report,
+            post_pp_action=post_pp_action,
+        )
+
+    def try_non_player_turn_pp_for_better_expectation(
+        self,
+        ability_index: int,
+        minimum_will: int,
+        current_expectation: NativeBattleExpectation,
+        evaluate_candidate,
+    ) -> NativePPExpectationAttempt:
+        """Expose GameStage.unit:mayUsePP:minWill:expectation: as a headless leaf.
+
+        The exact temporary-PP / cancellation / strict-improvement / permanent
+        activation sequence is modeled here. This single-attempt convenience
+        still accepts an evaluator explicitly; the complete PP9/PP10/PP12
+        continuation can use the native Map scorer through
+        try_non_player_turn_defensive_pp_sequence(...).
+        """
+        active_name = self.state.stage.active_unit
+        if not isinstance(active_name, str) or not active_name:
+            raise ValueError("GameStage.activeUnit is unknown during defensive PP evaluation")
+        report = try_activate_pp_for_better_expectation(
+            self.state,
+            active_name,
+            ability_index,
+            minimum_will,
+            current_expectation,
+            evaluate_candidate,
+        )
+        self.state.scene_events.append({
+            "type": "non_player_turn_pp_expectation_attempt",
+            "method": "GameStage.unit:mayUsePP:minWill:expectation:",
+            "active_unit": active_name,
+            "ability_index": ability_index,
+            "minimum_will": minimum_will,
+            "current_score": report.current_expectation.score,
+            "candidate_score": (
+                report.candidate_expectation.score
+                if report.candidate_expectation is not None
+                else None
+            ),
+            "can_use_pp": report.can_use_pp,
+            "will_gate_passed": report.will_gate_passed,
+            "temporary_activation_cancelled": report.temporary_activation_cancelled,
+            "expectation_improved": report.expectation_improved,
+            "activated": report.activated,
+            "map_expectation_evaluator_injected": True,
+        })
+        return report
+
+    def execute_non_player_turn_repair_branch(
+        self,
+        terrain_types: list[int] | tuple[int, ...],
+        width: int,
+        height: int,
+        *,
+        terrain_costs: Mapping[int, tuple[int, ...] | list[int]] | None = None,
+        random_nibbles: tuple[int, ...] = (),
+    ) -> NonPlayerTurnRepairBranchReport:
+        """Execute the PP prefix and the verified early repair branch of runNonPlayerTurn.
+
+        ARMv7 order after the PP activation prefix:
+        1. Ask activeUnit.canRepair (the nonzero repair-module ivar).
+        2. Only when true, call Map.repairByAI: with activeUnit.
+        3. If Map.repairByAI: returns YES, call signalTurnFinished and return.
+        4. If the gate is false or no repair target exists, continue into the
+           still-unimplemented remainder of the native AI decision callback.
+
+        This deliberately stops at that next-policy boundary; it does not
+        guess movement/attack/defend choices when the repair branch declines.
+        """
+        stage = self.state.stage
+        if type(stage.turn_finished_condition_signaled) is not bool:
+            raise ValueError("GameStage turnFinishedCondition state is unresolved")
+        if stage.turn_finished_condition_signaled:
+            raise ValueError("runNonPlayerTurn repair branch requires an unsignaled turn condition")
+
+        active_name = stage.active_unit
+        if not isinstance(active_name, str) or not active_name:
+            raise ValueError("GameStage.activeUnit is unknown during runNonPlayerTurn")
+        active_unit = self.state.units.get(active_name)
+        if active_unit is None:
+            raise ValueError(f"active Unit {active_name!r} is not loaded")
+        repair_module = active_unit.repair_module
+        if isinstance(repair_module, bool) or not isinstance(repair_module, int):
+            raise ValueError(f"active Unit {active_name!r} repair-module ivar is unresolved")
+
+        # Native PP13/PP8 randomness is consumed before Unit.canRepair is read.
+        pp_report = self.prepare_non_player_turn_pp_activations(
+            random_nibbles=random_nibbles,
+        )
+        can_repair = repair_module != 0
+        self.state.scene_events.append({
+            "type": "non_player_turn_repair_gate_evaluated",
+            "method": "Unit.canRepair",
+            "unit": active_name,
+            "repair_module": repair_module,
+            "returned": can_repair,
+        })
+        if not can_repair:
+            return NonPlayerTurnRepairBranchReport(
+                pp_report=pp_report,
+                active_unit_name=active_name,
+                can_repair=False,
+                repair_execution=None,
+                turn_finished_condition_signaled=False,
+                callback_returned_early=False,
+                ai_policy_continues=True,
+            )
+
+        repair_execution = self.execute_map_repair_by_ai(
+            terrain_types,
+            width,
+            height,
+            terrain_costs=terrain_costs,
+        )
+        if not repair_execution.repaired:
+            return NonPlayerTurnRepairBranchReport(
+                pp_report=pp_report,
+                active_unit_name=active_name,
+                can_repair=True,
+                repair_execution=repair_execution,
+                turn_finished_condition_signaled=False,
+                callback_returned_early=False,
+                ai_policy_continues=True,
+            )
+
+        # Map.repairByAI: returned YES. Native runNonPlayerTurn branches to
+        # its shared signalTurnFinished call and returns immediately here.
+        stage.turn_finished_condition_signaled = True
+        self.state.scene_events.append({
+            "type": "native_condition_signaled",
+            "method": "signalTurnFinished",
+            "condition": "turnFinishedCondition",
+            "predicate": True,
+            "source": "GameStage.runNonPlayerTurn",
+        })
+        return NonPlayerTurnRepairBranchReport(
+            pp_report=pp_report,
+            active_unit_name=active_name,
+            can_repair=True,
+            repair_execution=repair_execution,
+            turn_finished_condition_signaled=True,
+            callback_returned_early=True,
+            ai_policy_continues=False,
+        )
+
+    def execute_non_player_turn_area_attack_branch(
+        self,
+        terrain_types: list[int] | tuple[int, ...],
+        width: int,
+        height: int,
+        *,
+        field_grid: FieldTypeGrid | None = None,
+        rolls_by_target: dict[str, tuple[int, int | None]] | None = None,
+        terrain_costs: Mapping[int, tuple[int, ...] | list[int]] | None = None,
+        random_nibbles: tuple[int, ...] = (),
+    ) -> NonPlayerTurnAreaAttackBranchReport:
+        """Execute the verified runNonPlayerTurn repair + generic area branch.
+
+        ARMv7 order after the PP prelude:
+        1. Try Unit.canRepair -> Map.repairByAI:. A successful repair has
+           already signaled turnFinishedCondition and returned from the AI
+           callback, so no attack work may follow it.
+        2. On the repair fallback, prepare the Map shortest-path query.
+        3. Require movePattern != 0 and attackPreference == 2.
+        4. Read Unit.areaWeaponIndex; require a nonnegative slot and
+           Unit.isWeaponAvailable:index distance:0 moved:NO isCounter:NO.
+        5. Call aimAreaAttackByAI:target:nil. Only a selected aim point
+           reaches the distinct areaAttackByAI:isEvent:NO damage:0 wrapper.
+        6. That wrapper requests the area scene, re-reads areaWeaponIndex,
+           runs genericAreaAttackByUnit and consumes Unit.usedWeapon: once.
+        7. The outer runNonPlayerTurn caller then sets didAttack, signals
+           turnFinishedCondition and returns early.
+
+        Any false gate leaves the callback at the explicit continuation
+        boundary. Ordinary single-target selection, movement, defend fallback
+        and battle setup are deliberately not inferred here.
+        """
+        repair_branch = self.execute_non_player_turn_repair_branch(
+            terrain_types,
+            width,
+            height,
+            terrain_costs=terrain_costs,
+            random_nibbles=random_nibbles,
+        )
+        active_name = repair_branch.active_unit_name
+        if repair_branch.callback_returned_early:
+            move_pattern = self.state.units[active_name].move_pattern
+            if isinstance(move_pattern, bool) or not isinstance(move_pattern, int):
+                move_pattern = -1
+            return NonPlayerTurnAreaAttackBranchReport(
+                repair_branch=repair_branch,
+                active_unit_name=active_name,
+                pathfinding_preparation_requested=False,
+                move_pattern=move_pattern,
+                attack_preference=None,
+                area_weapon_index=-1,
+                area_weapon_id=-1,
+                weapon_available=False,
+                aim_selection=None,
+                area_attack=None,
+                callback_returned_early=True,
+                ai_policy_continues=False,
+            )
+
+        stage = self.state.stage
+        active_unit = self.state.units[active_name]
+        move_pattern = active_unit.move_pattern
+        if isinstance(move_pattern, bool) or not isinstance(move_pattern, int):
+            raise ValueError(f"active Unit {active_name!r} movePattern is unresolved")
+
+        # The native callback obtains the Map shortest-path result before its
+        # movePattern / attackPreference branches. This area-attack branch does
+        # not consume the returned path; it is retained as a named headless
+        # handoff rather than fabricating a path result.
+        self.state.scene_events.append({
+            "type": "non_player_turn_shortest_path_requested",
+            "method": "Map.getShortestPathFromUnit:",
+            "unit": active_name,
+            "result_materialized": False,
+        })
+        pathfinding_requested = True
+
+        if move_pattern == 0:
+            return NonPlayerTurnAreaAttackBranchReport(
+                repair_branch=repair_branch,
+                active_unit_name=active_name,
+                pathfinding_preparation_requested=pathfinding_requested,
+                move_pattern=move_pattern,
+                attack_preference=None,
+                area_weapon_index=-1,
+                area_weapon_id=-1,
+                weapon_available=False,
+                aim_selection=None,
+                area_attack=None,
+                callback_returned_early=False,
+                ai_policy_continues=True,
+            )
+
+        attack_preference = active_unit.attack_preference
+        if (
+            isinstance(attack_preference, bool)
+            or not isinstance(attack_preference, int)
+        ):
+            raise ValueError(
+                f"active Unit {active_name!r} attackPreference is unresolved"
+            )
+        self.state.scene_events.append({
+            "type": "non_player_turn_attack_preference_read",
+            "method": "Unit.attackPreference",
+            "unit": active_name,
+            "value": attack_preference,
+        })
+        if attack_preference != 2:
+            return NonPlayerTurnAreaAttackBranchReport(
+                repair_branch=repair_branch,
+                active_unit_name=active_name,
+                pathfinding_preparation_requested=pathfinding_requested,
+                move_pattern=move_pattern,
+                attack_preference=attack_preference,
+                area_weapon_index=-1,
+                area_weapon_id=-1,
+                weapon_available=False,
+                aim_selection=None,
+                area_attack=None,
+                callback_returned_early=False,
+                ai_policy_continues=True,
+            )
+
+        area_selection = unit_area_weapon_selection(self.state, active_name)
+        self.state.scene_events.append({
+            "type": "non_player_turn_area_weapon_checked",
+            "method": "Unit.areaWeaponIndex",
+            "unit": active_name,
+            "weapon_index": area_selection.weapon_index,
+            "area_weapon_id": area_selection.area_weapon_id,
+        })
+        if area_selection.weapon_index < 0:
+            return NonPlayerTurnAreaAttackBranchReport(
+                repair_branch, active_name, pathfinding_requested,
+                move_pattern, attack_preference, -1, -1, False, None, None,
+                False, True,
+            )
+
+        weapon_available = unit_is_weapon_available(
+            self.state,
+            active_name,
+            area_selection.weapon_index,
+            distance=0,
+            moved=False,
+            is_counter=False,
+        )
+        self.state.scene_events.append({
+            "type": "non_player_turn_area_weapon_availability_checked",
+            "method": "Unit.isWeaponAvailable:distance:moved:isCounter:",
+            "unit": active_name,
+            "weapon_index": area_selection.weapon_index,
+            "distance": 0,
+            "moved": False,
+            "is_counter": False,
+            "available": weapon_available,
+        })
+        if not weapon_available:
+            return NonPlayerTurnAreaAttackBranchReport(
+                repair_branch, active_name, pathfinding_requested,
+                move_pattern, attack_preference, area_selection.weapon_index,
+                area_selection.area_weapon_id, False, None, None, False, True,
+            )
+
+        # The native aim method returns NO for Arch Thunder ID0 and for a
+        # nil/unsupported shape. Those are normal branch fallbacks, not errors.
+        if area_selection.area_weapon_id not in range(1, 7):
+            self.state.scene_events.append({
+                "type": "non_player_turn_area_aim_rejected",
+                "method": "aimAreaAttackByAI:target:nil",
+                "area_weapon_id": area_selection.area_weapon_id,
+                "reason": "native area shape is separate or unsupported",
+            })
+            return NonPlayerTurnAreaAttackBranchReport(
+                repair_branch, active_name, pathfinding_requested,
+                move_pattern, attack_preference, area_selection.weapon_index,
+                area_selection.area_weapon_id, True, None, None, False, True,
+            )
+
+        if field_grid is None:
+            raise ValueError(
+                "a native FieldTypeGrid is required when the AI area-attack branch reaches aim selection"
+            )
+        aim_selection = select_ai_area_attack_aim_point(
+            self.state,
+            active_name,
+            area_selection.area_weapon_id,
+            field_grid=field_grid,
+        )
+        self.state.scene_events.append({
+            "type": "non_player_turn_area_aim_evaluated",
+            "method": "aimAreaAttackByAI:target:nil",
+            "unit": active_name,
+            "area_weapon_id": area_selection.area_weapon_id,
+            "aim_point": {
+                "x": aim_selection.aim_point.x,
+                "y": aim_selection.aim_point.y,
+            },
+            "gain": aim_selection.gain,
+            "selected": aim_selection.selected,
+            "candidate_points_tested": aim_selection.candidate_points_tested,
+        })
+        if not aim_selection.selected:
+            return NonPlayerTurnAreaAttackBranchReport(
+                repair_branch, active_name, pathfinding_requested,
+                move_pattern, attack_preference, area_selection.weapon_index,
+                area_selection.area_weapon_id, True, aim_selection, None,
+                False, True,
+            )
+        if rolls_by_target is None:
+            raise ValueError(
+                "deterministic per-target attack rolls are required after a successful AI area aim"
+            )
+
+        # runNonPlayerTurn writes GameStage.activeWeapon before entering
+        # the distinct areaAttackByAI wrapper.
+        stage.active_weapon = area_selection.weapon_index
+        self.state.scene_events.append({
+            "type": "non_player_turn_active_weapon_set",
+            "method": "GameStage.activeWeapon",
+            "unit": active_name,
+            "weapon_index": area_selection.weapon_index,
+        })
+        attack_report = self.execute_area_attack_by_ai(
+            field_grid,
+            rolls_by_target,
+            aim_selection=aim_selection,
+        )
+
+        # didAttack and the turn-finished signal belong to the outer
+        # runNonPlayerTurn callback, after areaAttackByAI returns.
+        did_attack_before = stage.did_attack
+        stage.did_attack = True
+        self.state.scene_events.append({
+            "type": "ai_area_attack_did_attack_set",
+            "method": "GameStage.didAttack",
+            "before": did_attack_before,
+            "after": True,
+            "source": "GameStage.runNonPlayerTurn",
+        })
+        stage.turn_finished_condition_signaled = True
+        self.state.scene_events.append({
+            "type": "native_condition_signaled",
+            "method": "signalTurnFinished",
+            "condition": "turnFinishedCondition",
+            "predicate": True,
+            "source": "GameStage.runNonPlayerTurn",
+        })
+        self.state.scene_events.append({
+            "type": "non_player_turn_area_attack_completed",
+            "method": "areaAttackByAI:isEvent:damage:",
+            "unit": active_name,
+            "weapon_index": attack_report.weapon_index,
+            "area_weapon_id": attack_report.area_weapon_id,
+            "did_attack": stage.did_attack is True,
+            "turn_finished_condition_signaled": stage.turn_finished_condition_signaled,
+            "callback_returned_early": True,
+        })
+        return NonPlayerTurnAreaAttackBranchReport(
+            repair_branch=repair_branch,
+            active_unit_name=active_name,
+            pathfinding_preparation_requested=pathfinding_requested,
+            move_pattern=move_pattern,
+            attack_preference=attack_preference,
+            area_weapon_index=area_selection.weapon_index,
+            area_weapon_id=area_selection.area_weapon_id,
+            weapon_available=True,
+            aim_selection=aim_selection,
+            area_attack=attack_report,
+            callback_returned_early=True,
+            ai_policy_continues=False,
+        )
+
     def prepare_active_unit_turn(
         self,
         *,
@@ -4313,7 +6489,14 @@ class HeadlessScenarioRuntime:
         return report
 
     def find_next_active_unit(self) -> ActiveUnitSelectionReport:
-        """Run the verified GameStage queue sort and global time step."""
+        """Run findNextActiveUnit, Unit.timeElapsed: and GameStage.timeElapsed.
+
+        Native GameStage.findNextActiveUnit updates every live Unit with the
+        selected timeTick, then sends GameStage.timeElapsed before returning.
+        That method decrements registered $time event predicates and flushes
+        any due scene events synchronously. Keep the event dispatch here rather
+        than requiring a test or caller to invoke the timer collector manually.
+        """
         report = select_next_active_unit(self.state)
         self.state.scene_events.append({
             "type": "active_unit_selection",
@@ -4325,6 +6508,36 @@ class HeadlessScenarioRuntime:
             "game_over": report.game_over,
             "stage_over": report.stage_over,
         })
+        if report.time_tick is not None:
+            matches = self.collect_timeelapsed_events(report.time_tick)
+            self.state.scene_events.append({
+                "type": "game_stage_time_elapsed_completed",
+                "method": "GameStage.timeElapsed",
+                "time_tick": report.time_tick,
+                "matched_event_lines": [
+                    event.get("source_line") for event in matches
+                ],
+                "matched_count": len(matches),
+            })
+            if self.state.stage.scene_event_queue:
+                document = self._active_scenario_document
+                if document is None:
+                    raise RuntimeError(
+                        "GameStage.timeElapsed queued scene events without an active ScenarioDocument"
+                    )
+                flush = self.flush_scene_events(document)
+                self.state.scene_events.append({
+                    "type": "time_elapsed_scene_events_flushed",
+                    "method": "GameStage.flushSceneEvents",
+                    "completed": flush.completed,
+                    "dispatched_event_count": len(flush.dispatched_events),
+                    "stopped_reason": flush.stopped_reason,
+                })
+                if not flush.completed:
+                    raise RuntimeError(
+                        "GameStage.timeElapsed scene-event flush failed: "
+                        + "; ".join(flush.diagnostics or [flush.stopped_reason or "unknown reason"])
+                    )
         return report
 
     def prepare_waiting_user_touch(self) -> None:
@@ -4436,6 +6649,296 @@ class HeadlessScenarioRuntime:
             battle_screen_cleared=True,
             battle_music_stop_requested=True,
             event_flush=flush_report,
+        )
+
+    def process_provoking(
+        self,
+        document: ScenarioDocument,
+        *,
+        max_dispatch_cycles: int = 256,
+    ) -> ProcessProvokingReport:
+        """Execute the worker portion of GameStage.processProvoking (ARMv7 0x16729).
+
+        The worker collects the native provokedwith pair using
+        GameStage.collectProvokedWithSubject:object:, flushes scene events,
+        then schedules finishedProvoking on the main thread without waiting.
+        The OS thread and autorelease pool are not created in headless mode;
+        the event and state transitions are still executed in native order.
+        """
+        stage = self.state.stage
+        active_name = stage.active_unit
+        opponent_name = stage.opponent_unit
+        if not isinstance(active_name, str) or not active_name:
+            raise ValueError("processProvoking requires a resolved GameStage.activeUnit")
+        if not isinstance(opponent_name, str) or not opponent_name:
+            raise ValueError("processProvoking requires a resolved GameStage.opponentUnit")
+        if active_name not in self.state.units:
+            raise ValueError(f"processProvoking active Unit {active_name!r} is not loaded")
+        if opponent_name not in self.state.units:
+            raise ValueError(f"processProvoking opponent Unit {opponent_name!r} is not loaded")
+        # GameStage.battle may still reference the preceding ordinary Battle:
+        # native processProvoking does not inspect or clear that property.
+        # enterBattle later overwrites it through GameStage.setBattle:.
+
+        matched = collect_pair_events(
+            self.state,
+            "provokedwith",
+            active_name,
+            opponent_name,
+        )
+        self.state.scene_events.append({
+            "type": "provoked_events_collected",
+            "method": "GameStage.collectProvokedWithSubject:object:",
+            "active_unit": active_name,
+            "opponent_unit": opponent_name,
+            "matched_event_lines": [event.get("source_line") for event in matched],
+        })
+
+        flush = self.flush_scene_events(
+            document,
+            max_dispatch_cycles=max_dispatch_cycles,
+        )
+        completed = flush.completed
+        self.state.scene_events.append({
+            "type": "provoking_scene_events_flushed",
+            "method": "GameStage.flushSceneEvents",
+            "active_unit": active_name,
+            "opponent_unit": opponent_name,
+            "dispatched_event_count": len(flush.dispatched_events),
+            "completed": completed,
+            "stopped_reason": flush.stopped_reason,
+        })
+
+        callback_requested = False
+        if completed:
+            # processProvoking calls performSelectorOnMainThread:
+            # withObject:waitUntilDone: for finishedProvoking, with nil and NO.
+            callback_requested = True
+            self.state.scene_events.append({
+                "type": "native_main_thread_selector_requested",
+                "method": "performSelectorOnMainThread:withObject:waitUntilDone:",
+                "selector": "finishedProvoking",
+                "object": None,
+                "wait_until_done": False,
+                "source": "GameStage.processProvoking",
+                "thread_handoff_simulated": False,
+            })
+        else:
+            self.state.scene_events.append({
+                "type": "process_provoking_stopped",
+                "reason": flush.stopped_reason or "scene event dispatch did not complete",
+            })
+
+        return ProcessProvokingReport(
+            active_unit_name=active_name,
+            opponent_unit_name=opponent_name,
+            matched_event_lines=tuple(event.get("source_line") for event in matched),
+            event_flush=flush,
+            main_thread_callback_requested=callback_requested,
+            completed=completed and callback_requested,
+        )
+
+    def enter_battle(self) -> EnterBattleReport:
+        """Mirror GameStage.enterBattle object setup and scene request (ARMv7 0x18071).
+
+        Native order dismisses the active and opponent formations, allocates
+        Battle, initializes it with activeUnit/activeWeapon/opponentUnit/
+        opponentWeapon, stores GameStage.battle, then calls showBattleScene.
+        Attack-result generation, random rolls and Unit.usedWeapon resources
+        remain in the existing explicit battle-resolution leaves.
+        """
+        stage = self.state.stage
+        active_name = stage.active_unit
+        opponent_name = stage.opponent_unit
+        active_weapon = stage.active_weapon
+        opponent_weapon = stage.opponent_weapon
+        if not isinstance(active_name, str) or not active_name:
+            raise ValueError("enterBattle requires a resolved GameStage.activeUnit")
+        if not isinstance(opponent_name, str) or not opponent_name:
+            raise ValueError("enterBattle requires a resolved GameStage.opponentUnit")
+        if active_name == opponent_name:
+            raise ValueError("enterBattle attacker and opponent must be different Units")
+        if active_name not in self.state.units or opponent_name not in self.state.units:
+            raise ValueError("enterBattle requires both UnitState records to be loaded")
+        if isinstance(active_weapon, bool) or not isinstance(active_weapon, int):
+            raise ValueError("enterBattle requires a resolved GameStage.activeWeapon")
+        if isinstance(opponent_weapon, bool) or not isinstance(opponent_weapon, int):
+            raise ValueError("enterBattle requires a resolved GameStage.opponentWeapon")
+        # The native enterBattle path allocates a fresh Battle and unconditionally
+        # stores it through GameStage.setBattle:. The previous GameStage.battle
+        # reference can remain populated after an ordinary finishTurn; it is
+        # replaced here rather than treated as an active-scene conflict.
+
+        # Preflight completes before the native object graph is mutated.
+        battle = BattleState(
+            attack_unit=active_name,
+            attack_weapon=active_weapon,
+            opponent_unit=opponent_name,
+            counter_weapon=opponent_weapon,
+            is_event=False,
+        )
+
+        self.state.scene_events.append({
+            "type": "unit_formation_dismiss_requested",
+            "method": "GameStage.dismissFormationOfUnit:",
+            "unit": active_name,
+            "rendered": False,
+        })
+        self.state.scene_events.append({
+            "type": "unit_formation_dismiss_requested",
+            "method": "GameStage.dismissFormationOfUnit:",
+            "unit": opponent_name,
+            "rendered": False,
+        })
+        stage.battle = battle
+        self.state.scene_events.append({
+            "type": "battle_initialized",
+            "method": "Battle.initWithUnit:weapon:againstUnit:counterWeapon:",
+            "attacker": active_name,
+            "opponent": opponent_name,
+            "weapon_index": active_weapon,
+            "counter_weapon": opponent_weapon,
+            "is_event": False,
+        })
+        self.state.scene_events.append({
+            "type": "battle_scene_requested",
+            "method": "Battle.showBattleScene",
+            "attacker": active_name,
+            "opponent": opponent_name,
+            "primary_attack_result_simulated": False,
+            "weapon_resources_consumed": False,
+            "rendered": False,
+        })
+        return EnterBattleReport(
+            active_unit_name=active_name,
+            opponent_unit_name=opponent_name,
+            active_weapon_index=active_weapon,
+            opponent_weapon_index=opponent_weapon,
+            battle_created=True,
+            battle_scene_requested=True,
+        )
+
+    def finished_provoking(
+        self,
+        process_report: ProcessProvokingReport,
+    ) -> FinishedProvokingReport:
+        """Mirror the main-thread GameStage.finishedProvoking branch (ARMv7 0x18205).
+
+        If the provokedwith event flow re-added sys_battledisagreed, the native
+        method signals turnFinishedCondition and skips battle creation.
+        Otherwise it calls enterBattle. The event flush and main-thread
+        handoff must have completed before this method can run.
+        """
+        if not isinstance(process_report, ProcessProvokingReport):
+            raise ValueError("finishedProvoking requires its processProvoking worker report")
+        if not process_report.completed or not process_report.main_thread_callback_requested:
+            raise ValueError("finishedProvoking cannot run before processProvoking completes")
+        stage = self.state.stage
+        if (
+            stage.active_unit != process_report.active_unit_name
+            or stage.opponent_unit != process_report.opponent_unit_name
+        ):
+            raise ValueError("processProvoking report no longer matches active/opponent Unit")
+
+        disagreed = "sys_battledisagreed" in self.state.flags
+        if disagreed:
+            if type(stage.turn_finished_condition_signaled) is not bool:
+                raise ValueError("turnFinishedCondition predicate is unresolved")
+            if stage.turn_finished_condition_signaled:
+                raise ValueError("finishedProvoking cannot signal an already-finished turn")
+            stage.turn_finished_condition_signaled = True
+            self.state.scene_events.append({
+                "type": "native_condition_signaled",
+                "method": "signalTurnFinished",
+                "condition": "turnFinishedCondition",
+                "predicate": True,
+                "source": "GameStage.finishedProvoking",
+            })
+            selector = "signalTurnFinished"
+            battle_entry = None
+        else:
+            battle_entry = self.enter_battle()
+            selector = "enterBattle"
+
+        self.state.scene_events.append({
+            "type": "finished_provoking_branch_selected",
+            "method": "GameStage.finishedProvoking",
+            "active_unit": process_report.active_unit_name,
+            "opponent_unit": process_report.opponent_unit_name,
+            "disagreed_flag_present": disagreed,
+            "selector": selector,
+        })
+        return FinishedProvokingReport(
+            active_unit_name=process_report.active_unit_name,
+            opponent_unit_name=process_report.opponent_unit_name,
+            disagreed_flag_present=disagreed,
+            dispatch_selector=selector,
+            turn_finished_condition_signaled=stage.turn_finished_condition_signaled,
+            battle_entry=battle_entry,
+        )
+
+    def continue_after_finished_provoking(
+        self,
+        process_report: ProcessProvokingReport,
+        field_grid: object | None = None,
+        *,
+        primary_hit_die_roll: int | None = None,
+        primary_critical_die_roll: int | None = None,
+        counter_hit_die_roll: int | None = None,
+        counter_critical_die_roll: int | None = None,
+    ) -> FinishedProvokingBattleHandoffReport:
+        """Connect finishedProvoking to the real ordinary Battle producer.
+
+        Native main-thread continuation:
+          * if sys_battledisagreed is present, finishedProvoking calls
+            signalTurnFinished and no Battle is created;
+          * otherwise it calls enterBattle, which creates/stores Battle, then
+            calls Battle.showBattleScene. That method builds primary and
+            optional counter AttackResults, consumes weapon resources and
+            requests showBattleAnimation.
+
+        The helper deliberately returns at the asynchronous battleSceneFinished
+        boundary. The UI/animation completion callback is still supplied by
+        the caller through finish_battle_scene(); it is never fabricated here.
+        """
+        finished = self.finished_provoking(process_report)
+        if finished.dispatch_selector == "signalTurnFinished":
+            return FinishedProvokingBattleHandoffReport(
+                finished_provoking=finished,
+                battle_scene=None,
+                awaiting_battle_scene_finish=False,
+                turn_finished_condition_signaled=finished.turn_finished_condition_signaled,
+            )
+        if finished.dispatch_selector != "enterBattle":
+            raise ValueError(
+                f"finishedProvoking selected unsupported continuation "
+                f"{finished.dispatch_selector!r}"
+            )
+        if finished.battle_entry is None or not finished.battle_entry.battle_created:
+            raise RuntimeError("finishedProvoking selected enterBattle without a Battle object")
+
+        if field_grid is None:
+            raise ValueError("field_grid is required when finishedProvoking enters battle")
+        if (
+            isinstance(primary_hit_die_roll, bool)
+            or not isinstance(primary_hit_die_roll, int)
+            or not 0 <= primary_hit_die_roll < 100
+        ):
+            raise ValueError(
+                "primary_hit_die_roll in 0..99 is required when finishedProvoking enters battle"
+            )
+        scene = self.execute_battle_show_battle_scene(
+            field_grid,
+            primary_hit_die_roll=primary_hit_die_roll,
+            primary_critical_die_roll=primary_critical_die_roll,
+            counter_hit_die_roll=counter_hit_die_roll,
+            counter_critical_die_roll=counter_critical_die_roll,
+        )
+        return FinishedProvokingBattleHandoffReport(
+            finished_provoking=finished,
+            battle_scene=scene,
+            awaiting_battle_scene_finish=scene.awaiting_battle_scene_finish,
+            turn_finished_condition_signaled=self.state.stage.turn_finished_condition_signaled,
         )
 
     def finish_battle_scene(self) -> BattleSceneFinishReport:
@@ -4704,6 +7207,7 @@ class HeadlessScenarioRuntime:
         if section is None:
             report.diagnostics.append(f"{document.source}: section {section_label!r} not found")
             return report
+        self._active_scenario_document = document
         # Do not reject semantic warnings in branches that the native
         # conditional interpreter will skip. Active commands are validated at
         # their own dispatch point below.
@@ -4907,6 +7411,12 @@ class HeadlessScenarioRuntime:
                         "flag": flag_name,
                     })
                     detail = "GameStage.flagSet updated"
+                elif name == "gostage":
+                    detail = self._apply_go_stage(node)
+                elif name == "addvis":
+                    detail = self._apply_add_visual(node)
+                elif name == "subvis":
+                    detail = self._apply_remove_visual(node)
                 elif name == "when":
                     detail = self._register_when(node, section_label, document.source)
                 elif name == "endchat":
@@ -4927,7 +7437,7 @@ class HeadlessScenarioRuntime:
                     status = "partial"  # Native state mutation is modeled; sprite/weapon presentation is not rendered.
                 if name in {"appear", "disappear"}:
                     status = "partial"  # Map membership changes are mirrored; animations are not rendered.
-                if name in {"ignite", "when", "move", "place", "outburst", "bluewing", "movebluewing", "attack"}:
+                if name in {"ignite", "when", "move", "place", "outburst", "bluewing", "movebluewing", "attack", "addvis", "subvis"}:
                     status = "partial"  # Effects, battle UI/animations, and the event user-touch wait are not rendered.
                 report.executed.append(ExecutionRecord(section_label, node.line, name, status, detail))
             except (ValueError, KeyError) as exc:

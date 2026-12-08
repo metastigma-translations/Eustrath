@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 from tools.runtime_state import RuntimeState
 from tools.unit_movement_stats import active_pp_level, calculate_max_energy
+from tools.combat_calculation import area_weapon_range
 from tools.weapon_info import native_weapon_table_for_unit
 
 
@@ -125,6 +126,104 @@ def unit_is_area_weapon(
         native_area_marker=weapon.area_attack_marker,
         is_area_weapon=weapon.is_area_weapon,
     )
+
+
+
+def unit_is_weapon_available(
+    state: RuntimeState,
+    unit_name: str,
+    weapon_index: int,
+    *,
+    distance: int,
+    moved: bool,
+    is_counter: bool,
+) -> bool:
+    """Mirror Unit.isWeaponAvailable:distance:moved:isCounter: (0x106f1).
+
+    A zero minimum-range marker denotes an area weapon: it cannot counter,
+    and its maximum range is replaced by Unit.areaWeaponRange. The availability
+    leaf then requires current Pilot Will >= WeaponInfo +0x18, Unit.energy >=
+    WeaponInfo +0x1c, and the current WeaponInfo +0x24 ammo word != 0.
+    A moved attack additionally requires the signed flag byte at +0x3d != 0.
+    Finally, distance must lie in the inclusive min/max range.
+
+    Unit.weaponInfo: supplies the current per-Unit ammo word; Unit.ammo mirrors
+    that mutable value, while the other WeaponInfo fields remain the extracted
+    native static record.
+    """
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    if isinstance(weapon_index, bool) or not isinstance(weapon_index, int):
+        raise ValueError("weapon index must be an integer")
+    if isinstance(distance, bool) or not isinstance(distance, int):
+        raise ValueError("weapon distance must be an integer")
+    if type(moved) is not bool or type(is_counter) is not bool:
+        raise ValueError("moved and is_counter must be booleans")
+
+    unit = state.units.get(unit_name)
+    if unit is None:
+        raise ValueError(f"unit {unit_name!r} is not loaded")
+    try:
+        table = native_weapon_table_for_unit(unit, require_exact_count=False)
+    except ValueError as exc:
+        raise ValueError(
+            f"unit {unit_name!r} has no reconstructed native WeaponInfo table"
+        ) from exc
+    if not 0 <= weapon_index < unit.num_weapons:
+        raise ValueError(
+            f"weapon index {weapon_index} is outside native range "
+            f"0..{unit.num_weapons - 1}"
+        )
+    weapon = table[weapon_index]
+    minimum_range = weapon.values[1]
+    maximum_range = weapon.values[2]
+
+    if minimum_range == 0:
+        if is_counter:
+            return False
+        maximum_range = area_weapon_range(state, unit_name)
+
+    # Unit.isWeaponAvailable:moved: (IMP 0x10771) checks the selected
+    # WeaponInfo's live ammo word, current Pilot Will and current Unit energy.
+    ammo = unit.ammo
+    if ammo is None or len(ammo) < unit.num_weapons:
+        raise ValueError(f"unit {unit_name!r} has incomplete ammo state")
+    ammo_value = ammo[weapon_index]
+    if isinstance(ammo_value, bool) or not isinstance(ammo_value, int):
+        raise ValueError(f"unit {unit_name!r} ammo[{weapon_index}] is unresolved")
+    if ammo_value == 0:
+        return False
+
+    current_energy = unit.current_energy
+    if isinstance(current_energy, bool) or not isinstance(current_energy, int):
+        raise ValueError(f"unit {unit_name!r} current energy is unresolved")
+    energy_requirement = weapon.energy_consumption
+    if unit.pilot_name is not None:
+        pp14 = active_pp_level(state, unit.pilot_name, 14)
+        if pp14 != 0 and weapon.pp14_energy_discount_marker != 0:
+            energy_requirement = 0
+    if current_energy < energy_requirement:
+        return False
+
+    current_will = 0
+    if unit.pilot_name is not None:
+        pilot = state.pilots.get(unit.pilot_name)
+        if pilot is None:
+            raise ValueError(
+                f"unit {unit_name!r} references unloaded Pilot {unit.pilot_name!r}"
+            )
+        current_will = pilot.will_power
+        if isinstance(current_will, bool) or not isinstance(current_will, int):
+            raise ValueError(f"pilot {pilot.name!r} Will power is unresolved")
+    will_requirement = weapon.values[5]
+    if current_will < will_requirement:
+        return False
+
+    # Thumb reads the signed byte at WeaponInfo +0x3d only when moved == YES.
+    if moved and weapon.flags[1] == 0:
+        return False
+
+    return minimum_range <= distance <= maximum_range
 
 
 def use_weapon_resources(

@@ -127,13 +127,24 @@ def resolve_pilot_info(pilot: PilotState) -> PilotInfo:
     info = find_pilot_info(pilot.template_name or pilot.name)
     if info is None:
         raise ValueError(f"pilot {pilot.name!r} has no exact native Pilot name")
+    # Pilot.initializeWithPilotId: explicitly writes byte 0 to the
+    # playerControlled ivar (+48) before GameStage.pilotJoin: may set it YES.
+    # Preserve a later explicit True/False assignment from the game script.
+    if pilot.player_controlled is None:
+        pilot.player_controlled = False
     if pilot.pilot_id is not None:
         if pilot.pilot_id != info.pilot_id:
             raise ValueError(f"pilot {pilot.name!r} template and pilotId disagree")
+        # Pilot.initializeWithPilotId: initializes a new native Pilot as
+        # faction 1 (enemy); GameStage.pilotJoin: later changes it to faction 0.
+        if pilot.faction is None:
+            pilot.faction = 1
         pilot.is_placeholder = False
         return info
     pilot.is_placeholder = False
     pilot.pilot_id = info.pilot_id
+    if pilot.faction is None:
+        pilot.faction = 1
     for field_name, value in vars(info.ability).items():
         if getattr(pilot.ability, field_name) is None:
             setattr(pilot.ability, field_name, value)
@@ -153,6 +164,8 @@ def resolve_pilot_info(pilot: PilotState) -> PilotInfo:
         )
     if pilot.pp_flags is None:
         pilot.pp_flags = (0,) * 15
+    if pilot.temp_pp_flags is None:
+        pilot.temp_pp_flags = (0,) * 15
     if pilot.all_pp_used is None:
         pilot.all_pp_used = False
     return info
@@ -179,6 +192,8 @@ PILOT_BATTLE_PP_USED_INDICES = (0, 1, 2, 3, 4, 6, 9, 12, 14)
 PILOT_TURN_PP_USED_INDICES = (5, 8, 13)
 # Pilot.movePPUsed clears the movement-only temporary action PP slot (ARMv7 0xbc44).
 PILOT_MOVE_PP_USED_INDICES = (10,)
+# Pilot.repairPPUsed clears the one-element native PP slot vector (index 6).
+PILOT_REPAIR_PP_USED_INDICES = (6,)
 
 
 def clear_pilot_pp_flags(
@@ -229,6 +244,15 @@ def pilot_move_pp_used(pilot: PilotState) -> tuple[int, ...]:
     0x905ac, whose only slot is PP index 10. PP levels remain unchanged.
     """
     return clear_pilot_pp_flags(pilot, PILOT_MOVE_PP_USED_INDICES)
+
+def pilot_repair_pp_used(pilot: PilotState) -> tuple[int, ...]:
+    """Mirror Pilot.repairPPUsed (ARMv7 0xbc61).
+
+    The native one-element index vector at 0x905a8 contains PP slot 6.
+    Only ppFlag[6] is cleared; ppLevel[6] is unchanged.
+    """
+    return clear_pilot_pp_flags(pilot, PILOT_REPAIR_PP_USED_INDICES)
+
 
 
 def pilot_turn_pp_used(pilot: PilotState) -> tuple[int, ...]:
@@ -628,6 +652,111 @@ def pilot_can_use_pp(state, pilot_name: str, ability_index: int) -> bool:
     if levels[ability_index] <= 0:
         return False
     return not pilot_pp_disabled(state, pilot_name, ability_index)
+
+
+def _validate_temp_pp_flags(pilot: PilotState) -> tuple[int, ...]:
+    flags = pilot.temp_pp_flags
+    if flags is None or len(flags) != 15:
+        raise ValueError(
+            f"Pilot {pilot.name!r} needs a decoded 15-entry temporary PP flag array"
+        )
+    for index, value in enumerate(flags):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or not 0 <= value <= 255
+        ):
+            raise ValueError(
+                f"Pilot {pilot.name!r} temp_pp_flags[{index}] must be an unsigned byte"
+            )
+    return tuple(flags)
+
+
+def pilot_temp_act_pp(state, pilot_name: str, ability_index: int) -> bool:
+    """Mirror Pilot.tempActPP: (ARMv7 IMP 0xcd11 / Thumb 0xcd10).
+
+    This is the temporary activation used by GameStage.unit:mayUsePP:...
+    while it compares a projected Map.battleExpectation:. It is deliberately
+    distinct from activate_pilot_pp: no Will is charged and no scene effect is
+    requested. Native PP7 and PP11 are special cases and are rejected here.
+    For other indices, a successful canUsePP: check sets both ppFlag[index]
+    and tempPPFlag[index]. The paired cancel method must restore them.
+    """
+    from tools.runtime_state import RuntimeState
+
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    if (
+        isinstance(ability_index, bool)
+        or not isinstance(ability_index, int)
+        or not 0 <= ability_index < 15
+    ):
+        raise ValueError("temporary PP ability index must be in 0..14")
+    pilot = state.pilots.get(pilot_name)
+    if pilot is None:
+        raise ValueError(f"Pilot {pilot_name!r} is not loaded")
+    levels, flags = _validate_pp_slot_arrays(pilot)
+    temp_flags = _validate_temp_pp_flags(pilot)
+
+    # Native code explicitly logs and skips these two special PP indices.
+    if ability_index in (7, 11):
+        state.scene_events.append({
+            "type": "pilot_temp_pp_rejected",
+            "method": "Pilot.tempActPP:",
+            "pilot": pilot_name,
+            "ability_index": ability_index,
+            "reason": "special PP branch cannot be temporarily activated",
+        })
+        return False
+
+    if not pilot_can_use_pp(state, pilot_name, ability_index):
+        return False
+
+    next_flags = list(flags)
+    next_temp_flags = list(temp_flags)
+    next_flags[ability_index] = 1
+    next_temp_flags[ability_index] = 1
+    pilot.pp_flags = tuple(next_flags)
+    pilot.temp_pp_flags = tuple(next_temp_flags)
+    state.scene_events.append({
+        "type": "pilot_temp_pp_activated",
+        "method": "Pilot.tempActPP:",
+        "pilot": pilot_name,
+        "ability_index": ability_index,
+        "pp_level": levels[ability_index],
+        "will_unchanged": pilot.will_power,
+    })
+    return True
+
+
+def pilot_cancel_temp_act_pp(pilot: PilotState, ability_index: int) -> bool:
+    """Mirror Pilot.cancelTempActPP: (ARMv7 IMP 0xb7c1 / Thumb 0xb7c0).
+
+    Only a set tempPPFlag[index] causes cancellation. Native code clears the
+    corresponding ppFlag and tempPPFlag bytes together; PP levels and Will
+    remain unchanged. This restores the state after a temporary expectation
+    probe, not after a real activatePP: call.
+    """
+    if not isinstance(pilot, PilotState):
+        raise ValueError("pilot must be a PilotState")
+    if (
+        isinstance(ability_index, bool)
+        or not isinstance(ability_index, int)
+        or not 0 <= ability_index < 15
+    ):
+        raise ValueError("temporary PP ability index must be in 0..14")
+    _levels, flags = _validate_pp_slot_arrays(pilot)
+    temp_flags = _validate_temp_pp_flags(pilot)
+    if temp_flags[ability_index] == 0:
+        return False
+
+    next_flags = list(flags)
+    next_temp_flags = list(temp_flags)
+    next_flags[ability_index] = 0
+    next_temp_flags[ability_index] = 0
+    pilot.pp_flags = tuple(next_flags)
+    pilot.temp_pp_flags = tuple(next_temp_flags)
+    return True
 
 
 def activate_pilot_pp(state, pilot_name: str, ability_index: int) -> PilotPPActivationReport:

@@ -24,6 +24,19 @@ class Region:
     height: int
 
 
+@dataclass(frozen=True)
+class AttackAreaState:
+    """Headless value-object copied from the selected MapEffectView AttackArea."""
+
+    attacker_unit_name: str
+    weapon_index: int
+    area_weapon_id: int
+    area_class_name: str
+    attack_position: Position
+    aim_point: Position
+    reach: int
+
+
 @dataclass
 class PilotAbility:
     offense_power: int | None = None
@@ -46,6 +59,9 @@ class PilotState:
     # Native activePPLevel:index = signed ppLevel[index] * ppFlag[index].
     pp_levels: tuple[int, ...] | None = field(default_factory=lambda: (0,) * 15)
     pp_flags: tuple[int, ...] | None = field(default_factory=lambda: (0,) * 15)
+    # Native Pilot.tempPPFlag is a separate 15-byte array. Temporary AI
+    # expectation checks set both this byte and ppFlag, then cancel them.
+    temp_pp_flags: tuple[int, ...] | None = field(default_factory=lambda: (0,) * 15)
     level: int | None = None
     experience: int | None = None
     will_power: int | None = None
@@ -222,16 +238,13 @@ class GameStageState:
     # for consumables while preserving equipment uniqueness in the runtime helper.
     temp_item_bag: list[str] = field(default_factory=list)
     active_unit: str | None = None
-    # Native GameStage.focusCell CGPoint copied to +[Unit setArchThunderAimPoint:]
-    # at the start of GameStage.archThunderAttack.
-    focus_cell: Position | None = None
     # Native GameStage float ivars; updated by findNextActiveUnit.
     time_tick: float | None = 0.0
     stage_time: float | None = 0.0
     active_weapon: int | None = None
     opponent_unit: str | None = None
     opponent_weapon: int | None = None
-    attack_area: Region | None = None
+    attack_area: AttackAreaState | Region | None = None
     # Native GameStage.areaAttackResults: Unit + copied 0x30-byte AttackResult.
     area_attack_results: list[AreaAttackResultRecord] = field(default_factory=list)
     # One-shot evidence for GameStage.areaAttack -> Unit.usedWeapon:.
@@ -254,6 +267,19 @@ class GameStageState:
     battle: BattleState | None = None
 
 
+@dataclass(frozen=True)
+class ArchThunderAimState:
+    """UI-owned Arch Thunder overlay state backed by MapEffectView layers."""
+
+    attacker_unit_name: str
+    weapon_index: int
+    attack_position: Position
+    focus_cell: Position
+    aim_range: int
+    attack_range: int
+    aim_cell_valid: bool
+
+
 @dataclass
 class RuntimeState:
     # Native +[Unit archThunderAimPoint] class-global CGPoint at 0x91360.
@@ -264,6 +290,15 @@ class RuntimeState:
     pilots: dict[str, PilotState] = field(default_factory=dict)
     flags: set[str] = field(default_factory=set)
     scene_events: list[dict[str, object]] = field(default_factory=list)
+    # FieldMapScreen.focusCell is the UI-owned CGPoint read by
+    # GameStage.fieldScreen.focusCell when archThunderAttack begins.
+    field_screen_focus_cell: Position | None = None
+    # Computed MapUiController.focusCell view of FieldMapScreen.focusCell.
+    map_controller_focus_cell: Position | None = None
+    # UI-owned Arch Thunder attack overlay; distinct from MassAttackArea.
+    map_effect_arch_thunder_aim: ArchThunderAimState | None = None
+    # MapEffectView.massAttackArea is UI-owned and distinct from GameStage.attackArea.
+    map_effect_mass_attack_area: AttackAreaState | None = None
 
     def unit(self, name: str) -> UnitState:
         """Return/create a named unit record without imposing game defaults."""

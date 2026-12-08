@@ -82,9 +82,14 @@ def _apply_move_pattern(
         return
 
     if name == "specificunit":
-        if len(parts) != 2:
+        # Scenario Unit names can contain spaces (for example, the original
+        # Stage01 target "Huben Draknir"). The native attribute consumes the
+        # entire remainder after the pattern token as one Unit name; splitting
+        # on every whitespace incorrectly treats that valid name as two args.
+        target_name_parts = raw_value.strip().split(maxsplit=1)
+        if len(target_name_parts) != 2 or not target_name_parts[1].strip():
             raise ValueError("movepattern specificunit expects one unit name")
-        target_name = parts[1]
+        target_name = target_name_parts[1].strip()
         if target_name not in state.units:
             raise ValueError(
                 f"movepattern specificunit references unloaded unit {target_name!r}"

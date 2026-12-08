@@ -540,6 +540,70 @@ class PlayATurnPreparationTests(unittest.TestCase):
         self.assertFalse(report.player_controlled)
         self.assertIsNone(report.auto_play_mode)
 
+    def test_next_active_turn_consumes_completed_user_touch_phase(self):
+        from tools.turn_progression import (
+            mark_turn_results_shown,
+            prepare_active_unit_turn,
+            prepare_waiting_user_touch,
+            signal_user_touch,
+        )
+
+        state, unit, _pilot, _ = self._state(
+            player_controlled=False, is_resuming=False
+        )
+        state.stage.user_touch_wait_prepared = True
+        state.stage.turn_results_shown = True
+        state.stage.turn_presentation_completed = True
+        state.stage.user_touch_condition_signaled = True
+        state.stage.did_move = True
+        state.stage.turn_finished_condition_signaled = True
+
+        report = prepare_active_unit_turn(state)
+
+        self.assertEqual(report.dispatch_selector, "runNonPlayerTurn")
+        self.assertFalse(state.stage.did_move)
+        self.assertFalse(state.stage.did_attack)
+        self.assertFalse(state.stage.did_repair)
+        self.assertFalse(state.stage.turn_finished_condition_signaled)
+        self.assertFalse(state.stage.user_touch_condition_signaled)
+        self.assertFalse(state.stage.user_touch_wait_prepared)
+        self.assertFalse(state.stage.turn_results_shown)
+        self.assertFalse(state.stage.turn_presentation_completed)
+
+        # The next finishTurn starts a new condition/panel lifecycle.
+        state.stage.turn_finished_condition_signaled = True
+        prepare_waiting_user_touch(state)
+        mark_turn_results_shown(state)
+        signal_user_touch(state)
+        self.assertTrue(state.stage.user_touch_condition_signaled)
+        self.assertTrue(state.stage.turn_results_shown)
+
+    def test_next_active_turn_cannot_overtake_pending_user_touch_presentation(self):
+        from tools.turn_progression import prepare_active_unit_turn
+
+        state, _unit, _pilot, _ = self._state(
+            player_controlled=False, is_resuming=False
+        )
+        state.stage.user_touch_wait_prepared = True
+        state.stage.turn_results_shown = True
+        state.stage.turn_presentation_completed = False
+
+        before = (
+            state.units["Scout-1"].current_energy,
+            state.stage.did_move,
+            state.stage.turn_finished_condition_signaled,
+        )
+        with self.assertRaisesRegex(ValueError, "presentation must complete"):
+            prepare_active_unit_turn(state)
+        self.assertEqual(
+            (
+                state.units["Scout-1"].current_energy,
+                state.stage.did_move,
+                state.stage.turn_finished_condition_signaled,
+            ),
+            before,
+        )
+
     def test_resuming_skips_pilot_turn_pp_cleanup_but_keeps_other_turn_start_steps(self):
         from tools.turn_progression import prepare_active_unit_turn
 

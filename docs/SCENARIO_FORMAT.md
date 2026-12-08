@@ -1,6 +1,6 @@
 # Scenario format — first structural specification
 
-This document records only syntax observed in the 57 decoded scenario files from the supplied archive. It is not a complete specification of runtime behavior. The parser intentionally preserves unknown commands and all dialogue text instead of guessing at their meaning.
+This document records only syntax observed in the 57 decoded scenario files from the supplied archive. It is not a complete specification of runtime behavior. The parser intentionally preserves unknown commands and all dialogue text instead of guessing at their meaning. The full frequency/reference-shape census for all 53 observed directive spellings (5,821 active lines) is in [DIRECTIVE_REFERENCE_CENSUS.md](DIRECTIVE_REFERENCE_CENSUS.md).
 
 ## File structure
 
@@ -73,18 +73,52 @@ The if family is structurally nested:
 
 Across the 57 files, 258 if and 258 endif directives were found, along with 30 elseif and 68 else directives. The parser verifies nesting and reports orphaned, duplicate, or misplaced branch directives. It does not evaluate predicates.
 
-#when directives include event predicates and a go N target. There are 317 active when directives. A structural cross-reference scan finds a target 2 with no matching active numeric section in Stage43 and Stage46; this is recorded as a data observation, not automatically treated as an error because the original runtime's fallback behavior is not known.
+#when directives include event predicates and a go N target. There are 317 active directives across 57 decoded scenario files. The seven predicates actually used with native spellings are `provokedwith`, `isdestroyed`, `killing`, `timeelapsed`, `foughtwith`, `attacked`, and `moved`; two one-off spellings (`foughtwithdb` in Stage09 and `isdestoryed` in Stage61) have no matching token or collector in the original executable and are retained as unsupported rather than aliased. The six wildcard Unit values in active expressions are `any-enemy`, `any-ally`, `any-allies`, `any-Sniper`, `all-enemies`, and `all-allies`; matching semantics are documented in `SCRIPT_SEMANTICS.md`. A structural cross-reference scan finds a target 2 with no matching active numeric section in Stage43 and Stage46; this is recorded as a data observation, not automatically treated as an error because the original runtime's fallback behavior is not known.
 
-## Dialogue lines
+## Typed reference and header values
 
-Dialogue is not itself a # directive. Lines may begin with a speaker/emotion identifier and can contain additional display metadata such as position or side references before the dialogue separator. For example, $side(...) occurs in dialogue lines in addition to command-level references. These lines are preserved verbatim as TextLine nodes; their speaker syntax, interpolation references, and rendering behavior are not yet parsed.
+The outer lexer recognizes reference names; the inner argument type is command-specific. The following forms are supported by the corpus and the native handlers already traced:
 
-#endchat appears as an active directive. Its exact runtime relationship to dialogue grouping and message-box behavior still needs to be established from the original executable.
+| Form | Typed shape / evidence |
+|---|---|
+| `$pos(x y)` | Two integer coordinates. Used by movement, blue-wing, visual, set-position, and other position-taking directives. |
+| `$region(x y width height)` | Four integer values. Used by `#messagebox` geometry and the `#when moved` region form. |
+| `$time(n)` | Integer-like time operand. The corpus uses values such as 100, 150, 300, 350, 500, 600, 800, 1,000, and 1,500 in different directives. Do not assume one universal time unit or convert it to milliseconds without the consuming method's evidence. |
+| `$weapon(n)` | Integer weapon-slot operand; in `#attack` the command reads it after attacker and opponent. |
+| `$hit(n)` | Integer damage argument passed to the selector's `damage:` parameter. It is not a Boolean hit flag. The 10 `#attack` instances use -1, 0, 1, 10, 3,800, or 7,500. |
+| `$attr(name=value)` | Attribute name plus a raw value string. Its type is determined by the attribute, not by the reference token itself. |
+| `$unit(name)`, `$pilot(name)`, `$item(name)`, `$flag(name)` | Named references. Wildcard Unit nouns are special only in the relevant native event matcher; they are not rewritten as ordinary names. |
+
+Corpus validation found 1,538 `$pos`, 35 `$region`, 73 `$time`, 10 `$weapon`, and 10 `$hit` references in active directives. All **1,666** instances have the expected arity and base-10 integer tokens. All 2,066 `$attr` references contain a nonempty attribute name followed by `=`; the value remains raw and may contain spaces or additional equals signs. The reusable typed decoder in `tools/reference_values.py` emits coordinate-pair, rectangle, or scalar-integer values for the five primitive forms, splits `$attr` only at the first equals sign, and preserves named/unknown references without coercion.
+
+Header values are plain payload strings, not `$...` references. Across the 53 stage headers, `#stage:` carries a human-readable title, `#mapimage:` and `#mapfield:` carry the Stage/map identifier, and `#bgm:` carries a two-digit symbolic ID (the seven observed values are 02, 05, 06, 07, 08, 09, and 10). `#win:` and `#lose:` are natural-language condition descriptions. They are preserved as strings; the text alone is not a complete executable win/lose predicate specification.
+
+Other observed raw payload forms include `#playsound NAME` and `#prompt PILOT-NAME`, while `#visual` takes an asset-name atom followed by two `$pos(...)` references and one `$time(...)` reference. The six distinct `#playsound` names and all direct NIB image resource names are inventoried in [ASSET_REFERENCE_INDEX.md](ASSET_REFERENCE_INDEX.md). Missing media bytes are not guessed from symbolic names.
+
+## Dialogue and selection-option line formats
+
+Dialogue is not itself a # directive. A complete scan of all 57 decoded scenario files found **5,155 non-directive text lines**:
+
+| Line kind | Count | Observed shape |
+|---|---:|---|
+| Speaker/dialogue line | 5,135 | `<speaker-expression>[, <display-name>][ @ <anchor>]:<body>` |
+| Selection option | 20 | `- <opaque-choice-id>:<body>` |
+| Unclassified | 0 | All corpus lines contain the top-level separator |
+
+The first prefix token is retained as an opaque speaker/portrait expression rather than normalized into a guessed character/pose schema. Every observed speaker expression contains a hyphen-separated suffix; 64 distinct expressions use a trailing space-plus-`?` marker, occurring on 161 dialogue lines. The optional comma field occurs on 449 lines and is preserved as the display-name string. An `@` anchor occurs on 2,247 lines: 2,132 textual names, 88 `$pos(x y)` references, and 27 `$side(...)` references.
+
+The reference scan found 89 `$pos` and 29 `$side` references anywhere in speaker prefixes. One `$pos` and two `$side` references occur without an `@` anchor, so they remain in the raw prefix and are not forced into the anchor slot. Four dialogue bodies contain literal dollar signs, but none matches the `$name(...)` reference form; three of those four bodies also contain percent characters. Their interpolation/format semantics have not been established and are not substituted by the parser.
+
+All 5,135 speaker bodies begin with one literal space after the colon in the recovered corpus. The 20 choice-option lines are distributed across prompt-bearing sections and use opaque keys (for example, `s5_mountains`); the key is not treated as display text. A trailing `?` in a speaker expression and whitespace around the prefix are preserved exactly.
+
+The tested lossless prefix helper is `tools/dialogue_format.py`. It returns the original line, raw prefix, raw body, line kind, optional raw speaker expression/display name/anchor or choice identifier, and reference-name hints. It deliberately does not resolve a portrait, speaker identity, anchor target, or body interpolation. The existing `TextLine` AST continues to retain the original line verbatim.
+
+`#endchat` is an active directive. Its relationship to dialogue grouping and message-box behavior is a runtime question, separate from the text-line grammar.
 
 ## Parser scope and limitations
 
 tools/scenario_parser.py provides a structural AST containing sections, generic directive nodes, dialogue/text nodes, and commented-out lines. Directive payloads are lexed without assigning command-specific semantics. It checks section boundaries and conditional nesting while preserving unknown directives.
 
-tools/parse_scenarios.py reports counts and structural diagnostics without printing dialogue or command payloads. Its --strict mode fails on structural diagnostics. Event target cross-reference observations are reported separately because the runtime semantics of missing event sections are not yet known.
+tools/parse_scenarios.py reports counts and structural diagnostics without printing dialogue or command payloads. Its --strict mode fails on structural diagnostics. Event target cross-reference observations are reported separately because the runtime semantics of missing event sections are not yet known. The separate dialogue helper classifies speaker and choice prefixes losslessly; it does not replace the original TextLine representation or resolve body interpolation.
 
-This is the foundation for the next steps: formalize directive-specific arguments, parse dialogue metadata/interpolation, and implement a deterministic interpreter against recorded behavior from the reference executable.
+Remaining parser work is limited to directive/runtime semantics that cannot yet be established from the corpus and binary, not the structural representation of dialogue prefixes or the NIB resource-name mapping.

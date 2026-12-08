@@ -22,13 +22,13 @@ The decoded scenario files are kept outside this repository. The archive's decod
 
 ### `.fd` field maps
 
-The inspected `.fd` files are whitespace-separated grids of two-character tile identifiers. They can be validated without access to the artwork. All 55 inspected maps were rectangular; the dimensions vary by map. The validator in `tools/validate_maps.py` checks rectangularity and token shape but does not assign visual or gameplay meaning to tile identifiers.
+The 55 original `.fd` files are whitespace-separated rectangular grids of two-character ASCII alphanumeric field codes: 58,850 cells and 33 distinct codes. `tools/validate_maps.py` validates shape/token constraints, and `tools/field_info.py` maps those codes to the native 37-entry `fieldType` table with distinct Walk/Hover/Fly movement-cost columns. The exact dimensions and complete mapping are specified in [FIELD_MAP_FORMAT.md](FIELD_MAP_FORMAT.md). Visual tile artwork and any remaining collision/rendering semantics are separate from this data format.
 
 ### `.isn` scenario scripts
 
 The encrypted `.isn` files contain readable scenario source after applying the game's decryption routine. The scripts use headers and a command-oriented language with references such as `$unit(...)`, `$pilot(...)`, `$pos(...)`, `$region(...)`, `$time(...)`, and `$attr(...)`.
 
-The initial scan found 53 distinct directive names in the decoded scenario set. Examples include `set`, `appear`, `mount`, `when`, `if`, `endif`, `join`, `ignite`, `move`, `attack`, `transition`, `win`, and `lose`. This is a lexical inventory, not yet a formal grammar: command arity, argument types, event timing, and edge cases remain to be documented.
+The scan found 53 distinct directive spellings in the decoded scenario set. Command arities, observed value forms, typed references, the supported `#set` attribute domain, and implemented `#if` qualifiers are now documented in [SCENARIO_FORMAT.md](SCENARIO_FORMAT.md) and [SCRIPT_SEMANTICS.md](SCRIPT_SEMANTICS.md). These specifications are corpus- and evidence-bounded: unresolved runtime timing, the Stage38 `equipable=false` consumer, unknown directives and unsupported values remain explicit rather than being inferred from names.
 
 #### Reproducible decryption
 
@@ -52,7 +52,11 @@ The decryption utility does not emit scenario text to stdout. The decoded story 
 
 ### `.nib` interface archives
 
-The 42 NIB files expose archived UIKit objects, labels, image views, buttons, view controllers, and outlet names. They also reference external art assets. This can guide screen reconstruction, but does not replace the missing image files or the Objective-C controller implementations.
+The 42 NIB files expose archived UIKit objects, labels, image views, buttons, view controllers, outlet names, and external image placeholders. All 42 archives were parsed using the version-1.9 NIBArchive binary layout; the object-level resource graph contains 240 image placeholders, 173 distinct filenames and 361 consumer edges. See [NIB_ARCHIVE_FORMAT.md](NIB_ARCHIVE_FORMAT.md), [ASSET_REFERENCE_INDEX.md](ASSET_REFERENCE_INDEX.md), and [NIB_RESOURCE_INDEX.csv](NIB_RESOURCE_INDEX.csv). This guides screen reconstruction but does not replace the missing image payloads or Objective-C controller implementations.
+
+### Music and named sound resources
+
+Although the supplied archive has no music or sound payload bytes, the original Mach-O does establish the bundle lookup formats. Scenario BGM names are loaded as `Music_<id>.m4a` through `NSBundle.mainBundle pathForResource:ofType:`; named `#playsound` events load `<name>.wav` through the corresponding `SoundManager.soundDataNamed:` path. The current scenario corpus has seven BGM identifiers and six named SFX resources. The internal M4A codec and WAV sample encoding remain unknown without the payloads. The exact call chains and Objective-C string constants are documented in [MEDIA_RESOURCE_FORMAT.md](MEDIA_RESOURCE_FORMAT.md).
 
 ### Original executable
 
@@ -77,7 +81,7 @@ It also contains references to Apple frameworks, including UIKit, CoreGraphics, 
 | UI layout | Partial | Rebuild screens from NIB structure; obtain or recreate art |
 | Battle and unit rules | Unknown-to-partial | Recover state transitions, formulas, AI behavior, and event ordering from binary behavior |
 | Graphics | Blocked for visual fidelity | Obtain the missing image payloads or recreate licensed/authorized replacements |
-| Audio | Blocked for audio fidelity | Obtain the missing audio payloads and understand sound/music timing |
+| Audio | Lookup formats verified; media fidelity still blocked | Obtain original audio payloads, verify internal codecs/sample properties, and reproduce timing/loop behavior; exact `.m4a` BGM and `.wav` named-SFX lookup is documented |
 | Platform support | Feasible after core exists | Implement portable rendering/input/audio/platform adapters |
 
 ## Recommended technical direction

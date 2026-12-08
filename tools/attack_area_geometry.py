@@ -10,7 +10,7 @@ import math
 import struct
 from dataclasses import dataclass
 
-from tools.runtime_state import Position
+from tools.runtime_state import AttackAreaState, Position, RuntimeState
 
 
 @dataclass(frozen=True)
@@ -561,4 +561,84 @@ def select_ai_area_attack_targets(
         aim_point=aim,
         reach=reach,
         targets=tuple(targets),
+    )
+
+
+
+@dataclass(frozen=True)
+class NativePlayerAreaTargetSelection:
+    """Ordered live targets covered by the player's selected AttackArea object."""
+
+    attacker_unit_name: str
+    weapon_index: int
+    area_weapon_id: int
+    area_class_name: str
+    attack_position: Position
+    aim_point: Position
+    reach: int
+    target_unit_names: tuple[str, ...]
+
+
+def select_player_area_attack_targets(
+    state: RuntimeState,
+    attack_area: AttackAreaState,
+) -> NativePlayerAreaTargetSelection:
+    """Mirror genericAreaAttackByUnit's liveUnits scan using the player's AttackArea.
+
+    Unlike aimAreaAttackByAI:target:nil, this consumes the already-selected
+    MapEffectView.massAttackArea.attackArea value. There is no gain scoring,
+    candidate scan, enemy-count threshold or liveUnits.count > 3 guard.
+    """
+    if not isinstance(state, RuntimeState):
+        raise ValueError("state must be a RuntimeState")
+    if not isinstance(attack_area, AttackAreaState):
+        raise ValueError("player generic area attack requires a selected AttackAreaState")
+    if not isinstance(attack_area.attacker_unit_name, str) or not attack_area.attacker_unit_name:
+        raise ValueError("selected AttackArea attacker must be a non-empty Unit name")
+    attacker_name = attack_area.attacker_unit_name
+    if state.stage.active_unit != attacker_name:
+        raise ValueError("selected AttackArea attacker is not GameStage.activeUnit")
+    attacker = state.units.get(attacker_name)
+    if attacker is None or attacker.cell_position is None:
+        raise ValueError("selected AttackArea attacker or cellPosition is unresolved")
+    origin = _position(attack_area.attack_position, "selected AttackArea attack_position")
+    aim = _position(attack_area.aim_point, "selected AttackArea aim_point")
+    reach = _int32(attack_area.reach, "selected AttackArea reach")
+    if reach < 0:
+        raise ValueError("selected AttackArea reach must be non-negative")
+    weapon_index = _int32(attack_area.weapon_index, "selected AttackArea weapon_index")
+    area_id = _int32(attack_area.area_weapon_id, "selected AttackArea area_weapon_id")
+    shape = resolve_mass_attack_area_shape(area_id)
+    if area_id == 0:
+        raise ValueError("Arch Thunder uses the separate focus-cell path, not MassAttackArea")
+    if not 1 <= area_id <= 6:
+        raise ValueError(f"player selected generic area attack does not support areaWeaponId {area_id}")
+    if shape.class_name != attack_area.area_class_name:
+        raise ValueError("selected AttackArea class does not match native areaWeaponId")
+    if origin != attacker.cell_position:
+        raise ValueError("selected AttackArea origin is stale for the active Unit")
+
+    live_units = tuple(state.stage.live_units)
+    if attacker_name not in live_units:
+        raise ValueError("active Unit is missing from GameStage.liveUnits")
+    targets: list[str] = []
+    for unit_name in live_units:
+        if unit_name == attacker_name:
+            continue
+        unit = state.units.get(unit_name)
+        if unit is None or unit.cell_position is None:
+            raise ValueError(f"live Unit {unit_name!r} has unresolved cellPosition")
+        cell = _position(unit.cell_position, f"{unit_name}.cellPosition")
+        if can_attack_cell(area_id, origin, aim, reach, cell):
+            targets.append(unit_name)
+
+    return NativePlayerAreaTargetSelection(
+        attacker_unit_name=attacker_name,
+        weapon_index=weapon_index,
+        area_weapon_id=area_id,
+        area_class_name=shape.class_name,
+        attack_position=origin,
+        aim_point=aim,
+        reach=reach,
+        target_unit_names=tuple(targets),
     )

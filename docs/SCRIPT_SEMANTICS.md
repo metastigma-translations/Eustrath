@@ -28,7 +28,7 @@ The executable retains a `ScriptInterpreter` class with dedicated methods such a
 | `#earn` | `earnCommand` | one or more `$item(...)` references | `GameStage.addItem:`, `GameStage.addItems:` |
 | `#resurrect` | `resurrectCommand` | one `$unit(...)` | `GameStage.resurrectUnit:` |
 | `#when` | `whenStatement` | event expression followed by `, go N` | `GameStage` event-collection methods |
-| `#if` | `ifStatement` | reference-based predicate expression | `Unit.isAttribute:value:withInterpreter:` is present; full truth semantics remain open |
+| `#if` | `ifStatement` | reference-based predicate expression, optional `$attr(name=value)` qualifier | `GameStage.unitIsLive:`, `GameStage.pilotIsAlly:`, `GameStage.hasFlag:`, and verified Unit/Pilot attribute predicates |
 
 The argument order in the scenario payload is preserved exactly. The Objective-C selectors are recorded as runtime evidence, not used to silently reorder arguments in the parser.
 
@@ -74,40 +74,67 @@ The positive-damage adjuster and the `damage:` argument branch table are now exe
 | `messagebox` | 33 | region |
 | `fieldexplode` | 1 | position |
 
-The `#set` parser splits `$attr(name=value)` into an attribute name and raw value, but deliberately does not convert values into integers, enums, booleans, or movement-pattern structs. For example, `movepattern=specificregion 6 25 2 2` is preserved as one raw value. This matters because the same attribute mechanism accepts scalar and compound values.
+The command lexer preserves the original `$attr(name=value)` token and its raw value. The semantic layer splits the name from the raw value, then applies only attributes whose native setter branch is verified. Full-corpus inventory: **1,461 `#set` directives** (1,445 target `$unit`, 16 target `$pilot`), containing 21 distinct attribute names. The native Unit setter path and `tools/unit_attributes.py` implement 20; `equipable` remains an opaque unsupported marker.
 
-### Observed `#set` attribute vocabulary
+### Verified native Unit attribute value types
 
-The inventory below is derived from all 57 decoded files. Counts are occurrences, not proof of the engine's full accepted value domain. Unknown values must remain legal in the parser until the original setter's implementation is understood.
+| Attribute(s) | Corpus occurrences | Value type / accepted form | Recovered effect |
+|---|---:|---|---|
+| `ablevel` | 887 | Integer | Set mounted Pilot level and clear its current experience. |
+| `movepattern` | 462 | Compound mode string; see below | Select AI movement mode and optional target/time data. |
+| `maxhp` | 189 | Integer delta | Add to the Unit HP upgrade field (clamped nonnegative) and recalculate current max-derived HP. |
+| `wpower` | 110 | Integer delta | Add to the Unit attack-power adjustment (clamped nonnegative). |
+| `armor` | 70 | Integer delta | Add to armor upgrade (clamped nonnegative). |
+| `will` | 65 | Integer delta | Adjust mounted Pilot Will using native bounds and special-Pilot exceptions. |
+| `barrier` | 49 | Integer delta | Add to barrier upgrade (clamped nonnegative). |
+| `power` | 49 | Integer delta | Add to power upgrade (clamped nonnegative). |
+| `side` | 42 | Enum: `ally`, `enemy` | Set mounted Pilot faction; setter maps ally to 0 and enemy to 1. |
+| `attacktype` | 31 | Enum: `meek`, `coward`, `reasonable`, `fearless` | Map to native attack-type values 0–3. The corpus uses meek, reasonable and fearless; coward is accepted by the setter but not observed in these 57 files. |
+| `bossunit` | 29 | Unit identifier | Set boss Unit relationship and derive the inherited boss movement type. |
+| `minhp` | 17 | Integer | Set the Unit's minimum-HP field. |
+| `attackpreference` | 13 | Enum: `passive`, `restricted`, `allout` | Map to native values 0, 1, 2. |
+| `control` | 11 | Enum: `ai`, `user` | Set mounted Pilot player-control state (AI=false, user=true). |
+| `mobility` | 6 | Integer delta | Add to mobility upgrade (clamped nonnegative). |
+| `abwill` | 4 | Integer | Directly set mounted Pilot Will; unlike `will`, this is not a delta operation. |
+| `maxen` | 1 | Integer delta | Add to EN upgrade (clamped nonnegative) and recalculate current maximum-derived EN. |
+| `actcount` | 1 | Integer | Directly set the Unit's action gauge. |
+| `hp` | 1 | Integer | Directly assign current HP; this setter does not clamp the supplied value. |
+| `repairmodule` | 1 | Integer | Directly set the repair-module field. |
+| `equipable` | 2 | Only `false` observed | No verified native Unit attribute branch; retained raw and reported unsupported. |
 
-| Attribute | Occurrences | Values / observed form |
+The five simple movement-pattern modes and their raw compound forms are:
+
+| Mode name | Native mode value | Form |
 |---|---:|---|
-| `ablevel` | 887 | integer-like values, 1–95 in the observed files |
-| `movepattern` | 462 | `nomovement`, `nearenemy`, `mincostenemy`, `stayuntil N`, `specificunit NAME`, `specificregion x y w h` |
-| `maxhp` | 189 | integer-like; includes negative values |
-| `wpower` | 110 | integer-like |
-| `armor` | 70 | integer-like |
-| `will` | 65 | integer-like; includes negative values |
-| `barrier` | 49 | integer-like |
-| `power` | 49 | integer-like |
-| `side` | 42 | `ally` or `enemy` |
-| `attacktype` | 31 | `fearless`, `meek`, `reasonable` |
-| `bossunit` | 29 | another unit's identifier |
-| `hpisbelow` | 18 | integer-like threshold used in predicates |
-| `minhp` | 17 | integer-like |
-| `attackpreference` | 13 | `passive`, `allout`, `restricted` |
-| `control` | 11 | `ai` or `user` |
-| `mobility` | 6 | integer-like |
-| `abwill` | 4 | integer-like |
-| `equipable` | 2 | `false` |
-| `maxen` | 1 | integer-like |
-| `actcount` | 1 | integer-like |
-| `hp` | 1 | integer-like |
-| `repairmodule` | 1 | integer-like |
+| `nearenemy` | 0 | No extra arguments |
+| `mincostenemy` | 1 | No extra arguments |
+| `specificunit` | 2 | One Unit identifier |
+| `specificpos` | 3 | Two integer coordinates `x y` |
+| `specificregion` | 4 | Four integers `x y width height` |
+| `nomovement` | 5 | No extra arguments |
+| `stayuntil N` | 5 | One integer time threshold stored separately from target mode |
 
-The `movepattern` field is not a single scalar: its payload contains a mode name and, depending on the mode, one or more additional values. The parser therefore stores every assignment as `(name, raw_value)` and does not coerce it. Likewise, `ablevel` values in the scripts range across many integers; the name alone does not establish whether the setter expects a level, a percentage, or a derived combat statistic.
+Across the 462 assignments, observed modes are: `stayuntil` 348, `nomovement` 85, `nearenemy` 12, `mincostenemy` 8, `specificunit` 7, and `specificregion` 2. No `specificpos` assignment occurs in this scenario corpus, although the native setter's mode branch is represented in the implementation. A single raw `Specificunit GeoKnight` capitalization variant is preserved by the parser and normalized only for semantic dispatch.
 
-Values such as `side=ally`, `attacktype=fearless`, and `control=ai` demonstrate that not every attribute is numeric. These literal domains are recorded as observed values, not yet as closed enums.
+The numeric values above are input types and observed counts, not a closed range constraint. In particular, negative values occur for some integer attributes. The parser must preserve the raw value even when the headless runtime has no verified branch.
+
+### Stage38 equipability marker — unresolved semantics, bounded format
+
+Exactly two `equipable=false` assignments occur in Stage38 section 1: line 44 after mounting Zeeyown, or line 47 after mounting Wiveather, according to the `sys_Stage34` branch. The string `equipable` is absent from the recovered native Unit attribute names and the selector body has no matching verified attribute path. The binary separately contains `ItemListViewController.showEquipablePane` (Thumb body `0x326cc`) and NIB resource names such as `EquipableItems_Pane.png`; that proves an equipable-items UI pane exists, but does **not** prove that these two script assignments control it. Therefore `equipable=false` remains a losslessly preserved unknown/UI-facing annotation. The exact consumer and visible effect remain open; the value is not converted into a fabricated Unit property.
+
+### Stage38 equipability marker — UI selector xref checked
+
+The two similarly named concepts must be kept separate. The original Mach-O confirms that `ItemListViewController.showEquipablePane` exists, but its actual Thumb body is a tab-selection callback, not a Unit attribute consumer:
+
+- `ItemListViewController.showEquipablePane`: IMP `0x326cd`, body `0x326cc–0x3270a`. It obtains `SoundManager.soundManager`, plays sound `0x16`, reads its `panel` ivar, and schedules `selectEquipmentsTab` on that panel using `performSelector:withObject:afterDelay:` with nil object and zero delay.
+- Objective-C class metadata identifies `ItemListViewController.panel` as type `UpgradePanel`, stored at instance offset **+132**. The associated class exposes `showEnhancingPane` (body `0x32674`), which similarly schedules `selectExpendablesTab`.
+- `UpgradePanel` independently implements `selectEquipmentsTab` at body `0x2c684` and `selectExpendablesTab` at body `0x2c640`; its ivars include separate `equipmentList`, `expendableList`, and `currentList` ItemListViewControllers.
+
+This establishes that `showEquipablePane` is the equipment-tab action in the intermission/upgrade item-list UI. It takes no Unit argument, does not inspect a Unit property, and does not receive a ScriptInterpreter or `$attr` value. The parallel `showEnhancingPane` → `selectExpendablesTab` path confirms the paired tab-switch role. The similarly named `EquipableItems_Pane.png` is an NIB resource, not evidence that the scenario attribute controls this tab.
+
+A second cross-check is negative but bounded: the original `Unit(ScriptInterpreting).setAttribute:value:withInterpreter:` implementation (Thumb body `0x7694–0x7cda`) contains the recovered native attribute-dispatch chain; neither the executable string inventory nor the recovered setter branches contain an `equipable` attribute key. The only relevant name match is the unrelated UI selector `showEquipablePane`. No direct caller/data edge from either Stage38 `equipable=false` assignment to this tab callback was found.
+
+**Conclusion:** the UI tab selector is explained, but it is **not** the missing Stage38 script consumer on current evidence. Keep both Stage38 assignments lossless and unresolved; do not model them as a Unit flag or as a request to hide/show the equipment tab. A different consumer or an original-script no-op remains possible, and neither has been proven.
 
 ## Event triggers
 
@@ -125,9 +152,32 @@ There are 317 active `#when` directives across the 57 scenarios:
 | `foughtwithdb` | 1 | unresolved spelling |
 | `isdestoryed` | 1 | unresolved spelling |
 
-The semantic parser extracts subject, predicate, optional object, and the `go N` target. It does not decide when events are flushed, whether events are queued or immediate, or whether the two rare misspellings are accepted aliases by the original runtime.
+The semantic parser extracts subject, predicate, optional object, and the `go N` target. The original executable's condition vocabulary contains nine exact spellings: `moved`, `provokedwith`, `foughtwith`, `missed`, `attacked`, `killing`, `killed`, `isdestroyed`, and `timeelapsed`. The headless metadata now maps all nine to their named native `GameStage` collectors (pair collectors for `missed` and `killed` use the already reconstructed generic pair matcher). `missed` and `killed` are present in the executable and condition-ID table, although neither occurs in the 57 decoded scenario files.
 
 Two scenario-level cross-reference observations remain unresolved: `Stage43` and `Stage46` contain an active `go 2` target without an active numeric section `2`. These are reported as data observations, not strict parser errors, and are not rewritten.
+
+### Wildcard Unit nouns
+
+A corpus scan of all 317 active `#when` expressions found six wildcard Unit spellings:
+
+| Wildcard | Occurrences | Native matching path |
+|---|---:|---|
+| `any-enemy` | 51 | `Unit.isEnemyUnit:` via mounted Pilot faction; an unpiloted Unit follows native nil-Pilot enemy behavior |
+| `any-ally` | 94 | `Unit.isEnemyUnit:` / inverse ally classification |
+| `any-allies` | 1 | Same ally classification as singular `any-ally` |
+| `any-Sniper` | 2 | `Unit.isSameModel:` with case-sensitive model-name comparison |
+| `all-enemies` | 44 | Special all-destroyed collector checks remaining live enemy Units; never a per-Unit match |
+| `all-allies` | 5 | Special all-destroyed collector checks remaining live ally Units; never a per-Unit match |
+
+All six forms are implemented in `tools/event_dispatch.py`. `Noun.matchesUnit:` handles the `any-*` forms; `all-*` deliberately returns false for an individual Unit and is evaluated only by the all-destroyed collection path. The original scenario corpus contains no `all-*` moved subjects. Direct regressions cover the plural `any-allies` form, model matching, and the special all-destroyed branches.
+
+The other 31 distinct `$unit(...)` values in the corpus are exact Unit names, including multiword names; they are not wildcard expressions.
+
+Two active scenario lines do not match the executable vocabulary:
+- Stage09 line 123 uses `foughtwithdb`; the executable contains `foughtwith` and `collectFoughtWithSubject:object:`, but no `foughtwithdb` token or collector.
+- Stage61 line 176 uses the transposed spelling `isdestoryed`; the executable contains `isdestroyed` / `collectDestroyed`, but no `isdestoryed` token.
+
+Neither spelling is aliased to a supported predicate. The semantic descriptor is retained with no runtime handler or native condition ID, so it remains inert/unsupported in the headless runtime rather than being silently rewritten. The scenario source files are not modified.
 
 ## Conditional expressions
 
@@ -141,7 +191,14 @@ The ARMv7 `ScriptInterpreter.ifStatement` body confirms these basic checks:
 
 Comma is AND and colon is OR. The native interpreter short-circuits false AND and true OR, and a postfix `not` negates the preceding condition. These basic checks and nested branch selection are implemented in `tools/if_conditions.py` and `tools/headless_runtime.py`.
 
-The same native method also calls `Unit.isAttribute:value:withInterpreter:` for `$attr(...)` qualifiers. The data model does not yet reconstruct the effective values needed by `hpisbelow` (`hp` and computed `maxHP`), `side` (faction resolution), or `levelisabove` (native object relationship and level getter), so these conditions remain unsupported and fail closed. Wildcard nouns are also deferred until `Noun.matchesUnit:` semantics are implemented. The parser still preserves their original tokens and payloads.
+The native `Unit.isAttribute:value:withInterpreter:` paths for the three observed attribute names are reconstructed in `tools/if_conditions.py` and are evaluated only after the referenced Unit has passed the native live-Unit predicate. The 57-file corpus has four `side=ally` qualifiers, 18 `hpisbelow` qualifiers, and two `levelisabove` qualifiers:
+
+- Unit `hpisbelow=N`: strict percentage comparison `currentHP * 100 < N * maxHP`; equality is false. The 18 thresholds are 50 (12), 90 (2), 45 (2), and 60 (2).
+- Unit `levelisabove=N`: strict mounted-Pilot level comparison `Pilot.level > N`; the two observed thresholds are 60.
+- Unit `side=ally`: compare the Pilot faction using the predicate's native mapping. The predicate branch maps ally to 0, enemy to -1, and other values to 1; this differs from the `#set side` setter's enemy value of 1. The corpus uses only `side=ally`.
+- Pilot `side=ally` uses the separate `GameStage.pilotIsAlly:` roster-membership path; it is not substituted with a general faction read.
+
+A single `hpinsbelow=90` typo occurs in the corpus. No matching native predicate token/branch was identified, so it remains unsupported and is not aliased to `hpisbelow`. Unsupported attribute names fail closed. Wildcard matching for `#when` remains a separate native `Noun.matchesUnit:` path and is not reused by ordinary `#if $unit(...)` presence checks.
 
 ## Runtime state schema recovered from metadata
 
@@ -161,16 +218,18 @@ The original GameStage class retains scenario name, stage title, map-image/map-d
 
 The Python records model these fields only. They are not yet a simulation and do not invent initial HP, movement, attack, AI, or event-timing rules.
 
-## Remaining unknowns before a real interpreter
+## Remaining format and interpreter questions
 
-1. Formal grammar and types for each `$attr` value, including enum and compound movement-pattern forms.
-2. Attribute-qualified `#if` values and wildcard noun matching.
-3. Event registration timing, event queue ordering, and edge cases for missing targets.
-4. Exact effects and preconditions for each `#set` modifier and each unit/pilot lifecycle command.
-5. Whether the original interpreter accepts duplicate/reordered weapon and damage nouns; all ten decoded `#attack` instances use one `$weapon` followed by one `$hit`.
-6. Whether rare misspellings are tolerated by the original dispatcher or are unreachable legacy script lines.
+The broad data-format pass is now documented. The remaining items are specifically bounded questions; they should not be used to reopen already verified schemas:
 
-The next implementation milestone is scenario `#attack` execution through the recovered native event route, followed by actual player/AI callback dispatch. The event-area generic weapon path remains distinct from the already implemented active-turn Arch Thunder caller.
+1. **Stage38 UI marker:** the two `equipable=false` assignments are preserved and tested as an unknown annotation. The exact native consumer and whether they alter `ItemListViewController.showEquipablePane` remain unproven.
+2. **Raw directive payloads:** the 57-file corpus now has a complete directive/reference census in [DIRECTIVE_REFERENCE_CENSUS.md](DIRECTIVE_REFERENCE_CENSUS.md). For commands such as `#win`, `#lose`, `#transition`, `#flash`, and `#retreat`, the observed payload forms are catalogued, but unobserved accepted variants and every native side effect are not claimed.
+3. **Event continuation:** event registration objects and supported collectors are reconstructed, but edge cases around absent `go N` sections, duplicate targets, and all original event timing/queue interleavings are not fully established.
+4. **Legacy spellings:** `#endchaat`, `foughtwithdb`, `isdestoryed`, and `hpinsbelow` remain preserved raw/unresolved. None is silently aliased to a similarly spelled supported token.
+5. **Command reference variants:** all ten original `#attack` lines use one `$weapon` followed by one `$hit`; whether the original interpreter accepts duplicate or reordered references is unproven.
+6. **Media payloads:** 260 resource names are indexed, including dynamic/runtime-only names, but the original image/audio bytes are absent. Audio file extensions, codecs, bundle paths and the exact mapping from BGM/sound symbols to payload files remain unknown.
+
+The ordinary scripted `#attack`, generic event-area `#attack`, and active-turn area-weapon routes are implemented as separate callers. Remaining gameplay integration and rendering/audio behavior are tracked in [PROJECT_STATUS.md](PROJECT_STATUS.md) and [ROADMAP.md](ROADMAP.md); they are not missing parser tokenization or missing NIB/.fd format specifications.
 
 ## Additional native command-body evidence
 

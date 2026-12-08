@@ -1,13 +1,20 @@
+import os
 import unittest
 import tempfile
 from pathlib import Path
 
 from tools.headless_runtime import HeadlessScenarioRuntime, state_summary
+from tools.ai_move_pattern import (
+    build_native_ai_move_pattern_map,
+    select_native_ai_move_pattern_target,
+    route_native_ai_move_pattern,
+)
 from tools.runtime_state import Position, RuntimeState, AttackResult, BattleState, PilotState, UnitState
 from tools.pilot_info import resolve_pilot_info
-from tools.scenario_parser import parse_scenario
+from tools.scenario_parser import parse_file, parse_scenario
+from tools.eustrath_des import decrypt_scenario_bytes
 from tools.unit_movement_stats import calculate_max_energy, calculate_max_hp, resolve_unit_info
-from tools.validate_maps import FieldTypeGrid
+from tools.validate_maps import FieldTypeGrid, parse_field_type_grid
 
 
 class HeadlessRuntimeTests(unittest.TestCase):
@@ -104,6 +111,365 @@ class HeadlessRuntimeTests(unittest.TestCase):
             self.assertIsNotNone(pilot.ability.offense_power)
             self.assertEqual(len(pilot.pp_levels), 15)
             self.assertEqual(len(pilot.pp_flags), 15)
+
+    def test_stage01_destroyed_enemy_and_timer_events_dispatch_real_section_targets(self):
+        source = """<begin 1>
+#when $unit(any-enemy) isdestroyed, go 2
+#when $time(100) timeelapsed, go 7
+<end 1>
+<begin 2>
+#if $unit(PyroKnight), $unit(Scout-1)
+#elseif $unit(PyroKnight)
+#save $flag(stage01_destroyed_branch)
+#endif
+<end 2>
+<begin 7>
+#save $flag(stage01_time_branch)
+<end 7>
+"""
+        document = parse_scenario(source, "stage01-event-lifecycle-fixture.txt")
+        runtime = HeadlessScenarioRuntime()
+
+        # Reproduce the Stage01 start predicates: a living allied Luke,
+        # live PyroKnight and a live enemy Scout-1. The Scout is deliberately
+        # unpiloted here, which follows native Unit.isEnemyUnit:nil behavior.
+        luke_pilot = runtime.state.pilot("Luke")
+        resolve_pilot_info(luke_pilot)
+        luke_pilot.pilot_id = 1
+        luke_pilot.faction = 0
+        luke = runtime.state.unit("Huben Draknir")
+        luke.pilot_name = luke_pilot.name
+        luke_pilot.unit_name = luke.name
+
+        for unit_name in ("PyroKnight", "Scout-1", "Huben Draknir"):
+            unit = runtime.state.unit(unit_name)
+            runtime.state.stage.live_units.append(unit_name)
+        runtime.state.stage.active_unit = "Huben Draknir"
+
+        registered = runtime.execute_section(document, "1")
+        self.assertTrue(registered.completed, registered.diagnostics)
+        self.assertEqual(len(runtime.state.stage.event_set), 2)
+        self.assertEqual(luke_pilot.faction, 0)
+        self.assertFalse(runtime.state.stage.is_game_over)
+
+        runtime.killed_unit("Scout-1")
+        first_flush = runtime.flush_scene_events(document)
+        self.assertTrue(first_flush.completed, first_flush.diagnostics)
+        self.assertEqual(len(first_flush.dispatched_events), 1)
+        self.assertEqual(first_flush.dispatched_events[0]["argument"], "2")
+        self.assertEqual(len(first_flush.target_reports), 1)
+        self.assertIn("stage01_destroyed_branch", runtime.state.flags)
+        self.assertNotIn("stage01_time_branch", runtime.state.flags)
+        self.assertFalse(runtime.state.stage.is_game_over)
+        self.assertEqual(runtime.state.stage.destroyed_units, ["Scout-1"])
+        self.assertNotIn("Scout-1", runtime.state.stage.live_units)
+        self.assertIn("Huben Draknir", runtime.state.stage.live_units)
+
+        runtime.collect_timeelapsed_events(100)
+        timer_flush = runtime.flush_scene_events(document)
+        self.assertTrue(timer_flush.completed, timer_flush.diagnostics)
+        self.assertEqual(len(timer_flush.dispatched_events), 1)
+        self.assertEqual(timer_flush.dispatched_events[0]["argument"], "7")
+        self.assertEqual(len(timer_flush.target_reports), 1)
+        self.assertIn("stage01_time_branch", runtime.state.flags)
+        self.assertFalse(runtime.state.stage.is_game_over)
+
+
+    def test_find_next_active_unit_collects_and_flushes_native_timeelapsed_events(self):
+        document = parse_scenario(
+            """<begin 1>
+#when $time(5) timeelapsed, go 2
+<end 1>
+<begin 2>
+#save $flag(time_elapsed_scheduler_dispatch)
+<end 2>
+""",
+            "timeelapsed-scheduler-integration.txt",
+        )
+        runtime = HeadlessScenarioRuntime()
+        unit = runtime.state.unit("Huben Draknir")
+        resolve_unit_info(unit)
+        pilot = runtime.state.pilot("Luke")
+        resolve_pilot_info(pilot)
+        unit.pilot_name = pilot.name
+        pilot.unit_name = unit.name
+        pilot.player_controlled = True
+        pilot.faction = 0
+        pilot.pp_levels = (0,) * 15
+        pilot.pp_flags = (0,) * 15
+        pilot.temp_pp_flags = (0,) * 15
+
+        unit.current_energy = calculate_max_energy(runtime.state, unit.name)
+        unit.action_gauge = 0.0
+        unit.stay_until_time = 0.0
+
+        stage = runtime.state.stage
+        stage.active_unit = unit.name
+        stage.live_units[:] = [unit.name]
+        stage.map_units[:] = [unit.name]
+        stage.is_game_over = False
+        stage.stage_over = False
+        stage.stage_time = 0.0
+        stage.time_tick = 0.0
+        stage.stop_command = 0
+
+        registered = runtime.execute_section(document, "1")
+        self.assertTrue(registered.completed, registered.diagnostics)
+        self.assertEqual(len(stage.event_set), 1)
+        self.assertEqual(stage.scene_event_queue, [])
+
+        # The selected Unit's computed remainingTurn becomes a nonzero
+        # timeTick. Native findNextActiveUnit sends GameStage.timeElapsed
+        # before returning; the wrapper must collect and dispatch the event
+        # without requiring an external manual collect/flush call.
+        selection = runtime.find_next_active_unit()
+
+        self.assertEqual(selection.active_unit, unit.name)
+        self.assertGreater(selection.time_tick, 5.0)
+        self.assertGreater(selection.stage_time, 5.0)
+        self.assertIn("time_elapsed_scheduler_dispatch", runtime.state.flags)
+        self.assertEqual(stage.event_set, [])
+        self.assertEqual(stage.scene_event_queue, [])
+        self.assertEqual(stage.stage_time, selection.stage_time)
+
+        event_types = [event["type"] for event in runtime.state.scene_events]
+        self.assertIn("game_stage_time_elapsed_completed", event_types)
+        self.assertIn("time_elapsed_scene_events_flushed", event_types)
+        self.assertLess(
+            event_types.index("game_stage_time_elapsed_completed"),
+            event_types.index("time_elapsed_scene_events_flushed"),
+        )
+        self.assertIn("event_dispatched", event_types)
+
+        # The timer registration is removed once. A later scheduling pass
+        # cannot dispatch the same #when again.
+        stage.turn_finished_condition_signaled = True
+        second = runtime.find_next_active_unit()
+        self.assertEqual(second.active_unit, unit.name)
+        self.assertEqual(
+            sum(event.get("argument") == "2" for event in stage.event_set),
+            0,
+        )
+        self.assertEqual(runtime.state.flags, {"time_elapsed_scheduler_dispatch"})
+
+    def test_external_stage01_original_isn_and_map_drive_starting_unit_mobility(self):
+        bundle_value = os.environ.get("EUSTRATH_ORIGINAL_ARCHIVE_ROOT")
+        if not bundle_value:
+            self.skipTest(
+                "set EUSTRATH_ORIGINAL_ARCHIVE_ROOT to the extracted original Eustrath HD "
+                "archive root containing Stage01.isn and Stage01.fd"
+            )
+
+        archive_root = Path(bundle_value)
+        scenario_path = archive_root / "Stage01.isn"
+        map_path = archive_root / "Stage01.fd"
+        self.assertTrue(scenario_path.is_file(), scenario_path)
+        self.assertTrue(map_path.is_file(), map_path)
+
+        # Exercise the original encrypted scenario file directly. Do not load
+        # Stage01.txt from the derived recovery bundle: the native game loads
+        # .isn through the DES reader, so this test follows that same boundary.
+        decoded_scenario = decrypt_scenario_bytes(scenario_path.read_bytes())
+        scenario_text = decoded_scenario.decode("utf-8", errors="strict")
+        document = parse_scenario(scenario_text, str(scenario_path))
+
+        runtime = HeadlessScenarioRuntime(map_directory=archive_root)
+        report = runtime.execute_section(document, "1")
+        self.assertIsNone(report.stopped_at, report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+
+        stage = runtime.state.stage
+        self.assertEqual(stage.stage_title, "An Encounter")
+        self.assertEqual(stage.map_data_filename, "Stage01")
+        self.assertEqual(len(stage.live_units), 8)
+        self.assertEqual(len(stage.map_units), 8)
+        self.assertEqual(len(runtime.state.pilots), 9)
+        self.assertEqual(len(stage.event_set), 6)
+
+        expected_positions = {
+            "PyroKnight": Position(23, 10),
+            "Scout-1": Position(22, 7),
+            "Scout-2": Position(26, 13),
+            "Scout-3": Position(20, 7),
+            "Scout-4": Position(26, 11),
+            "Defender": Position(18, 17),
+            "Swordsman": Position(16, 15),
+            "Huben Draknir": Position(11, 22),
+        }
+        self.assertEqual(set(stage.map_units), set(expected_positions))
+
+        grid = parse_field_type_grid(
+            map_path.read_text(encoding="utf-8"),
+            str(map_path),
+        )
+        self.assertEqual((grid.width, grid.height), (30, 30))
+        self.assertEqual(len(grid.field_types), 900)
+
+        mobility_maps = {}
+        for unit_name, expected_position in expected_positions.items():
+            unit = runtime.state.units[unit_name]
+            self.assertEqual(unit.cell_position, expected_position)
+            self.assertFalse(unit.is_placeholder, unit_name)
+            self.assertTrue(0 <= expected_position.x < grid.width, unit_name)
+            self.assertTrue(0 <= expected_position.y < grid.height, unit_name)
+
+            mobility_map = runtime.calculate_unit_mobility_map(
+                unit_name,
+                grid.field_types,
+                grid.width,
+                grid.height,
+            )
+            self.assertEqual(mobility_map.start, expected_position)
+            self.assertEqual(len(mobility_map.cell_mobility), grid.width * grid.height)
+            self.assertGreater(mobility_map.remaining_at(expected_position), 0)
+            self.assertGreater(
+                sum(value > 0 for value in mobility_map.cell_mobility),
+                0,
+            )
+            mobility_maps[unit_name] = mobility_map
+
+        self.assertEqual(set(mobility_maps), set(expected_positions))
+
+        # MovePattern routing is not a general open-space pathfinder. Native
+        # Map.placeAllUnits marks all Map.unitList cells occupied; moveAsMovePattern:
+        # only expands through reachable orthogonal neighbours that are occupied.
+        # With the exact original Stage01 opening formation, every NPC has four
+        # empty cardinal neighbours, so the FIFO correctly contains only origin.
+        map_positions = {
+            runtime.state.units[name].cell_position for name in stage.map_units
+        }
+        npc_names = (
+            "PyroKnight", "Scout-1", "Scout-2", "Scout-3",
+            "Scout-4", "Defender", "Swordsman",
+        )
+        for unit_name in npc_names:
+            stage.active_unit = unit_name
+            unit = runtime.state.units[unit_name]
+            origin = unit.cell_position
+            self.assertIsInstance(origin, Position)
+            cardinal_neighbours = (
+                Position(origin.x + 1, origin.y),
+                Position(origin.x, origin.y + 1),
+                Position(origin.x - 1, origin.y),
+                Position(origin.x, origin.y - 1),
+            )
+            self.assertFalse(
+                any(position in map_positions for position in cardinal_neighbours),
+                unit_name,
+            )
+
+            actor_map = build_native_ai_move_pattern_map(runtime.state, grid)
+            selection = select_native_ai_move_pattern_target(
+                runtime.state, grid, mobility_map=actor_map
+            )
+            self.assertIsNotNone(selection.selected_position, unit_name)
+            route = route_native_ai_move_pattern(runtime.state, selection)
+            self.assertEqual(route.queue_positions, (origin,), unit_name)
+            self.assertEqual(route.selected_approach_position, origin, unit_name)
+            self.assertIsNone(route.move_unit_requested_position, unit_name)
+            self.assertIsNone(route.resolved_destination, unit_name)
+            self.assertEqual(route.movement_waypoints, (), unit_name)
+
+        # Native Pilot.initializeWithPilotId: starts a new Pilot in faction 1;
+        # the two #join commands change Luke and Tiana to faction 0.
+        scout_pilot = runtime.state.pilots[
+            runtime.state.units["Scout-1"].pilot_name
+        ]
+        self.assertEqual(scout_pilot.faction, 1)
+        self.assertEqual(runtime.state.pilots["Luke"].faction, 0)
+        self.assertEqual(runtime.state.pilots["Tiana"].faction, 0)
+
+        # First actual Stage01 destroyed event: killing Scout-1 should dispatch
+        # section 2, whose first #if is false (Scout-1 is no longer live) and
+        # whose #elseif remains true (PyroKnight is still live). The living
+        # ally Luke must not incorrectly complete the stage.
+        runtime.killed_unit("Scout-1")
+        self.assertFalse(stage.is_game_over)
+        first_flush = runtime.flush_scene_events(document)
+        self.assertTrue(first_flush.completed, first_flush.diagnostics)
+        self.assertEqual(len(first_flush.dispatched_events), 1)
+        self.assertEqual(first_flush.dispatched_events[0]["action"], 0)
+        self.assertEqual(first_flush.dispatched_events[0]["argument"], "2")
+        self.assertEqual(len(first_flush.target_reports), 1)
+        self.assertEqual(
+            [record.command for record in first_flush.target_reports[0].executed],
+            ["if", "elseif", "endif"],
+        )
+        self.assertFalse(stage.is_game_over)
+
+        # The actual Stage01 $time(100) registration also passes through the
+        # native timer collector and event dispatcher without synthetic data.
+        runtime.collect_timeelapsed_events(100)
+        timer_flush = runtime.flush_scene_events(document)
+        self.assertTrue(timer_flush.completed, timer_flush.diagnostics)
+        self.assertEqual(len(timer_flush.dispatched_events), 1)
+        self.assertEqual(timer_flush.dispatched_events[0]["argument"], "7")
+        self.assertEqual(len(timer_flush.target_reports), 1)
+
+        # Stage01's final all-enemies callback should dispatch the real section
+        # 100, but the original damage/combat sequence is deliberately not
+        # simulated here. Establish only the native post-kill collections:
+        # destroyed Units leave liveUnits and Map.unitList before collectDestroyed.
+        for unit_name in (
+            "PyroKnight", "Scout-2", "Scout-3", "Scout-4",
+            "Defender", "Swordsman",
+        ):
+            runtime.killed_unit(unit_name)
+            stage.map_units.remove(unit_name)
+        stage.map_units.remove("Scout-1")
+
+        final_flush = runtime.flush_scene_events(document)
+        self.assertTrue(final_flush.completed, final_flush.diagnostics)
+        self.assertEqual(len(final_flush.dispatched_events), 1)
+        self.assertEqual(final_flush.dispatched_events[0]["argument"], "100")
+        self.assertEqual(len(final_flush.target_reports), 1)
+        final_section = final_flush.target_reports[0]
+        self.assertTrue(final_section.completed, final_section.diagnostics)
+        self.assertEqual(stage.next_scenario_name, "Stage02")
+        self.assertIsNone(stage.ending_name)
+        self.assertFalse(stage.is_game_over)
+        self.assertEqual(stage.live_units, ["Huben Draknir"])
+        self.assertEqual(stage.map_units, ["Huben Draknir"])
+        self.assertEqual(runtime.state.units["Huben Draknir"].passenger_name, "Tiana")
+        self.assertEqual(runtime.state.pilots["Tiana"].unit_name, "Huben Draknir")
+        self.assertIn("Fire Ingot", stage.item_bag)
+        self.assertIn("Water Ingot", stage.item_bag)
+        self.assertIn("Air Ingot", stage.item_bag)
+        self.assertIn("Earth Ingot", stage.item_bag)
+        self.assertIn("Divine Ingot", stage.item_bag)
+
+        transition = next(
+            event for event in runtime.state.scene_events
+            if event["type"] == "stage_transition_requested"
+        )
+        self.assertEqual(transition["stage_name"], "Stage02")
+        self.assertFalse(transition["scenario_loaded"])
+        self.assertTrue(
+            any(event["type"] == "unit_move_processed" for event in runtime.state.scene_events)
+        )
+        self.assertTrue(
+            any(event["type"] == "scene_visual_add_requested" for event in runtime.state.scene_events)
+        )
+        self.assertTrue(
+            any(event["type"] == "scene_visual_remove_requested" for event in runtime.state.scene_events)
+        )
+
+    def test_set_movepattern_specificunit_accepts_multiword_original_unit_name(self):
+        runtime = HeadlessScenarioRuntime()
+        runtime.state.unit("Huben Draknir")
+        source = """<begin 4>
+#set $unit(Defender) $attr(attackpreference=allout) $attr(movepattern=specificunit Huben Draknir)
+<end 4>
+"""
+        report = runtime.execute_section(parse_scenario(source, "specificunit-multiword.txt"), "4")
+
+        self.assertIsNone(report.stopped_at)
+        self.assertEqual(report.diagnostics, [])
+        defender = runtime.state.units["Defender"]
+        self.assertEqual(defender.attack_preference, 2)
+        self.assertEqual(defender.move_pattern, 2)
+        self.assertEqual(defender.target.kind, "unit")
+        self.assertEqual(defender.target.unit_name, "Huben Draknir")
 
     def test_setup_commands_execute_verified_subset_without_faking_state(self):
         source = """<begin header>
@@ -248,13 +614,26 @@ class HeadlessRuntimeTests(unittest.TestCase):
         self.assertFalse(event["condition_evaluated"])
         self.assertEqual(report.executed[0].status, "partial")
 
-    def test_unknown_when_predicate_is_preserved_instead_of_rejected(self):
+    def test_unknown_when_predicates_are_preserved_without_native_condition_ids(self):
         runtime = HeadlessScenarioRuntime()
-        doc = parse_scenario("<begin 1>\n#when $unit(Hero) foughtwithdb $unit(Enemy), go 9\n<end 1>\n")
+        doc = parse_scenario(
+            "<begin 1>\n"
+            "#when $unit(any-enemy) foughtwithdb $unit(Yudenthile), go 9\n"
+            "#when $unit(any-ally) isdestoryed, go 18\n"
+            "<end 1>\n"
+        )
         report = runtime.execute_section(doc, "1")
         self.assertIsNone(report.stopped_at)
-        self.assertEqual(runtime.state.stage.event_set[0]["predicate"], "foughtwithdb")
-        self.assertIsNone(runtime.state.stage.event_set[0]["runtime_handler"])
+        self.assertEqual(len(runtime.state.stage.event_set), 2)
+        self.assertEqual(
+            [event["predicate"] for event in runtime.state.stage.event_set],
+            ["foughtwithdb", "isdestoryed"],
+        )
+        for event in runtime.state.stage.event_set:
+            self.assertIsNone(event["condition_id"])
+            self.assertIsNone(event["runtime_handler"])
+            self.assertFalse(event["condition_evaluated"])
+        self.assertTrue(all(record.status == "partial" for record in report.executed))
 
     def test_when_go_action_is_parsed_and_dispatched_to_target_section(self):
         source = "<begin 1>\n#when $unit(Hero) isdestroyed, go 2\n<end 1>\n<begin 2>\n#save $flag(target_ran)\n<end 2>\n"
@@ -1562,6 +1941,171 @@ class HeadlessRuntimeTests(unittest.TestCase):
 
 
 
+class StageTransitionCommandTests(unittest.TestCase):
+    @staticmethod
+    def execute(source: str):
+        runtime = HeadlessScenarioRuntime()
+        document = parse_scenario(source, "stage-transition-command-tests.txt")
+        report = runtime.execute_section(document, "1")
+        return runtime, report
+
+    def test_gostage_regular_name_sets_next_scenario_only(self):
+        runtime, report = self.execute(
+            "<begin 1>\n#gostage Stage02\n<end 1>\n"
+        )
+
+        self.assertTrue(report.completed, report.diagnostics)
+        stage = runtime.state.stage
+        self.assertEqual(stage.next_scenario_name, "Stage02")
+        self.assertIsNone(stage.ending_name)
+        self.assertIsNone(stage.is_final_stage)
+
+        transition = next(
+            event for event in runtime.state.scene_events
+            if event["type"] == "stage_transition_requested"
+        )
+        self.assertEqual(transition["method"], "GameStage.goStage:")
+        self.assertEqual(transition["transition_kind"], "next_scenario")
+        self.assertEqual(transition["stage_name"], "Stage02")
+        self.assertFalse(transition["scenario_loaded"])
+        self.assertTrue(runtime._is_stage_over())
+
+    def test_gostage_ending_prefix_sets_ending_name(self):
+        runtime, report = self.execute(
+            "<begin 1>\n#gostage EndingVictory\n<end 1>\n"
+        )
+
+        self.assertTrue(report.completed, report.diagnostics)
+        stage = runtime.state.stage
+        self.assertEqual(stage.ending_name, "EndingVictory")
+        self.assertIsNone(stage.next_scenario_name)
+        self.assertIsNone(stage.is_final_stage)
+        self.assertTrue(runtime._is_stage_over())
+
+        transition = next(
+            event for event in runtime.state.scene_events
+            if event["type"] == "stage_transition_requested"
+        )
+        self.assertEqual(transition["transition_kind"], "ending")
+
+    def test_gostage_end_prefix_sets_is_final_stage_without_next_stage(self):
+        runtime, report = self.execute(
+            "<begin 1>\n#gostage end\n<end 1>\n"
+        )
+
+        self.assertTrue(report.completed, report.diagnostics)
+        stage = runtime.state.stage
+        self.assertTrue(stage.is_final_stage)
+        self.assertIsNone(stage.next_scenario_name)
+        self.assertIsNone(stage.ending_name)
+
+        # Native isStageOver checks endingName / nextScenarioName / gameOver /
+        # isGameStopped. isFinalStage is a separate flag and is not in this getter.
+        self.assertFalse(runtime._is_stage_over())
+        transition = next(
+            event for event in runtime.state.scene_events
+            if event["type"] == "stage_transition_requested"
+        )
+        self.assertEqual(transition["transition_kind"], "final_stage")
+
+    def test_addvis_and_subvis_record_external_presentation_requests(self):
+        runtime, report = self.execute(
+            "<begin 1>\n"
+            "#addvis Scene_Luke_Meet_Tia.png ;$pos(3 25)\n"
+            "#subvis\n"
+            "<end 1>\n"
+        )
+
+        self.assertTrue(report.completed, report.diagnostics)
+        add = next(
+            event for event in runtime.state.scene_events
+            if event["type"] == "scene_visual_add_requested"
+        )
+        remove = next(
+            event for event in runtime.state.scene_events
+            if event["type"] == "scene_visual_remove_requested"
+        )
+        self.assertEqual(add["method"], "GameStage.addVisual:")
+        self.assertEqual(add["asset"], "Scene_Luke_Meet_Tia.png")
+        self.assertFalse(add["rendered"])
+        self.assertEqual(remove["method"], "GameStage.removeVisual")
+        self.assertFalse(remove["rendered"])
+        statuses = [record.status for record in report.executed]
+        self.assertEqual(statuses, ["partial", "partial"])
+
+    def test_all_enemies_destroyed_dispatches_stage100_and_requests_stage02(self):
+        source = """<begin 1>
+#when $unit(all-enemies) isdestroyed, go 100
+<end 1>
+<begin 100>
+#board $unit(Huben Draknir) $pilot(Tiana)
+#addvis Scene_Luke_Meet_Tia.png ;$pos(3 25)
+#subvis
+#gostage Stage02
+<end 100>
+"""
+        document = parse_scenario(source, "stage01-final-transition-fixture.txt")
+        runtime = HeadlessScenarioRuntime()
+
+        hero = runtime.state.unit("Huben Draknir")
+        hero_pilot = runtime.state.pilot("Luke")
+        hero_pilot.faction = 0
+        hero_pilot.player_controlled = True
+        hero_pilot.pilot_id = 1
+        hero_pilot.unit_name = hero.name
+        hero.pilot_name = hero_pilot.name
+
+        enemy = runtime.state.unit("Scout-1")
+        enemy_pilot = runtime.state.pilot("Scout")
+        enemy_pilot.faction = 1
+        enemy_pilot.player_controlled = False
+        enemy_pilot.pilot_id = 10
+        enemy_pilot.unit_name = enemy.name
+        enemy.pilot_name = enemy_pilot.name
+
+        passenger = runtime.state.pilot("Tiana")
+        passenger.faction = 0
+        passenger.player_controlled = True
+        passenger.pilot_id = 2
+
+        stage = runtime.state.stage
+        stage.live_units[:] = [hero.name, enemy.name]
+        stage.map_units[:] = [hero.name, enemy.name]
+        stage.ally_pilots[:] = [hero_pilot.name]
+        stage.ally_units[:] = [hero.name]
+        stage.is_game_over = False
+
+        registered = runtime.execute_section(document, "1")
+        self.assertTrue(registered.completed, registered.diagnostics)
+        self.assertEqual(len(stage.event_set), 1)
+
+        runtime.killed_unit(enemy.name)
+        flushed = runtime.flush_scene_events(document)
+
+        self.assertTrue(flushed.completed, flushed.diagnostics)
+        self.assertEqual(len(flushed.dispatched_events), 1)
+        self.assertEqual(flushed.dispatched_events[0]["argument"], "100")
+        self.assertEqual(len(flushed.target_reports), 1)
+        target = flushed.target_reports[0]
+        self.assertTrue(target.completed, target.diagnostics)
+
+        self.assertEqual(stage.live_units, [hero.name])
+        self.assertEqual(stage.next_scenario_name, "Stage02")
+        self.assertIsNone(stage.ending_name)
+        self.assertFalse(stage.is_game_over)
+        self.assertEqual(hero.passenger_name, "Tiana")
+        self.assertEqual(passenger.unit_name, hero.name)
+        self.assertIn("Tiana", stage.ally_pilots)
+
+        event_types = [event["type"] for event in runtime.state.scene_events]
+        self.assertIn("scene_visual_add_requested", event_types)
+        self.assertIn("scene_visual_remove_requested", event_types)
+        self.assertIn("stage_transition_requested", event_types)
+        self.assertEqual(stage.event_set, [])
+        self.assertEqual(stage.scene_event_queue, [])
+
+
+
 class BattleFinishEventDispatchTests(unittest.TestCase):
     EVENT_SOURCE = """<begin 1>
 #when $unit(Enemy) killing $unit(Hero), save $flag(main_killing)
@@ -2112,7 +2656,7 @@ class TurnResultPresentationRuntimeTests(unittest.TestCase):
         pilot = runtime.state.pilot(pilot_name)
         resolve_pilot_info(pilot)
         # This presentation fixture is not testing GameStage.checkGameOver.
-        # Mark its Luke instance as enemy so it cannot satisfy ally + pilotId 1.
+        # Keep its Pilot faction explicit in case it enters destroyedUnits.
         pilot.faction = 1
         pilot.will_power = will_power
         pilot.will_power_change = pending
@@ -2167,7 +2711,7 @@ class TurnResultPresentationRuntimeTests(unittest.TestCase):
         }
         runtime.state.stage.event_set.append(event)
         runtime.state.stage.scene_event_queue.append(event)
-        document = parse_scenario("<begin 1>\\n#endchat\\n<end 1>\\n", "turn-results-test")
+        document = parse_scenario("<begin 1>\n#endchat\n<end 1>\n", "turn-results-test")
 
         waiting = runtime.finish_turn_presentation(document)
 
@@ -2222,7 +2766,7 @@ class TurnResultPresentationRuntimeTests(unittest.TestCase):
         runtime.prepare_waiting_user_touch()
         runtime.show_turn_results()
         runtime.signal_user_touch()
-        document = parse_scenario("<begin 1>\\n#endchat\\n<end 1>\\n", "turn-results-empty")
+        document = parse_scenario("<begin 1>\n#endchat\n<end 1>\n", "turn-results-empty")
         runtime.finish_turn_presentation(document)
 
         with self.assertRaisesRegex(ValueError, "already completed"):
@@ -2798,7 +3342,7 @@ class EventAttackFinishTests(unittest.TestCase):
         # ordinary signal_user_touch() belongs to the showTurnResults turn flow.
         runtime.state.stage.user_touch_condition_signaled = True
         document = parse_scenario(
-            "<begin 1>\\n<end 1>\\n", "event-attack-finish.txt"
+            "<begin 1>\n<end 1>\n", "event-attack-finish.txt"
         )
         return runtime, document, attacker, defender
 
@@ -2865,6 +3409,715 @@ class EventAttackFinishTests(unittest.TestCase):
 
         self.assertIs(runtime.state.stage.battle, battle)
         self.assertFalse(runtime.state.stage.destroyed_units)
+
+
+
+class FinishTurnPipelineTests(unittest.TestCase):
+    def make_runtime(self):
+        runtime = HeadlessScenarioRuntime()
+        unit = UnitState(
+            name="Mover",
+            cell_position=Position(4, 5),
+            action_gauge=10000.0,
+        )
+        runtime.state.units[unit.name] = unit
+        stage = runtime.state.stage
+        stage.active_unit = unit.name
+        stage.live_units[:] = [unit.name]
+        stage.map_units[:] = [unit.name]
+        stage.did_move = True
+        stage.did_attack = False
+        stage.did_repair = False
+        stage.active_weapon = None
+        stage.turn_finished_condition_signaled = True
+        return runtime, unit
+
+    def test_finish_turn_composes_combat_accounting_and_user_touch_in_native_order(self):
+        runtime, unit = self.make_runtime()
+        document = parse_scenario(
+            "<begin 1>\n<end 1>\n", "finish-turn-pipeline"
+        )
+
+        report = runtime.finish_turn_before_user_touch(document)
+
+        self.assertIsNotNone(report)
+        assert report is not None
+        self.assertTrue(report.completed)
+        self.assertTrue(report.awaiting_user_touch)
+        self.assertIsNone(report.unsupported_reason)
+        self.assertFalse(report.combat.branch.did_attack)
+        self.assertIsNone(report.combat.branch.dispatch_selector)
+        self.assertEqual(report.unit_effects.active_unit, "Mover")
+        self.assertEqual(report.unit_effects.action_gauge_cost, 8000.0)
+        self.assertEqual(report.unit_effects.action_gauge_after, 2000.0)
+        self.assertEqual(unit.action_gauge, 2000.0)
+        self.assertIsNotNone(report.turn_results)
+        self.assertEqual(report.turn_results.flushed, ())
+        self.assertTrue(runtime.state.stage.user_touch_wait_prepared)
+        self.assertTrue(runtime.state.stage.turn_results_shown)
+        self.assertFalse(runtime.state.stage.user_touch_condition_signaled)
+        self.assertFalse(runtime.wait_for_user_touch())
+
+        events = runtime.state.scene_events
+        event_types = [event["type"] for event in events]
+        expected = [
+            "finish_turn_combat_branch_selected",
+            "finish_turn_unit_accounting_applied",
+            "native_condition_reset",
+            "turn_results_screen_show_requested",
+            "finish_turn_waiting_for_user_touch",
+        ]
+        positions = [event_types.index(kind) for kind in expected]
+        self.assertEqual(positions, sorted(positions))
+        waiting = events[positions[-1]]
+        self.assertEqual(waiting["method"], "waitForUserTouch")
+        self.assertFalse(waiting["blocking_wait_simulated"])
+
+        runtime.signal_user_touch()
+        presentation = runtime.finish_turn_presentation(document)
+
+        self.assertIsNotNone(presentation)
+        assert presentation is not None
+        self.assertTrue(presentation.battle_screen_cleared)
+        self.assertTrue(presentation.battle_music_stop_requested)
+        self.assertTrue(
+            presentation.event_flush.completed,
+            (
+                presentation.event_flush.stopped_reason,
+                presentation.event_flush.diagnostics,
+                runtime.state.stage.is_game_over,
+                runtime.state.stage.next_scenario_name,
+                runtime.state.stage.ending_name,
+                runtime.state.stage.stop_command,
+                list(runtime.state.stage.scene_event_queue),
+            ),
+        )
+        self.assertTrue(runtime.state.stage.turn_presentation_completed)
+        final_events = [event["type"] for event in runtime.state.scene_events]
+        self.assertLess(
+            final_events.index("turn_result_screen_hide_requested"),
+            final_events.index("battle_music_stop_requested"),
+        )
+        self.assertLess(
+            final_events.index("battle_music_stop_requested"),
+            final_events.index("turn_presentation_completed"),
+        )
+
+    def test_completed_turn_can_be_followed_by_a_second_finish_turn(self):
+        from tools.turn_progression import prepare_active_unit_turn
+
+        runtime, unit = self.make_runtime()
+        unit.current_energy = 100
+        unit.base_stats.max_energy = 100
+        document = parse_scenario(
+            "<begin 1>\n<end 1>\n", "finish-turn-two-cycles"
+        )
+
+        first = runtime.finish_turn_before_user_touch(document)
+        self.assertIsNotNone(first)
+        self.assertTrue(first.completed)
+        runtime.signal_user_touch()
+        first_presentation = runtime.finish_turn_presentation(document)
+        self.assertIsNotNone(first_presentation)
+        self.assertTrue(runtime.state.stage.turn_presentation_completed)
+
+        # Duplicate invocation in the same completed turn is still rejected.
+        with self.assertRaisesRegex(ValueError, "already been prepared"):
+            runtime.finish_turn_before_user_touch(document)
+
+        runtime.prepare_waiting_turn_finished()
+        runtime.state.stage.is_resuming = False
+        next_turn = prepare_active_unit_turn(runtime.state)
+        self.assertEqual(next_turn.dispatch_selector, "runNonPlayerTurn")
+        self.assertFalse(runtime.state.stage.user_touch_wait_prepared)
+        self.assertFalse(runtime.state.stage.turn_results_shown)
+        self.assertFalse(runtime.state.stage.turn_presentation_completed)
+        self.assertFalse(runtime.state.stage.user_touch_condition_signaled)
+
+        # Simulate the second turn's native action callback signal.
+        runtime.state.stage.turn_finished_condition_signaled = True
+        second = runtime.finish_turn_before_user_touch(document)
+        self.assertIsNotNone(second)
+        self.assertTrue(second.completed)
+        self.assertTrue(second.awaiting_user_touch)
+        runtime.signal_user_touch()
+        second_presentation = runtime.finish_turn_presentation(document)
+        self.assertIsNotNone(second_presentation)
+        self.assertTrue(runtime.state.stage.turn_presentation_completed)
+
+    def test_finish_turn_pipeline_waits_for_turn_finished_signal(self):
+        runtime, unit = self.make_runtime()
+        runtime.state.stage.turn_finished_condition_signaled = False
+        document = parse_scenario(
+            "<begin 1>\n<end 1>\n", "finish-turn-not-signaled"
+        )
+
+        report = runtime.finish_turn_before_user_touch(document)
+
+        self.assertIsNone(report)
+        self.assertEqual(unit.action_gauge, 10000.0)
+        self.assertFalse(runtime.state.stage.user_touch_wait_prepared)
+        self.assertFalse(runtime.state.stage.turn_results_shown)
+        self.assertEqual(runtime.state.scene_events, [])
+
+    def test_finish_turn_pipeline_rejects_a_second_pre_touch_pass(self):
+        runtime, _unit = self.make_runtime()
+        runtime.state.stage.user_touch_wait_prepared = True
+        document = parse_scenario(
+            "<begin 1>\n<end 1>\n", "finish-turn-repeat"
+        )
+
+        with self.assertRaisesRegex(ValueError, "already been prepared"):
+            runtime.finish_turn_before_user_touch(document)
+
+        self.assertEqual(runtime.state.scene_events, [])
+
+
+
+
+class ProvokingBattleHandoffTests(unittest.TestCase):
+    def make_runtime(self):
+        runtime = HeadlessScenarioRuntime()
+        active = runtime._unit("Hero")
+        opponent = runtime._unit("Enemy")
+        runtime.state.stage.active_unit = active.name
+        runtime.state.stage.opponent_unit = opponent.name
+        runtime.state.stage.active_weapon = 2
+        runtime.state.stage.opponent_weapon = -1
+        runtime.state.stage.turn_finished_condition_signaled = False
+        return runtime
+
+    @staticmethod
+    def document():
+        return parse_scenario(
+            "<begin 1>\n<end 1>\n", "process-provoking"
+        )
+
+    def test_provokedwith_event_can_cancel_battle_and_signal_turn_finished(self):
+        runtime = self.make_runtime()
+        event = {
+            "source_line": 17,
+            "predicate": "provokedwith",
+            "condition_id": 1,
+            "subject": {"kind": "unit", "value": "Enemy"},
+            "object": {"kind": "unit", "value": "Hero"},
+            "action": 1,
+            "argument": "sys_battledisagreed",
+        }
+        runtime.state.stage.event_set.append(event)
+
+        worker = runtime.process_provoking(self.document())
+
+        self.assertTrue(worker.completed)
+        self.assertEqual(worker.matched_event_lines, (17,))
+        self.assertTrue(worker.main_thread_callback_requested)
+        self.assertIn("sys_battledisagreed", runtime.state.flags)
+        self.assertNotIn(event, runtime.state.stage.event_set)
+        self.assertEqual(runtime.state.stage.scene_event_queue, [])
+
+        finished = runtime.finished_provoking(worker)
+
+        self.assertTrue(finished.disagreed_flag_present)
+        self.assertEqual(finished.dispatch_selector, "signalTurnFinished")
+        self.assertTrue(finished.turn_finished_condition_signaled)
+        self.assertIsNone(finished.battle_entry)
+        self.assertIsNone(runtime.state.stage.battle)
+        event_types = [record["type"] for record in runtime.state.scene_events]
+        self.assertLess(
+            event_types.index("provoked_events_collected"),
+            event_types.index("provoking_scene_events_flushed"),
+        )
+        self.assertLess(
+            event_types.index("provoking_scene_events_flushed"),
+            event_types.index("native_main_thread_selector_requested"),
+        )
+        self.assertLess(
+            event_types.index("native_main_thread_selector_requested"),
+            event_types.index("native_condition_signaled"),
+        )
+
+    def test_no_disagreement_flag_enters_battle_with_native_weapon_arguments(self):
+        runtime = self.make_runtime()
+
+        worker = runtime.process_provoking(self.document())
+
+        self.assertTrue(worker.completed)
+        self.assertEqual(worker.matched_event_lines, ())
+        finished = runtime.finished_provoking(worker)
+
+        self.assertFalse(finished.disagreed_flag_present)
+        self.assertEqual(finished.dispatch_selector, "enterBattle")
+        self.assertFalse(finished.turn_finished_condition_signaled)
+        self.assertIsNotNone(finished.battle_entry)
+        assert finished.battle_entry is not None
+        self.assertTrue(finished.battle_entry.battle_created)
+        self.assertTrue(finished.battle_entry.battle_scene_requested)
+        battle = runtime.state.stage.battle
+        self.assertIsNotNone(battle)
+        assert battle is not None
+        self.assertEqual(battle.attack_unit, "Hero")
+        self.assertEqual(battle.attack_weapon, 2)
+        self.assertEqual(battle.opponent_unit, "Enemy")
+        self.assertEqual(battle.counter_weapon, -1)
+        self.assertFalse(battle.is_event)
+
+        events = runtime.state.scene_events
+        event_types = [event["type"] for event in events]
+        self.assertEqual(event_types.count("unit_formation_dismiss_requested"), 2)
+        self.assertLess(
+            event_types.index("native_main_thread_selector_requested"),
+            event_types.index("unit_formation_dismiss_requested"),
+        )
+        self.assertLess(
+            event_types.index("unit_formation_dismiss_requested"),
+            event_types.index("battle_initialized"),
+        )
+        self.assertLess(
+            event_types.index("battle_initialized"),
+            event_types.index("battle_scene_requested"),
+        )
+
+    def test_continuation_composes_finished_provoking_into_battle_scene(self):
+        helper = PrimaryBattleAttackCompositionTests()
+        runtime, attacker, defender, pilot = helper.make_runtime()
+        stage = runtime.state.stage
+        stage.battle = None
+        stage.opponent_unit = defender.name
+        stage.opponent_weapon = -1
+        stage.live_units[:] = [attacker.name, defender.name]
+        stage.map_units[:] = [attacker.name, defender.name]
+        stage.did_move = False
+        stage.did_attack = False
+        stage.did_repair = False
+        stage.turn_finished_condition_signaled = False
+        pilot.player_controlled = True
+        pilot.faction = 0
+        runtime.state.pilots[defender.pilot_name].faction = 1
+
+        worker = runtime.process_provoking(self.document())
+        self.assertTrue(worker.completed)
+
+        handoff = runtime.continue_after_finished_provoking(
+            worker,
+            FieldTypeGrid("<provoking-battle>", 2, 1, (1, 1)),
+            primary_hit_die_roll=0,
+            primary_critical_die_roll=99,
+        )
+
+        self.assertEqual(
+            handoff.finished_provoking.dispatch_selector,
+            "enterBattle",
+        )
+        self.assertIsNotNone(handoff.battle_scene)
+        assert handoff.battle_scene is not None
+        self.assertTrue(handoff.battle_scene.awaiting_battle_scene_finish)
+        self.assertTrue(handoff.awaiting_battle_scene_finish)
+        self.assertFalse(handoff.turn_finished_condition_signaled)
+        battle = stage.battle
+        self.assertIsNotNone(battle)
+        assert battle is not None
+        self.assertIs(battle.attack_result, handoff.battle_scene.primary_attack.result)
+        self.assertTrue(battle.primary_weapon_resources_consumed)
+        self.assertFalse(battle.counter_weapon_resources_consumed)
+        event_types = [event["type"] for event in runtime.state.scene_events]
+        self.assertLess(
+            event_types.index("native_main_thread_selector_requested"),
+            event_types.index("battle_initialized"),
+        )
+        self.assertLess(
+            event_types.index("battle_initialized"),
+            event_types.index("battle_show_battle_scene_started"),
+        )
+        self.assertLess(
+            event_types.index("battle_primary_weapon_resources_consumed"),
+            event_types.index("battle_animation_requested"),
+        )
+
+    def test_continuation_takes_disagreement_signal_branch_without_battle_inputs(self):
+        runtime = self.make_runtime()
+        event = {
+            "source_line": 23,
+            "predicate": "provokedwith",
+            "condition_id": 1,
+            "subject": {"kind": "unit", "value": "Enemy"},
+            "object": {"kind": "unit", "value": "Hero"},
+            "action": 1,
+            "argument": "sys_battledisagreed",
+        }
+        runtime.state.stage.event_set.append(event)
+        worker = runtime.process_provoking(self.document())
+        self.assertTrue(worker.completed)
+
+        handoff = runtime.continue_after_finished_provoking(worker)
+
+        self.assertEqual(
+            handoff.finished_provoking.dispatch_selector,
+            "signalTurnFinished",
+        )
+        self.assertIsNone(handoff.battle_scene)
+        self.assertFalse(handoff.awaiting_battle_scene_finish)
+        self.assertTrue(handoff.turn_finished_condition_signaled)
+        self.assertTrue(runtime.state.stage.turn_finished_condition_signaled)
+        self.assertIsNone(runtime.state.stage.battle)
+        self.assertFalse(
+            any(
+                event.get("type") == "battle_show_battle_scene_started"
+                for event in runtime.state.scene_events
+            )
+        )
+
+    def test_unsupported_provoked_event_does_not_dispatch_finished_provoking(self):
+        runtime = self.make_runtime()
+        event = {
+            "source_line": 19,
+            "predicate": "provokedwith",
+            "condition_id": 1,
+            "subject": {"kind": "unit", "value": "Enemy"},
+            "object": {"kind": "unit", "value": "Hero"},
+            "action": 99,
+            "argument": "unsupported",
+        }
+        runtime.state.stage.event_set.append(event)
+
+        worker = runtime.process_provoking(self.document())
+
+        self.assertFalse(worker.completed)
+        self.assertFalse(worker.main_thread_callback_requested)
+        self.assertEqual(
+            worker.event_flush.stopped_reason,
+            "unsupported_event_action",
+        )
+        with self.assertRaisesRegex(ValueError, "before processProvoking completes"):
+            runtime.finished_provoking(worker)
+        self.assertIsNone(runtime.state.stage.battle)
+        self.assertFalse(runtime.state.stage.turn_finished_condition_signaled)
+
+
+
+
+
+class BattleShowSceneCompositionTests(unittest.TestCase):
+    def make_runtime(self, *, counter_weapon: int):
+        helper = PrimaryBattleAttackCompositionTests()
+        runtime, attacker, defender, pilot = helper.make_runtime()
+        runtime.state.stage.opponent_unit = defender.name
+        runtime.state.stage.opponent_weapon = counter_weapon
+        runtime.state.stage.battle.counter_weapon = counter_weapon
+        pilot.player_controlled = True
+        return runtime, attacker, defender, pilot
+
+    def test_show_battle_scene_orders_player_save_primary_resources_and_animation(self):
+        runtime, attacker, defender, pilot = self.make_runtime(counter_weapon=-1)
+        field_grid = FieldTypeGrid("<show-battle-no-counter>", 2, 1, (1, 1))
+        ammo_before = attacker.ammo[0]
+        energy_before = attacker.current_energy
+
+        report = runtime.execute_battle_show_battle_scene(
+            field_grid,
+            primary_hit_die_roll=0,
+            primary_critical_die_roll=99,
+        )
+
+        self.assertTrue(report.player_pilot_save_requested)
+        self.assertTrue(report.primary_attack.result.hit)
+        self.assertIs(report.primary_attack.result, runtime.state.stage.battle.attack_result)
+        self.assertIsNone(report.counter_attack)
+        self.assertEqual(report.counter_skipped_reason, "no_opponent_weapon_selected")
+        self.assertEqual(runtime.state.stage.battle.counter_result.damage, -1)
+        self.assertEqual(attacker.ammo[0], ammo_before - 1)
+        self.assertLess(attacker.current_energy, energy_before)
+        self.assertTrue(runtime.state.stage.battle.primary_weapon_resources_consumed)
+        self.assertFalse(runtime.state.stage.battle.counter_weapon_resources_consumed)
+        self.assertTrue(report.animation_requested)
+        self.assertTrue(report.awaiting_battle_scene_finish)
+
+        events = runtime.state.scene_events
+        event_types = [event["type"] for event in events]
+        ordered = [
+            "battle_show_battle_scene_started",
+            "battle_save_player_status_called",
+            "field_screen_player_pilot_save_requested",
+            "battle_primary_attack_result_built",
+            "battle_primary_weapon_resources_consumed",
+            "battle_counter_skipped",
+            "battle_animation_requested",
+        ]
+        positions = [event_types.index(kind) for kind in ordered]
+        self.assertEqual(positions, sorted(positions))
+        save = events[positions[2]]
+        self.assertEqual(save["method"], "FieldScreen.savePlayerPilot:")
+        self.assertEqual(save["pilot"], pilot.name)
+        self.assertFalse(save["persisted"])
+        animation = events[positions[-1]]
+        self.assertEqual(animation["method"], "Battle.showBattleAnimation")
+        self.assertFalse(animation["rendered"])
+        self.assertFalse(animation["battle_scene_finished"])
+        self.assertEqual(defender.current_hp, 2500)
+
+    def test_show_battle_scene_builds_counter_after_primary_resource_use(self):
+        runtime, attacker, defender, _pilot = self.make_runtime(counter_weapon=0)
+        defender.unit_info_name = "Tianerx Optimus"
+        resolve_unit_info(defender)
+        defender.weapon_info_set = "tianerx_optimus"
+        defender.num_weapons = 6
+        defender.attack_adjust = 11
+        defender.ammo = (4, 4, 4, 4, 4, -1)
+        defender.current_energy = 300
+        field_grid = FieldTypeGrid("<show-battle-counter>", 2, 1, (1, 1))
+        attacker_ammo_before = attacker.ammo[0]
+        defender_ammo_before = defender.ammo[0]
+
+        report = runtime.execute_battle_show_battle_scene(
+            field_grid,
+            primary_hit_die_roll=0,
+            primary_critical_die_roll=99,
+            counter_hit_die_roll=0,
+            counter_critical_die_roll=99,
+        )
+
+        self.assertIsNotNone(report.counter_attack)
+        assert report.counter_attack is not None
+        self.assertEqual(report.counter_attack.attacker_unit, defender.name)
+        self.assertEqual(report.counter_attack.opponent_unit, attacker.name)
+        self.assertIs(
+            report.counter_attack.result,
+            runtime.state.stage.battle.counter_result,
+        )
+        self.assertEqual(attacker.ammo[0], attacker_ammo_before - 1)
+        self.assertEqual(defender.ammo[0], defender_ammo_before - 1)
+        self.assertTrue(runtime.state.stage.battle.primary_weapon_resources_consumed)
+        self.assertTrue(runtime.state.stage.battle.counter_weapon_resources_consumed)
+        self.assertIsNone(report.counter_skipped_reason)
+
+        event_types = [event["type"] for event in runtime.state.scene_events]
+        ordered = [
+            "battle_primary_attack_result_built",
+            "battle_primary_weapon_resources_consumed",
+            "battle_counter_attack_result_built",
+            "battle_counter_weapon_resources_consumed",
+            "battle_animation_requested",
+        ]
+        positions = [event_types.index(kind) for kind in ordered]
+        self.assertEqual(positions, sorted(positions))
+
+    def test_show_battle_scene_preflight_rejects_counter_without_roll_without_mutation(self):
+        runtime, attacker, defender, _pilot = self.make_runtime(counter_weapon=0)
+        defender.unit_info_name = "Tianerx Optimus"
+        resolve_unit_info(defender)
+        defender.weapon_info_set = "tianerx_optimus"
+        defender.num_weapons = 6
+        defender.attack_adjust = 11
+        defender.ammo = (4, 4, 4, 4, 4, -1)
+        defender.current_energy = 300
+        battle = runtime.state.stage.battle
+        before = (
+            battle.attack_result,
+            battle.counter_result,
+            attacker.ammo,
+            attacker.current_energy,
+            defender.ammo,
+            defender.current_energy,
+            list(runtime.state.scene_events),
+        )
+
+        with self.assertRaisesRegex(ValueError, "counter_hit_die_roll"):
+            runtime.execute_battle_show_battle_scene(
+                FieldTypeGrid("<show-battle-no-counter-roll>", 2, 1, (1, 1)),
+                primary_hit_die_roll=0,
+                primary_critical_die_roll=99,
+            )
+
+        self.assertIs(battle.attack_result, before[0])
+        self.assertIs(battle.counter_result, before[1])
+        self.assertEqual(
+            (
+                attacker.ammo,
+                attacker.current_energy,
+                defender.ammo,
+                defender.current_energy,
+                runtime.state.scene_events,
+            ),
+            before[2:],
+        )
+
+
+    def test_enter_battle_show_scene_battle_callback_and_finish_turn_pipeline(self):
+        runtime, attacker, defender, pilot = self.make_runtime(counter_weapon=-1)
+        # The fixture uses Luke as an ally for ordinary Battle finalization.
+        # A living Luke is not a checkGameOver match; that method scans
+        # destroyedUnits, not liveUnits.
+        pilot.faction = 0
+        runtime.state.pilots[defender.pilot_name].faction = 1
+        stage = runtime.state.stage
+        stage.battle = None
+        stage.live_units[:] = [attacker.name, defender.name]
+        stage.map_units[:] = [attacker.name, defender.name]
+        stage.did_move = False
+        stage.did_attack = False
+        stage.did_repair = False
+        stage.turn_finished_condition_signaled = False
+        attacker.action_gauge = 8000.0
+        defender.action_gauge = 8000.0
+
+        entered = runtime.enter_battle()
+        self.assertTrue(entered.battle_created)
+        self.assertIsNotNone(stage.battle)
+        battle = stage.battle
+
+        scene = runtime.execute_battle_show_battle_scene(
+            FieldTypeGrid("<enter-to-finish-turn>", 2, 1, (1, 1)),
+            primary_hit_die_roll=0,
+            primary_critical_die_roll=99,
+        )
+        self.assertTrue(scene.awaiting_battle_scene_finish)
+        self.assertFalse(stage.turn_finished_condition_signaled)
+        self.assertFalse(battle.attack_result.destroyed)
+        hp_before = defender.current_hp
+
+        callback = runtime.finish_battle_scene()
+
+        self.assertTrue(callback.turn_finished_condition_signaled)
+        self.assertTrue(stage.did_attack)
+        self.assertTrue(stage.turn_finished_condition_signaled)
+        self.assertLess(defender.current_hp, hp_before)
+
+        document = parse_scenario(
+            "<begin 1>\n<end 1>\n",
+            "battle-show-scene-finish-turn",
+        )
+        finish = runtime.finish_turn_before_user_touch(document)
+        self.assertIsNotNone(finish)
+        assert finish is not None
+        self.assertTrue(finish.completed)
+        self.assertTrue(finish.awaiting_user_touch)
+        self.assertEqual(finish.combat.branch.dispatch_selector, "finishBattle")
+        self.assertIsNotNone(finish.combat.battle_finish)
+        experience = finish.combat.battle_finish.experience
+        self.assertFalse(experience.opponent_countered)
+        self.assertIsNone(
+            experience.counter_destroyed,
+            "negative counterResult.damage means no reverse AttackResult exists",
+        )
+        self.assertEqual(
+            experience.experience_after,
+            finish.combat.battle_finish.experience.experience_before,
+        )
+        self.assertEqual(finish.unit_effects.action_gauge_cost, 10000.0)
+        self.assertEqual(attacker.action_gauge, -2000.0)
+        self.assertTrue(stage.turn_results_shown)
+        self.assertFalse(stage.user_touch_condition_signaled)
+
+        event_types = [event["type"] for event in runtime.state.scene_events]
+        ordered = [
+            "battle_initialized",
+            "battle_show_battle_scene_started",
+            "battle_primary_attack_result_built",
+            "battle_primary_weapon_resources_consumed",
+            "battle_counter_skipped",
+            "battle_animation_requested",
+            "native_condition_signaled",
+            "finish_battle_completed_from_finish_turn",
+            "finish_turn_unit_accounting_applied",
+            "turn_results_screen_show_requested",
+            "finish_turn_waiting_for_user_touch",
+        ]
+        positions = [event_types.index(kind) for kind in ordered]
+        self.assertEqual(positions, sorted(positions))
+        self.assertEqual(pilot.pp_flags[10], 0)
+
+        runtime.signal_user_touch()
+        presentation = runtime.finish_turn_presentation(document)
+
+        self.assertIsNotNone(presentation)
+        assert presentation is not None
+        self.assertTrue(presentation.battle_screen_cleared)
+        self.assertTrue(presentation.battle_music_stop_requested)
+        self.assertTrue(
+            presentation.event_flush.completed,
+            (
+                presentation.event_flush.stopped_reason,
+                presentation.event_flush.diagnostics,
+                stage.is_game_over,
+                stage.next_scenario_name,
+                stage.ending_name,
+                stage.stop_command,
+                list(stage.scene_event_queue),
+            ),
+        )
+        self.assertTrue(stage.turn_presentation_completed)
+        final_events = [event["type"] for event in runtime.state.scene_events]
+        self.assertLess(
+            final_events.index("finish_turn_waiting_for_user_touch"),
+            final_events.index("native_condition_signaled", final_events.index("finish_turn_waiting_for_user_touch") + 1),
+        )
+        self.assertLess(
+            final_events.index("native_condition_signaled", final_events.index("finish_turn_waiting_for_user_touch") + 1),
+            final_events.index("turn_result_screen_hide_requested"),
+        )
+        self.assertLess(
+            final_events.index("turn_result_screen_hide_requested"),
+            final_events.index("battle_music_stop_requested"),
+        )
+        self.assertLess(
+            final_events.index("battle_music_stop_requested"),
+            final_events.index("turn_presentation_completed"),
+        )
+
+    def test_process_provoking_keeps_previous_battle_and_enter_battle_replaces_it(self):
+        runtime = HeadlessScenarioRuntime()
+        attacker = runtime._unit("Legnus")
+        attacker.cell_position = Position(10, 10)
+        opponent = runtime._unit("Inishiard")
+        opponent.cell_position = Position(11, 10)
+        stage = runtime.state.stage
+        stage.active_unit = attacker.name
+        stage.opponent_unit = opponent.name
+        stage.active_weapon = 0
+        stage.opponent_weapon = -1
+        stage.battle = BattleState(
+            attack_unit="PreviousAttacker",
+            attack_weapon=0,
+            opponent_unit="PreviousOpponent",
+            counter_weapon=-1,
+        )
+        previous_battle = stage.battle
+        document = parse_scenario(
+            "<begin 1>\n<end 1>\n",
+            "replace-stale-stage-battle",
+        )
+
+        worker = runtime.process_provoking(document)
+
+        self.assertTrue(worker.completed)
+        self.assertIs(stage.battle, previous_battle)
+
+        entered = runtime.enter_battle()
+
+        self.assertTrue(entered.battle_created)
+        self.assertIsNot(stage.battle, previous_battle)
+        self.assertEqual(stage.battle.attack_unit, attacker.name)
+        self.assertEqual(stage.battle.opponent_unit, opponent.name)
+        self.assertEqual(stage.battle.attack_weapon, 0)
+        self.assertEqual(stage.battle.counter_weapon, -1)
+
+    def test_show_battle_scene_skips_player_pilot_save_for_ai_pilot(self):
+        runtime, _attacker, _defender, pilot = self.make_runtime(counter_weapon=-1)
+        pilot.player_controlled = False
+
+        report = runtime.execute_battle_show_battle_scene(
+            FieldTypeGrid("<show-battle-ai>", 2, 1, (1, 1)),
+            primary_hit_die_roll=0,
+            primary_critical_die_roll=99,
+        )
+
+        self.assertFalse(report.player_pilot_save_requested)
+        self.assertFalse(
+            any(
+                event["type"] == "field_screen_player_pilot_save_requested"
+                for event in runtime.state.scene_events
+            )
+        )
+
 
 
 if __name__ == "__main__":

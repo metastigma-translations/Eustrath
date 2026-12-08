@@ -46,6 +46,21 @@ class EventDispatchTests(unittest.TestCase):
         self.assertEqual(matched, [event])
         self.assertEqual(self.state.stage.scene_event_queue, [event])
 
+    def test_missed_and_killed_use_their_native_pair_collectors(self) -> None:
+        for predicate in ("missed", "killed"):
+            event = self.event(
+                predicate,
+                {"kind": "unit", "value": "Enemy"},
+                {"kind": "unit", "value": "Hero"},
+            )
+            self.state.stage.event_set.append(event)
+            self.assertEqual(
+                collect_pair_events(self.state, predicate, "Hero", "Enemy"),
+                [event],
+            )
+            self.state.stage.scene_event_queue.clear()
+            self.state.stage.event_set.clear()
+
     def test_pilot_noun_matches_the_unit_that_carries_that_pilot(self) -> None:
         event = self.event(
             "foughtwith", {"kind": "pilot", "value": "EnemyPilot"},
@@ -68,6 +83,18 @@ class EventDispatchTests(unittest.TestCase):
         # The native Unit.isEnemyUnit returns true when Unit.pilot is nil.
         self.assertTrue(noun_matches_unit(
             self.state, {"kind": "unit", "value": "any-enemies"}, self.state.units["Unpiloted"]
+        ))
+
+    def test_plural_any_allies_alias_matches_only_ally_units(self) -> None:
+        self.assertTrue(noun_matches_unit(
+            self.state,
+            {"kind": "unit", "value": "any-allies"},
+            self.state.units["Hero"],
+        ))
+        self.assertFalse(noun_matches_unit(
+            self.state,
+            {"kind": "unit", "value": "any-allies"},
+            self.state.units["Enemy"],
         ))
 
     def test_any_model_uses_native_case_sensitive_model_comparison(self) -> None:

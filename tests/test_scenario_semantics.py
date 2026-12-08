@@ -44,6 +44,49 @@ class ScenarioSemanticsTests(unittest.TestCase):
         self.assertEqual(trigger.runtime_handler, "GameStage.collectAttackedWithSubject:object:")
         self.assertEqual(trigger.target_section, "2")
 
+    def test_missed_and_killed_events_link_to_verified_native_collectors(self):
+        doc = parse_scenario(
+            "<begin 1>\n"
+            "#when $unit(A) missed $unit(B), go 2\n"
+            "#when $unit(A) killed $unit(B), go 3\n"
+            "<end 1>\n"
+        )
+        triggers = [
+            command.event_trigger
+            for command in build_scenario_plan(doc).commands
+        ]
+        self.assertEqual(
+            [trigger.predicate for trigger in triggers],
+            ["missed", "killed"],
+        )
+        self.assertEqual(
+            [trigger.runtime_handler for trigger in triggers],
+            [
+                "GameStage.collectMissedWithSubject:object:",
+                "GameStage.collectKilledWithSubject:object:",
+            ],
+        )
+
+    def test_recovery_bundle_predicate_typos_are_not_aliased_to_native_handlers(self):
+        doc = parse_scenario(
+            "<begin 1>\n"
+            "#when $unit(any-enemy) foughtwithdb $unit(Yudenthile), go 2\n"
+            "#when $unit(any-ally) isdestoryed, go 18\n"
+            "<end 1>\n"
+        )
+        triggers = [
+            command.event_trigger
+            for command in build_scenario_plan(doc).commands
+        ]
+        self.assertEqual(
+            [trigger.predicate for trigger in triggers],
+            ["foughtwithdb", "isdestoryed"],
+        )
+        self.assertEqual(
+            [trigger.runtime_handler for trigger in triggers],
+            [None, None],
+        )
+
     def test_when_go_action_is_native_action_zero(self):
         doc = parse_scenario("<begin 1>\n#when $unit(A) attacked $unit(B), go 2\n<end 1>\n")
         trigger = build_scenario_plan(doc).commands[0].event_trigger

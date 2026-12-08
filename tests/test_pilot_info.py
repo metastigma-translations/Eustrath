@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from tools.runtime_state import PilotState
+from tools.runtime_state import PilotState, RuntimeState
 from tools.pilot_info import (
     PILOT_INFOS,
     PILOT_PP_THRESHOLDS,
@@ -17,12 +17,16 @@ from tools.pilot_info import (
     pilot_turn_pp_used,
     PILOT_MOVE_PP_USED_INDICES,
     pilot_move_pp_used,
+    PILOT_REPAIR_PP_USED_INDICES,
+    pilot_repair_pp_used,
     PILOT_ABILITY_COSTS,
     pilot_ability_cost,
     pilot_consume_temp_act_pps_cost,
     apply_battle_pilot_pp_usage,
     adjust_pilot_will_power,
     flush_pilot_will_power_change,
+    pilot_temp_act_pp,
+    pilot_cancel_temp_act_pp,
 )
 
 
@@ -53,6 +57,7 @@ class PilotInfoTests(unittest.TestCase):
         pilot = PilotState(name="Luke")
         resolve_pilot_info(pilot)
         self.assertEqual(pilot.pilot_id, 1)
+        self.assertEqual(pilot.faction, 1)
         self.assertEqual(pilot.ability.offense_power, 120)
         self.assertEqual(pilot.ability.initial_will_power, 115)
         self.assertEqual(pilot.will_power, 115)
@@ -108,10 +113,32 @@ class PilotInfoTests(unittest.TestCase):
         pilot.pp_levels = tuple([9] * 15)
         pilot.pp_flags = tuple([1] * 15)
         pilot.level = 8
+        pilot.faction = 0
+        pilot.player_controlled = True
         resolve_pilot_info(pilot)
         self.assertEqual(pilot.pp_levels, (9,) * 15)
         self.assertEqual(pilot.pp_flags, (1,) * 15)
         self.assertEqual(pilot.level, 8)
+        self.assertEqual(pilot.faction, 0)
+        self.assertTrue(pilot.player_controlled)
+
+    def test_initialize_with_pilot_id_defaults_player_controlled_false(self):
+        pilot = PilotState(name="Officer A")
+        resolve_pilot_info(pilot)
+        self.assertFalse(pilot.player_controlled)
+
+        # GameStage.pilotJoin: is a separate native transition.
+        pilot.player_controlled = True
+        resolve_pilot_info(pilot)
+        self.assertTrue(pilot.player_controlled)
+
+    def test_known_pilot_id_fills_native_player_controlled_default_only_when_unknown(self):
+        pilot = PilotState(name="Luke", pilot_id=1)
+        resolve_pilot_info(pilot)
+        self.assertFalse(pilot.player_controlled)
+        pilot.player_controlled = True
+        resolve_pilot_info(pilot)
+        self.assertTrue(pilot.player_controlled)
 
     def test_invalid_ids_and_pp_indices_fail_closed(self):
         with self.assertRaisesRegex(ValueError, "0..33"):
@@ -380,6 +407,88 @@ class PilotTempActPPConsumptionTests(unittest.TestCase):
         self.assertEqual(pilot.pp_levels, (0,) * 15)
 
 
+class PilotTemporaryPPActivationTests(unittest.TestCase):
+    def make_state(self, *, will_power: int = 120, ability_index: int = 9):
+        state = RuntimeState()
+        pilot = PilotState(
+            name="Tiana",
+            level=20,
+            experience=0,
+            will_power=will_power,
+        )
+        resolve_pilot_info(pilot)
+        levels = [0] * 15
+        levels[ability_index] = 2
+        pilot.pp_levels = tuple(levels)
+        pilot.pp_flags = (0,) * 15
+        pilot.temp_pp_flags = (0,) * 15
+        state.pilots[pilot.name] = pilot
+        return state, pilot
+
+    def test_temporary_pp_sets_both_native_flags_and_cancel_restores_them(self):
+        state, pilot = self.make_state()
+        levels_before = pilot.pp_levels
+        will_before = pilot.will_power
+
+        self.assertTrue(pilot_temp_act_pp(state, pilot.name, 9))
+
+        self.assertEqual(pilot.pp_flags[9], 1)
+        self.assertEqual(pilot.temp_pp_flags[9], 1)
+        self.assertEqual(pilot.pp_levels, levels_before)
+        self.assertEqual(pilot.will_power, will_before)
+
+        self.assertTrue(pilot_cancel_temp_act_pp(pilot, 9))
+
+        self.assertEqual(pilot.pp_flags[9], 0)
+        self.assertEqual(pilot.temp_pp_flags[9], 0)
+        self.assertEqual(pilot.pp_levels, levels_before)
+        self.assertEqual(pilot.will_power, will_before)
+
+    def test_temp_activation_is_rejected_for_native_special_pp7_and_pp11(self):
+        for index in (7, 11):
+            with self.subTest(index=index):
+                state, pilot = self.make_state(ability_index=index)
+
+                self.assertFalse(pilot_temp_act_pp(state, pilot.name, index))
+                self.assertEqual(pilot.pp_flags[index], 0)
+                self.assertEqual(pilot.temp_pp_flags[index], 0)
+                self.assertFalse(pilot_cancel_temp_act_pp(pilot, index))
+
+    def test_cannot_temporarily_activate_an_already_used_pp_slot(self):
+        state, pilot = self.make_state()
+        flags = list(pilot.pp_flags)
+        flags[9] = 1
+        pilot.pp_flags = tuple(flags)
+
+        self.assertFalse(pilot_temp_act_pp(state, pilot.name, 9))
+        self.assertEqual(pilot.pp_flags[9], 1)
+        self.assertEqual(pilot.temp_pp_flags[9], 0)
+
+    def test_cancel_only_clears_a_slot_marked_in_temp_pp_flags(self):
+        _state, pilot = self.make_state()
+        flags = list(pilot.pp_flags)
+        flags[5] = 1
+        pilot.pp_flags = tuple(flags)
+
+        self.assertFalse(pilot_cancel_temp_act_pp(pilot, 5))
+        self.assertEqual(pilot.pp_flags[5], 1)
+        self.assertEqual(pilot.temp_pp_flags[5], 0)
+
+    def test_temporary_pp_respects_native_will_and_level_gates(self):
+        state, pilot = self.make_state(will_power=49)
+        self.assertFalse(pilot_temp_act_pp(state, pilot.name, 9))
+        self.assertEqual(pilot.pp_flags[9], 0)
+        self.assertEqual(pilot.temp_pp_flags[9], 0)
+
+        pilot.will_power = 120
+        levels = list(pilot.pp_levels)
+        levels[9] = 0
+        pilot.pp_levels = tuple(levels)
+        self.assertFalse(pilot_temp_act_pp(state, pilot.name, 9))
+        self.assertEqual(pilot.pp_flags[9], 0)
+        self.assertEqual(pilot.temp_pp_flags[9], 0)
+
+
 class BattlePilotPPUsageOrderTests(unittest.TestCase):
     def make_pilot(self, name):
         pilot = PilotState(name=name)
@@ -407,6 +516,25 @@ class BattlePilotPPUsageOrderTests(unittest.TestCase):
         self.assertEqual(opponent.will_power_change, -expected_cost)
         self.assertEqual(attacker.pp_flags, (0,) * 15)
         self.assertEqual(opponent.pp_flags, (0,) * 15)
+
+    def test_repair_pp_used_clears_only_native_slot_six(self):
+        pilot = PilotState(name="Evelin")
+        resolve_pilot_info(pilot)
+        flags = [0] * 15
+        flags[5] = 1
+        flags[6] = 1
+        flags[8] = 1
+        pilot.pp_flags = tuple(flags)
+        levels_before = pilot.pp_levels
+
+        cleared = pilot_repair_pp_used(pilot)
+
+        self.assertEqual(PILOT_REPAIR_PP_USED_INDICES, (6,))
+        self.assertEqual(cleared, (6,))
+        self.assertEqual(pilot.pp_flags[5], 1)
+        self.assertEqual(pilot.pp_flags[6], 0)
+        self.assertEqual(pilot.pp_flags[8], 1)
+        self.assertEqual(pilot.pp_levels, levels_before)
 
     def test_active_level_temp_flags_are_preserved_after_battle_use(self):
         attacker = self.make_pilot("Tiana")

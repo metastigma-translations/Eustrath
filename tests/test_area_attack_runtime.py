@@ -65,7 +65,7 @@ class AreaAttackRuntimeTests(unittest.TestCase):
             native_word_0x2c=17,
         )
 
-    def test_native_check_game_over_requires_live_ally_luke_and_is_monotonic(self):
+    def test_native_check_game_over_requires_destroyed_ally_luke_and_is_monotonic(self):
         runtime = HeadlessScenarioRuntime()
         runtime.state.stage.is_game_over = False
 
@@ -82,22 +82,28 @@ class AreaAttackRuntimeTests(unittest.TestCase):
         unpiloted = runtime.state.unit("Unpiloted")
         unpiloted.pilot_name = None
 
+        ally_luke = runtime.state.unit("Ally Luke")
+        ally_luke.pilot_name = "Luke Pilot"
+        runtime.state.pilot("Luke Pilot").pilot_id = 1
+        runtime.state.pilot("Luke Pilot").faction = 0
+
+        # A living ally Luke is deliberately present, but native
+        # checkGameOver enumerates destroyedUnits, not liveUnits.
         runtime.state.stage.live_units[:] = [
+            enemy_luke.name, ally_non_luke.name, unpiloted.name, ally_luke.name
+        ]
+        runtime.state.stage.destroyed_units[:] = [
             enemy_luke.name, ally_non_luke.name, unpiloted.name
         ]
         self.assertFalse(runtime.check_game_over())
         self.assertFalse(runtime.state.stage.is_game_over)
 
-        ally_luke = runtime.state.unit("Ally Luke")
-        ally_luke.pilot_name = "Luke Pilot"
-        runtime.state.pilot("Luke Pilot").pilot_id = 1
-        runtime.state.pilot("Luke Pilot").faction = 0
-        runtime.state.stage.live_units.append(ally_luke.name)
-
+        runtime.state.stage.live_units.remove(ally_luke.name)
+        runtime.state.stage.destroyed_units.append(ally_luke.name)
         self.assertTrue(runtime.check_game_over())
         self.assertTrue(runtime.state.stage.is_game_over)
 
-        runtime.state.stage.live_units[:] = [enemy_luke.name]
+        runtime.state.stage.destroyed_units[:] = [enemy_luke.name]
         self.assertTrue(runtime.check_game_over())
         self.assertTrue(runtime.state.stage.is_game_over)
 
@@ -108,20 +114,24 @@ class AreaAttackRuntimeTests(unittest.TestCase):
         unit.pilot_name = pilot.name
         pilot.pilot_id = 1
         pilot.faction = 0
-        runtime.state.stage.live_units[:] = [unit.name]
+        runtime.state.stage.destroyed_units[:] = [unit.name]
+        runtime.state.stage.live_units[:] = []
 
         self.assertEqual(runtime.collect_destroyed_events(), [])
         self.assertTrue(runtime.state.stage.is_game_over)
-        self.assertEqual(
-            runtime.state.scene_events[-1]["method"],
-            "checkGameOver",
-        )
+        self.assertEqual(runtime.state.scene_events[-1]["method"], "checkGameOver")
+        self.assertEqual(runtime.state.scene_events[-1]["matched_unit"], unit.name)
 
-    def test_process_kill_flush_checks_game_over_before_crash_and_killed_removal(self):
+    def test_process_kill_flush_checks_previously_destroyed_ally_luke_before_crash(self):
         runtime, attacker, target, _attacker_pilot, target_pilot = self.make_runtime()
-        target_pilot.faction = 0
+        target_pilot.faction = 1
         target_pilot.pilot_id = 1
-        document = parse_scenario("<begin 1>\n<end 1>\n", "game-over-kill.txt")
+        already_destroyed_luke = runtime.state.unit("Previously Destroyed Luke")
+        already_destroyed_luke.pilot_name = "Previously Destroyed Luke Pilot"
+        runtime.state.pilot(already_destroyed_luke.pilot_name).pilot_id = 1
+        runtime.state.pilot(already_destroyed_luke.pilot_name).faction = 0
+        runtime.state.stage.destroyed_units[:] = [already_destroyed_luke.name]
+        document = parse_scenario("<begin 1>\\n<end 1>\\n", "game-over-kill.txt")
         self.assertFalse(runtime.state.stage.is_game_over)
 
         report = runtime.process_kill_with_subject_object(
@@ -130,11 +140,12 @@ class AreaAttackRuntimeTests(unittest.TestCase):
 
         self.assertTrue(report.pre_kill_flush.completed)
         self.assertTrue(runtime.state.stage.is_game_over)
+        self.assertIn(target.name, runtime.state.stage.destroyed_units)
         self.assertNotIn(target.name, runtime.state.stage.live_units)
         check_index = next(
             i for i, event in enumerate(runtime.state.scene_events)
             if event.get("type") == "game_over_checked"
-            and event.get("matched_unit") == target.name
+            and event.get("matched_unit") == already_destroyed_luke.name
         )
         crash_index = next(
             i for i, event in enumerate(runtime.state.scene_events)
@@ -143,19 +154,42 @@ class AreaAttackRuntimeTests(unittest.TestCase):
         )
         self.assertLess(check_index, crash_index)
 
+    def test_currently_killed_ally_luke_is_seen_on_the_next_destroyed_collection(self):
+        runtime, attacker, target, _attacker_pilot, target_pilot = self.make_runtime()
+        target_pilot.faction = 0
+        target_pilot.pilot_id = 1
+        document = parse_scenario("<begin 1>\\n<end 1>\\n", "game-over-delayed-kill.txt")
+
+        report = runtime.process_kill_with_subject_object(
+            document, attacker.name, target.name
+        )
+
+        self.assertTrue(report.pre_kill_flush.completed)
+        self.assertFalse(runtime.state.stage.is_game_over)
+        self.assertIn(target.name, runtime.state.stage.destroyed_units)
+        self.assertNotIn(target.name, runtime.state.stage.live_units)
+        self.assertIsNone(next(
+            event for event in reversed(runtime.state.scene_events)
+            if event.get("type") == "game_over_checked"
+        )["matched_unit"])
+
+        runtime.collect_destroyed_events()
+        self.assertTrue(runtime.state.stage.is_game_over)
+        self.assertEqual(runtime.state.scene_events[-1]["matched_unit"], target.name)
+
     def test_finish_area_attack_uses_native_game_over_check_from_pre_kill_flush(self):
         runtime, attacker, target, attacker_pilot, target_pilot = self.make_runtime()
         runtime.state.stage.is_game_over = False
         target.current_hp = 50
         target_pilot.faction = 1
 
-        # A separate surviving live Ally Pilot with native pilotId 1 is the
-        # checkGameOver trigger; the target being killed is not that Pilot.
-        luke = runtime.state.unit("Mission Luke")
+        # The native predicate is based on destroyedUnits. A prior ally
+        # Luke destruction is already present before this target's kill flush.
+        luke = runtime.state.unit("Previously Destroyed Mission Luke")
         luke.pilot_name = "Mission Luke Pilot"
         runtime.state.pilot(luke.pilot_name).pilot_id = 1
         runtime.state.pilot(luke.pilot_name).faction = 0
-        runtime.state.stage.live_units.append(luke.name)
+        runtime.state.stage.destroyed_units.append(luke.name)
 
         first = make_area_attack_result_record(
             target.name,
@@ -438,7 +472,8 @@ class AreaAttackRuntimeTests(unittest.TestCase):
 
         runtime.state.stage.active_unit = attacker.name
         runtime.state.stage.active_weapon = 5
-        runtime.state.stage.focus_cell = Position(1, 1)
+        runtime.state.field_screen_focus_cell = Position(1, 1)
+        runtime.state.map_controller_focus_cell = Position(1, 1)
         runtime.state.stage.live_units[:] = [
             attacker.name, first.name, second.name
         ]
@@ -514,7 +549,8 @@ class AreaAttackRuntimeTests(unittest.TestCase):
                 grid, {target.name: (99, None)}
             )
         self.assertEqual(runtime.state.stage.area_attack_results, [])
-        runtime.state.stage.focus_cell = Position(1, 1)
+        runtime.state.field_screen_focus_cell = Position(1, 1)
+        runtime.state.map_controller_focus_cell = Position(1, 1)
         runtime.state.stage.active_weapon = 4
         with self.assertRaisesRegex(ValueError, "activeWeapon"):
             runtime.produce_arch_thunder_attack_results(
@@ -545,7 +581,8 @@ class AreaAttackRuntimeTests(unittest.TestCase):
         target_pilot.unit_name = target.name
         runtime.state.stage.active_unit = attacker.name
         runtime.state.stage.active_weapon = 5
-        runtime.state.stage.focus_cell = Position(1, 1)
+        runtime.state.field_screen_focus_cell = Position(1, 1)
+        runtime.state.map_controller_focus_cell = Position(1, 1)
         runtime.state.stage.live_units[:] = [attacker.name, target.name]
         grid = FieldTypeGrid(
             path="<arch-thunder-test>",
@@ -582,7 +619,8 @@ class AreaAttackRuntimeTests(unittest.TestCase):
 
         stage = runtime.state.stage
         stage.active_unit = attacker.name
-        stage.focus_cell = Position(1, 1)
+        runtime.state.field_screen_focus_cell = Position(1, 1)
+        runtime.state.map_controller_focus_cell = Position(1, 1)
         stage.live_units[:] = [attacker.name]
         stage.active_weapon = None
         stage.did_attack = False

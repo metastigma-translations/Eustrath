@@ -56,6 +56,15 @@ def resolve_unit_info(
     unit.unit_info_name = info.model_name
     unit.model_name = info.model_name
     unit.unit_info_index = info.index
+    # Unit.initWithIndex: (IMP 0x1013d) explicitly stores zero in minHP at
+    # ivar offset 0x30; a later scenario #attr minhp may overwrite it. The
+    # other per-scenario AI ivars are untouched by Unit.initWithName: and
+    # therefore retain Objective-C alloc's zero-initialized scalar values.
+    for field_name in (
+        "min_hp", "attack_type", "attack_preference", "move_pattern", "repair_module",
+    ):
+        if getattr(unit, field_name) is None:
+            setattr(unit, field_name, 0)
     # Unit.initWeaponInfo: slices the global 0x40-byte WeaponInfo array by
     # UnitInfo.unitId, initializes numWeapons, then copies each +0x24 word
     # into the parallel ammo array. Preserve already-mutated ammo on repeat

@@ -146,6 +146,20 @@ def prepare_active_unit_turn(
     this helper never pretends that an action callback has executed.
     """
     stage = state.stage
+    # The touch/result flags below are headless one-turn bookkeeping. They
+    # remain set after the final hide callback so duplicate finishTurn calls
+    # can be rejected. A new playATurn cycle may consume that completed phase,
+    # but must not overtake an unfinished user-touch presentation.
+    if (
+        stage.turn_presentation_completed is not True
+        and (
+            stage.user_touch_wait_prepared is True
+            or stage.turn_results_shown is True
+        )
+    ):
+        raise ValueError(
+            "previous turn user-touch presentation must complete before the next active turn"
+        )
     active_name = stage.active_unit
     if not isinstance(active_name, str) or not active_name:
         raise ValueError("GameStage.activeUnit must be a non-empty unit name")
@@ -209,6 +223,13 @@ def prepare_active_unit_turn(
     stage.did_attack = False
     stage.did_repair = False
     stage.turn_finished_condition_signaled = False
+    # Consume the previous completed turn's headless UI wait/presentation
+    # generation. The next finishTurn call will prepare a fresh user-touch
+    # condition and result panel; an uncompleted generation is rejected above.
+    stage.user_touch_condition_signaled = False
+    stage.user_touch_wait_prepared = False
+    stage.turn_results_shown = False
+    stage.turn_presentation_completed = False
 
     return TurnStartReport(
         active_unit=active_name,

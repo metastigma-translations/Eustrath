@@ -190,7 +190,9 @@ class ScenarioPlan:
 
 EVENT_RUNTIME_HANDLERS = {
     "attacked": "GameStage.collectAttackedWithSubject:object:",
+    "killed": "GameStage.collectKilledWithSubject:object:",
     "killing": "GameStage.collectKillingWithSubject:object:",
+    "missed": "GameStage.collectMissedWithSubject:object:",
     "foughtwith": "GameStage.collectFoughtWithSubject:object:",
     "provokedwith": "GameStage.collectProvokedWithSubject:object:",
     "moved": "GameStage.collectMovedWithUnit:toCell:",

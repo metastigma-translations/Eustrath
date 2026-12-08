@@ -6,6 +6,10 @@ from tools.combat_calculation import (
     weapon_info_against_unit,
     area_weapon_range,
     AREA_WEAPON_DISTANCE_SCALING,
+    UNIT_ATTACK_ACCURACY_THRESHOLDS,
+    unit_attack_accuracy_thresholds,
+    unit_attack_accuracy_expectation_multiplier,
+    attack_expectation_with_weapon,
     calculate_attack_with_weapon,
     arch_thunder_ranges,
     arch_thunder_manhattan_distance,
@@ -15,7 +19,7 @@ from tools.combat_calculation import (
 from tools.runtime_state import PilotAbility, PilotState, Position, RuntimeState, UnitState
 from tools.unit_info import UNIT_INFOS, find_unit_info_for_instance_name
 from tools.weapon_info import OPTIMUS_TIANERX_WEAPONS, native_weapon_table_for_unit
-from tools.unit_movement_stats import resolve_unit_info
+from tools.unit_movement_stats import resolve_unit_info, calculate_max_hp
 from tools.validate_maps import FieldTypeGrid
 
 
@@ -556,6 +560,20 @@ class AttackCalculationTests(unittest.TestCase):
         )
         self.assertEqual(result.effective_barrier, defender.base_stats.barrier)
 
+
+    def test_nonnegative_counter_weapon_slot_uses_default_damage_modifier(self):
+        state, attacker, defender, grid = self.make_state()
+        baseline = calculate_attack_with_weapon(
+            state, attacker.name, defender.name, 0, grid, counter_weapon=-1
+        )
+        selected_counter_slot = calculate_attack_with_weapon(
+            state, attacker.name, defender.name, 0, grid, counter_weapon=0
+        )
+        self.assertEqual(selected_counter_slot.normal_damage, baseline.normal_damage)
+        self.assertEqual(selected_counter_slot.critical_damage, baseline.critical_damage)
+        self.assertEqual(selected_counter_slot.hit_chance, baseline.hit_chance)
+        self.assertEqual(selected_counter_slot.counter_weapon, 0)
+
     def test_counter_weapon_sentinel_minus_three_doubles_hit_and_halves_damage(self):
         state, attacker, defender, grid = self.make_state()
         normal = calculate_attack_with_weapon(
@@ -651,6 +669,173 @@ class AttackCalculationTests(unittest.TestCase):
         self.assertTrue(5 <= result.hit_chance <= 95)
         self.assertGreaterEqual(result.normal_damage, 0)
         self.assertGreaterEqual(result.critical_damage, 0)
+
+
+class AttackExpectationTests(unittest.TestCase):
+    def make_expectation_state(self, *, attack_type: int = 2):
+        state = RuntimeState()
+        attacker = UnitState(name="Tianerx Optimus")
+        attacker.unit_info_name = "Tianerx Optimus"
+        attacker.weapon_info_set = "tianerx_optimus"
+        attacker.num_weapons = len(OPTIMUS_TIANERX_WEAPONS)
+        attacker.attack_adjust = 17
+        attacker.ammo = (9, 8, 7, 6, 5, -1, 0)
+        attacker.pilot_name = "Attacker Pilot"
+        attacker.cell_position = Position(0, 0)
+        attacker.attack_type = attack_type
+        resolve_unit_info(attacker)
+        state.units[attacker.name] = attacker
+        state.pilots[attacker.pilot_name] = PilotState(
+            name=attacker.pilot_name,
+            ability=PilotAbility(
+                offense_power=115, defense_power=99, accuracy=117,
+                dexterity=120, agility=111, wave_power=125,
+                initial_will_power=113, min_critical=5, pilot_exp=500,
+            ),
+            level=11,
+            will_power=113,
+            pp_levels=(2, 1, 2, 0, 1, 1, 0, 0, 0, 2, 0, 0, 1, 0, 0),
+            pp_flags=(1,) * 15,
+        )
+        defender = UnitState(name="Defender")
+        defender.unit_info_name = "Inishiard"
+        defender.pilot_name = "Defender Pilot"
+        defender.cell_position = Position(1, 0)
+        resolve_unit_info(defender)
+        state.units[defender.name] = defender
+        state.pilots[defender.pilot_name] = PilotState(
+            name=defender.pilot_name,
+            ability=PilotAbility(
+                offense_power=80, defense_power=90, accuracy=100,
+                dexterity=92, agility=85, wave_power=94,
+                initial_will_power=91, min_critical=1, pilot_exp=300,
+            ),
+            level=8,
+            will_power=91,
+            pp_levels=(0, 0, 1, 2, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+            pp_flags=(1,) * 15,
+        )
+        attacker.current_hp = calculate_max_hp(state, attacker.name)
+        defender.current_hp = calculate_max_hp(state, defender.name) // 2
+        grid = FieldTypeGrid(
+            path="<test>", width=2, height=1, field_types=(1, 2)
+        )
+        return state, attacker, defender, grid
+
+    def test_native_accuracy_thresholds_are_indexed_by_attack_type(self):
+        self.assertEqual(
+            UNIT_ATTACK_ACCURACY_THRESHOLDS,
+            (
+                (95, 90, 50),
+                (90, 80, 40),
+                (85, 70, 30),
+                (70, 50, 15),
+            ),
+        )
+        for attack_type, expected in enumerate(UNIT_ATTACK_ACCURACY_THRESHOLDS):
+            state, attacker, _defender, _grid = self.make_expectation_state(
+                attack_type=attack_type
+            )
+            self.assertEqual(
+                unit_attack_accuracy_thresholds(state, attacker.name),
+                expected,
+            )
+
+    def test_nonlethal_expectation_uses_damage_hit_chance_and_accuracy_multiplier(self):
+        state, attacker, defender, grid = self.make_expectation_state()
+        calculation = calculate_attack_with_weapon(
+            state, attacker.name, defender.name, 0, grid, counter_weapon=-1
+        )
+        defender.current_hp = calculation.normal_damage + 1
+
+        report = attack_expectation_with_weapon(
+            state, attacker.name, defender.name, 0, grid
+        )
+
+        self.assertFalse(report.lethal)
+        self.assertEqual(report.defender_hp, calculation.normal_damage + 1)
+        self.assertEqual(report.expectation_damage_value, calculation.normal_damage)
+        self.assertEqual(report.expectation_hit_chance, calculation.hit_chance)
+        excellent, good, poor = UNIT_ATTACK_ACCURACY_THRESHOLDS[attacker.attack_type]
+        expected_multiplier = (
+            1.5 if calculation.hit_chance >= excellent
+            else 1.2 if calculation.hit_chance >= good
+            else 1.0 if calculation.hit_chance >= poor
+            else 0.5
+        )
+        self.assertEqual(report.accuracy_multiplier, expected_multiplier)
+        self.assertEqual(
+            report.score,
+            (float(calculation.hit_chance) * expected_multiplier)
+            * float(calculation.normal_damage),
+        )
+
+    def test_all_four_native_accuracy_multiplier_bands_are_used(self):
+        state, attacker, _defender, _grid = self.make_expectation_state(attack_type=2)
+        expected_bands = (
+            (95, 1.5),
+            (85, 1.5),
+            (70, 1.2),
+            (30, 1.0),
+            (29, 0.5),
+        )
+        for desired_hit, expected_multiplier in expected_bands:
+            with self.subTest(hit_chance=desired_hit):
+                self.assertEqual(
+                    unit_attack_accuracy_expectation_multiplier(
+                        state, attacker.name, desired_hit
+                    ),
+                    expected_multiplier,
+                )
+
+    def test_lethal_expectation_adds_attacker_max_hp_and_rewards_non_counter_tenfold(self):
+        state, attacker, defender, grid = self.make_expectation_state(attack_type=0)
+        calculation = calculate_attack_with_weapon(
+            state, attacker.name, defender.name, 0, grid, counter_weapon=-1
+        )
+        defender.current_hp = calculation.normal_damage
+        attacker_max_hp = calculate_max_hp(state, attacker.name)
+        excellent, good, poor = UNIT_ATTACK_ACCURACY_THRESHOLDS[0]
+
+        normal = attack_expectation_with_weapon(
+            state, attacker.name, defender.name, 0, grid, is_counter=False
+        )
+        counter = attack_expectation_with_weapon(
+            state, attacker.name, defender.name, 0, grid, is_counter=True
+        )
+
+        expected_hit = calculation.hit_chance * 2
+        expected_multiplier = (
+            1.5 if expected_hit >= excellent
+            else 1.2 if expected_hit >= good
+            else 1.0 if expected_hit >= poor
+            else 0.5
+        )
+        base = calculation.normal_damage + attacker_max_hp
+        self.assertTrue(normal.lethal)
+        self.assertTrue(counter.lethal)
+        self.assertEqual(normal.expectation_hit_chance, expected_hit)
+        self.assertEqual(counter.expectation_hit_chance, expected_hit)
+        self.assertEqual(normal.expectation_damage_value, base * 10)
+        self.assertEqual(counter.expectation_damage_value, base)
+        self.assertEqual(normal.accuracy_multiplier, expected_multiplier)
+        self.assertEqual(counter.accuracy_multiplier, expected_multiplier)
+        self.assertEqual(normal.score, (float(expected_hit) * expected_multiplier) * float(base * 10))
+        self.assertEqual(counter.score, (float(expected_hit) * expected_multiplier) * float(base))
+
+    def test_attack_expectation_fails_closed_for_invalid_attack_type_and_unknown_hp(self):
+        state, attacker, defender, grid = self.make_expectation_state()
+        attacker.attack_type = 4
+        with self.assertRaisesRegex(ValueError, "attackType"):
+            attack_expectation_with_weapon(
+                state, attacker.name, defender.name, 0, grid
+            )
+        attacker.attack_type = 2
+        defender.current_hp = None
+        with self.assertRaisesRegex(ValueError, "HP is unresolved"):
+            attack_expectation_with_weapon(
+                state, attacker.name, defender.name, 0, grid
+            )
 
 
 class ArchThunderAreaTests(unittest.TestCase):
