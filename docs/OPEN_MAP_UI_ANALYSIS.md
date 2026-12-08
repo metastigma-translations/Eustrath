@@ -1642,3 +1642,79 @@ The contrast is explicit in the original code: Heal-target entry hides UnitMenu 
 - Heal mode: `setHealTargetMode` `0x47f1c–0x47f78`; `cancelHealTargetMode` `0x47eb8–0x47efc`.
 - Area modes: `setMassAttackAimMode` `0x48c3c–0x48cde`; `setArchThunderAimMode` `0x48d94–0x48e76`; `showAreaAttackMenu` `0x47dd0–0x47e04`.
 - Area-mode cancellation: `cancelMassAttackAimMode` `0x47d00–0x47d42`; `cancelArchThunderAimMode` `0x47d60–0x47dae`.
+
+
+## 2026-12-08 — AttackSetup Cancel traced through BattleSetupController
+
+The ordinary attack setup uses the `OpenBattleSetupController` subclass of
+`BattleSetupController`. The FieldMapScreen construction path retains this
+controller in its `battleSetup` ivar; this is separate from the
+`OpenMapUiController` Cancel controls described above.
+
+### Programmatic Cancel-button wiring
+
+`OpenBattleSetupController.prepareViews` (Thumb IMP `0x4b375`, body
+`0x4b374`) creates the controller's Cancel UIButton programmatically.
+The returned button is stored in the inherited
+`BattleSetupController.cancelButton` ivar at offset **+8**. In the same
+method, Thumb instructions `0x4b73c–0x4b744` send
+`addTarget:action:forControlEvents:` to that button, with the controller as
+target, selector `commandCancel`, and control-event mask **0x40**
+(`UIControlEventTouchUpInside`). This is not a NIB action connection and it
+is not the UnitMenu's fifth PopUpMenu item or the standalone OpenMap Cancel
+UIButton.
+
+### Cancel callback and teardown order
+
+`BattleSetupController.commandCancel` (Thumb IMP `0x50fd1`, body
+`0x50fd0–0x5103c`) performs the following native sequence:
+
+1. Resolve `enemyUnit.pilot` and call `cancelTempActPPs`.
+2. Resolve `allyUnit.pilot` and call `cancelTempActPPs`.
+3. Play SoundManager sound **0x1b**.
+4. Send `finishBattleSetup` to the current setup controller.
+5. Schedule `FieldMapScreen.cancelAttack` with
+   `performSelector:withObject:afterDelay:`, nil object and delay
+   **0.2 seconds**.
+
+`Pilot.cancelTempActPPs` (Thumb `0xbd95`, body `0xbd94–0xbdb8`) sends
+`cancelTempActPP:` for indices **0 through 14**. The Cancel path therefore
+clears the temporary battle-ability selections on both participants before
+the panel is torn down; this is not the ordinary committed
+`Pilot.activatePP:` path.
+
+The active FieldMapScreen controller is `OpenBattleSetupController`, whose
+override `finishBattleSetup` (Thumb `0x4a6ad`, body
+`0x4a6ac–0x4a6c8`) calls `hideViews` and then
+`fieldScreen.hideAiming`. This is the synchronous visual teardown; the
+map-controller state rollback is deliberately deferred.
+
+### Return to the previous OpenMap state
+
+`FieldMapScreen.cancelAttack` (Thumb `0x2f5ed`, body
+`0x2f5ec–0x2f5fa`) forwards to
+`FieldMapScreen.uiController.cancelAttack`. The OpenMap implementation
+(`0x48598`) sends `cancelActionWithController:` to its current
+`uiState`. In `OpenMapUiStateAttackSetup`, that state callback calls
+`OpenMapUiController.cancelAttackSetupMode` (Thumb `0x47fa5`, body
+`0x47fa4–0x47fb6`), which restores the controller's saved `lastState`.
+
+That saved state is written by `tryAttackOnCell:` immediately before the
+controller enters `AttackSetup` (store at Thumb `0x4831a`). Consequently,
+Cancel returns to the exact state from which attack setup was opened (for
+example, UnitMenu or UnitMoved), rather than unconditionally returning to
+Default.
+
+### Boundary: Cancel is not attack confirmation
+
+This callback chain does not create or resolve a Battle, consume the chosen
+weapon, invoke `GameStage.maybeDoBattle`, or signal the turn-finished
+condition. It rolls back the pending BattleSetup UI and temporary PP choices,
+then returns to the previous map interaction state. The separate
+`commandEngage` → `engageBattle` path remains the engagement/confirmation
+route.
+
+Evidence is from the retained original ARMv7 Mach-O
+(SHA-256 `495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148`).
+This is static binary analysis; no live UIKit interaction or new runtime
+adapter is claimed.
