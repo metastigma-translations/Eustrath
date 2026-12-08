@@ -1,6 +1,6 @@
 # Scenario format — first structural specification
 
-This document records only syntax observed in the 57 decoded scenario files from the supplied archive. It is not a complete specification of runtime behavior. The parser intentionally preserves unknown commands and all dialogue text instead of guessing at their meaning.
+This document records only syntax observed in the 57 decoded scenario files from the supplied archive. It is not a complete specification of runtime behavior. The parser intentionally preserves unknown commands and all dialogue text instead of guessing at their meaning. The full frequency/reference-shape census for all 53 observed directive spellings (5,821 active lines) is in [DIRECTIVE_REFERENCE_CENSUS.md](DIRECTIVE_REFERENCE_CENSUS.md).
 
 ## File structure
 
