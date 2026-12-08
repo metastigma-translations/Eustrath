@@ -1982,3 +1982,55 @@ finishTurn branch at 0x1da74 is consequently skipped as described above.
 
 This closes the ordinary player-turn case with a directly observed turn-entry
 reset, without broadening the result to unusual scripted/event callbacks.
+
+
+## 2026-12-08 — BattleSetup Evade and Defend sentinel modes traced
+
+The ordinary BattleSetup panel has separate Evade and Defend commands; they
+are not aliases for Cancel or Engage.
+
+- BattleSetupController.commandEvade (Thumb 0x50e04–0x50e84) plays sound
+  0x16, clears the Defend button selection, selects Evade, writes **-2** to
+  allyStatus.setWeapon: and enemyStatus.setOpponentWeapon:, calls
+  allyStatus.cancelAllBattleAbilities, then calls updateBattleStatus.
+- BattleSetupController.commandDefend (Thumb 0x50eb8–0x50f38) plays sound
+  0x16, clears the Evade selection, selects Defend, writes **-3** to
+  allyStatus.setWeapon: and enemyStatus.setOpponentWeapon:, calls
+  allyStatus.cancelAllBattleAbilities, then calls updateBattleStatus.
+
+The special values are recognized explicitly by BattleUnitStatusPanel.setWeapon:
+(Thumb 0x4c2e4–0x4c498). Its early branches distinguish -2, -1 and -3 from
+ordinary nonnegative weapon indices, selecting a special display label path;
+the method then stores the supplied value in the panel's own weapon ivar.
+These are panel sentinel values, not real weapon-list indices.
+
+BattleUnitStatusPanel.cancelAllBattleAbilities (Thumb 0x4bba0–0x4bbda)
+calls cancelBattleAbility: for indices 0, 1, 2, 3 and 4. Each
+cancelBattleAbility: (Thumb 0x4bbe0–0x4bbfe) resolves the panel Unit's Pilot
+and sends cancelTempActPP: for that index. Thus Evade/Defend clear the
+five battle-ability selections shown by that panel; this is narrower than
+Pilot.cancelTempActPPs, which the separate whole-panel Cancel callback uses
+for all indices 0–14 on both combatants.
+
+BattleSetupController.updateBattleStatus (Thumb 0x511b8–0x51264) reads
+allyStatus.weapon and enemyStatus.weapon, stores those values in its own
+allyWeapon (+44) and enemyWeapon (+48) ivars, refreshes both status displays,
+and refreshes the weapon list. BattleSetupController.updateAiPsychic
+(Thumb 0x510c8–0x51178) later passes those cached values into
+Unit.aiUsePsychicsOnCounterAgainstUnit:opponentWeapon:withWeapon: for
+the attackerType==0 path. That Unit method (Thumb 0x27864–0x278bc)
+always evaluates Veto and Elude/Fortify; it only calls Aim and Strengthen
+when the supplied withWeapon value is nonnegative. A -2/-3 sentinel therefore
+takes the negative-weapon branch for the own-weapon-dependent Aim/Strengthen
+step.
+
+Important boundary: commandEvade and commandDefend do not themselves call
+GameStage.setActiveWeapon: or GameStage.setOpponentWeapon:. The local
+controller weapon caches are demonstrably updated from the two status panels,
+but this trace has not yet established how (or whether) the -2/-3 mode values
+are transferred into the GameStage fields consumed by Battle initialization.
+Do not treat the panel sentinel values as proven Battle constructor arguments
+until that handoff is found. The transfer/commit path remains open.
+
+Evidence is from the retained ARMv7 Mach-O,
+SHA-256 495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
