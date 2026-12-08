@@ -427,14 +427,14 @@ The OpenMap Heal-target highlight is not built by the normal four-neighbour Repa
 
 `FieldMapScreen.highlightHealTargetsOfUnit:` (Thumb `0x2efe1`) obtains the screen's `Map`, calls `Map.healAreaOfUnit:` with the active Unit, passes the returned mask to `MapEffectView.setRepairArea:`, then enables display option **3**. This callback is the source of the Heal-target overlay.
 
-`Map.healAreaOfUnit:` (Thumb `0xaac0`) clears a width × height byte mask, enumerates the Map's `unitList` with Objective-C fast enumeration, and evaluates each listed Unit against the supplied active Unit:
+`Map.healAreaOfUnit:` (Thumb `0xaac0`) first zeroes the Map-owned `cellReachable` byte grid for `width × height` cells. The `Map` ivar table confirms `unitList` at +28 and `cellReachable` at +44. It then enumerates `unitList` with Objective-C fast enumeration and evaluates each listed Unit against the supplied active Unit:
 
 1. Call `isAllyUnit:` using the active Unit relationship.
 2. Reject the candidate when that check returns NO.
 3. Call `isMaxHP` on the candidate and reject it when YES.
 4. Obtain the candidate's `cellPosition` and set the corresponding map-mask byte to 1.
 
-There is no Manhattan-distance, adjacent-cell, range-circle, or four-neighbour test in this method. Its displayed Heal targets are all entries in `Map.unitList` that pass the native ally and not-max-HP checks. It iterates `Map.unitList`, not `GameStage.liveAllyUnits`; do not silently substitute one collection for the other.
+There is no Manhattan-distance, adjacent-cell, range-circle, or four-neighbour test in this method. Each passing Unit's cell is converted to the row-major byte index `y * width + x`, and that byte in `Map.cellReachable` is set to 1. The method returns the raw `cellReachable` pointer (its Objective-C type encoding is `r*`); `FieldMapScreen.highlightHealTargetsOfUnit:` passes that pointer directly to `MapEffectView.setRepairArea:`. Its displayed Heal targets are all entries in `Map.unitList` that pass the native ally and not-max-HP checks. It iterates `Map.unitList`, not `GameStage.liveAllyUnits`; do not silently substitute one collection for the other.
 
 This differs from the ordinary repair highlight path, which uses `MapEffectView.setRepairAreaAroundCell:` and checks only the four orthogonal neighbours of the active Unit, then requires an ally that is not at max HP.
 
