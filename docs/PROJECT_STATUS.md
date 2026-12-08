@@ -1962,3 +1962,21 @@ while type 1 exposes the interactive response panel. maybeNotifyAbility is
 a separate notification/interaction gate based on battlePPActive, not the
 PP-selection producer. Full Thumb ranges are in docs/OPEN_MAP_UI_ANALYSIS.md.
 No runtime implementation or progress increase.
+
+
+
+## 2026-12-08 — post-animation PP notification gate mapped by attackerType
+
+OpenBattleSetupController.panelsDidAppear and
+BattleSetupController.panelsDidAppear call maybeNotifyAbility after the
+panel's appearance/refresh completion. For attackerType 1, the callback
+checks only enemyUnit.pilot.battlePPActive; when true it disables user
+interaction, calls that Pilot's notifyBattleAbilityUsed and re-enables
+interaction. For attackerType 2, it checks allyUnit and enemyUnit Pilots;
+if either has active battle PP, it notifies both under an interaction lock.
+Type 0 returns without this notification path. Pilot.notifyBattleAbilityUsed
+scans PP indices 0–4 and plays sound 0x27 / native wait for active abilities.
+This is a display/notification callback, not PP selection, weapon commit or
+Battle execution. It does not run from commandEngage; the direct panel
+appearance/refresh callbacks are its trigger. Exact Thumb ranges are in
+docs/OPEN_MAP_UI_ANALYSIS.md. No runtime change or progress increase.
