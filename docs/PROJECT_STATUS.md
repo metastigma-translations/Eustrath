@@ -2207,3 +2207,19 @@ Veto → Aim → Strengthen → conditional Elude/Fortify sequence must not be
 attributed to type 2. The exact type-2 caller argument ownership remains
 under review. This correction supersedes the earlier type-2 method-order
 description. See docs/OPEN_MAP_UI_ANALYSIS.md.
+
+
+### 2026-12-08 — type-2 pre-panel PP selector arguments resolved
+
+The false branch of GameStage.showAttackPanelForAIAttack invokes
+aiUsePsychicsOnCounterAgainstUnit:opponentWeapon:withWeapon: with
+receiver = GameStage.opponentUnit, target = GameStage.activeUnit,
+opponentWeapon = GameStage.opponentWeapon (+124), and withWeapon =
+GameStage.activeWeapon (+116). It then opens the BattleSetup panel with
+attackerType 2. Thus the pre-panel temporary PP decision is made on
+opponentUnit.pilot against activeUnit, using the current opponent-side
+weapon fields; it does not mutate activeUnit.pilot. This is the exact
+type-2 BattleSetup PP producer. The separate
+runNonPlayerTurn → aiUsePsychicsAgainst: selector remains a different
+automatic branch. Full register/stack evidence is in
+docs/OPEN_MAP_UI_ANALYSIS.md.
