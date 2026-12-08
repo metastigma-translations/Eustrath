@@ -2343,3 +2343,18 @@ modulo-10 threshold, then commits success through Pilot.activatePP:5.
 This PP5 action is therefore a normal activation on the selected-target
 route, not a temporary probe like PP9/10/12. Full Thumb evidence and
 branch ordering are in docs/OPEN_MAP_UI_ANALYSIS.md.
+
+
+### 2026-12-08 — PP5 Full Force cost uses the normal Will accumulator
+
+When Unit.aiUseFullForce passes its canUsePP:5 gate and modulo-10
+probability check, success calls Pilot.activatePP:5. The ordinary
+activatePP: branch sets the active PP byte, obtains AbilityManager.abilityCost:
+for PP5, negates that cost and adds it to Pilot.accumulateWillPowerChange:.
+That is the normal committed PP path, later flushed by ordinary
+GameStage.finishTurn Will handling. It is separate from the PP9/10/12
+probe helper, which leaves accepted temporary flags set and depends on
+Pilot.consumeTempActPPsCost for its special cost loop. The ordinary
+finishTurn Will flush is not evidence that the separate temporary-PP cost
+consumer runs. This distinction and instruction ranges are in
+docs/OPEN_MAP_UI_ANALYSIS.md.
