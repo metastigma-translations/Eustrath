@@ -1433,3 +1433,28 @@ the weapon indices. This is a confirmed retained-state fact, not a claim that
 other turn actions consume the stale fields; that cross-call-site audit remains
 open. Exact Thumb evidence is in docs/OPEN_MAP_UI_ANALYSIS.md. No runtime or
 weighted-progress change.
+
+
+## 2026-12-08 — normal consumers of GameStage values retained by AttackSetup Cancel audited
+
+The retained activeWeapon / opponentUnit values after Cancel are not
+automatically a gameplay defect. The original follow-up paths were checked
+against the correct GameStage ivar offsets (activeUnit +112, activeWeapon
++116, opponentUnit +120, opponentWeapon +124, didAttack +145).
+GameStage.finishTurn reads activeWeapon only when didAttack is true;
+AttackSetup Cancel does not set that flag, so the ordinary Wait/Done path
+skips that weapon branch. GameStage.areaAttack obtains a fresh
+activeUnit.areaWeaponIndex and writes activeWeapon before its weapon gate.
+GameStage.runNonPlayerTurn clears opponentUnit at entry, recalculates its
+own action/weapon, then writes a fresh opponent and opponentWeapon=-1 before
+calling maybeDoBattle. maybeDoBattle checks opponentUnit and selects
+processProvoking versus signalTurnFinished; enterBattle passes all four
+current Unit/weapon fields to Battle initialization. A new player target tap
+also writes opponentUnit and selectWeapons recomputes both weapon indices.
+
+Conclusion is limited to these normal player/area/NPC handoff paths; every
+possible script or event callback has not been exhaustively searched.
+This remains static binary research, not a live-device test. No runtime
+implementation or weighted progress increase is claimed. Detailed IMP
+ranges and the corrected ivar-offset table are in
+docs/OPEN_MAP_UI_ANALYSIS.md.
