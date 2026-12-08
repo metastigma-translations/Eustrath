@@ -1468,3 +1468,23 @@ playATurn, an unconfirmed/cancelled attack leaves didAttack false, and
 finishTurn skips its activeWeapon-dependent didAttack branch. This is now
 explicitly supported by the turn-entry instructions, not just inferred from
 the Cancel callback's lack of a setter. See docs/OPEN_MAP_UI_ANALYSIS.md.
+
+
+## 2026-12-08 — BattleSetup Evade / Defend panel sentinels mapped
+
+Evade and Defend are distinct mutually exclusive BattleSetup commands.
+Evade selects its button and writes -2 to both status panels; Defend selects
+its button and writes -3. Each clears the ally status panel's five temporary
+battle-ability flags (PP indices 0–4) and refreshes the BattleSetup status.
+updateBattleStatus copies the status-panel weapon values into the controller's
+allyWeapon/enemyWeapon caches; updateAiPsychic passes those caches to the
+counter-psychic selector. For a negative own-weapon sentinel, the native
+Unit.aiUsePsychicsOnCounterAgainstUnit path skips Aim/Strengthen but still
+runs the Veto and Elude/Fortify subroutines.
+
+These are confirmed panel/controller and temporary-PP effects. The two
+command handlers do not directly write GameStage.activeWeapon or
+opponentWeapon. The separate transfer of -2/-3 into the GameStage/Battle
+initialization path remains unresolved and is explicitly not claimed.
+See docs/OPEN_MAP_UI_ANALYSIS.md for Thumb ranges and selector order.
+No runtime implementation or weighted-progress increase.
