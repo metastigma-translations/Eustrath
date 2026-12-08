@@ -1303,3 +1303,12 @@ The SDL3 desktop entry point now boots into a native title screen without requir
 Automatic paired-file discovery looks beside the executable and current working directory, including GameData, Data, data, scenarios and maps. Explicit --scenario / --map arguments remain supported.
 
 The archive inventory confirmed that the NIB files reference title background/button PNG resources, but no PNG or font files are present in the supplied archive. The current screen is therefore a native SDL layout with an embedded 5×7 bitmap glyph set (including Cyrillic), not an original-art extraction. No Stage 3 percentage increase is claimed. Full save/load, the original visual resources, complete title action handlers, scheduler, NPC phase, combat presentation, audio and mission progression remain open.
+
+
+## 2026-12-08 — OpenMap multi-touch drag interruption traced through controller callbacks
+
+Continued static analysis of the retained original ARMv7 executable. A separate one-touch `touchesBegan:` callback for a second finger calls `startTrackingSingleTouch:`, which resets `MapTouchView.inDrag` without notifying `OpenMapUiController`. Any pan deltas already sent to `FieldMapScreen.moveViewBy:` remain applied, but the normal `OpenMapUiController.dragEnded` path is skipped; therefore that interrupted gesture does not run the (144,144) boundary normalization or the 24-point `snapToGrid` step.
+
+There is a second conditional consequence: if the second finger then ends in its own one-touch callback before a new drag is recognized, `touchesEnded:` sees `inDrag == NO` and stored `numTouches == 1`, converts that finger's release point to a map cell, validates it and can dispatch `tappedCell:`. The resulting action remains state- and cell-dependent; Default may open UnitMenu for the active Unit or UnitInfo for another selected Unit. This is a possible false tap, not a claim that every multi-touch grouping produces one.
+
+Evidence is recorded in `docs/OPEN_MAP_UI_ANALYSIS.md`, including the exact Thumb ranges for the touch callbacks, OpenMap pan callbacks and FieldMapScreen normalization/snap methods. This is original-binary research only: no runtime device trace, input adapter change, test or gameplay implementation is claimed. No weighted project-progress increase is claimed.
