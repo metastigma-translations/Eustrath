@@ -39,7 +39,7 @@ For a comparable project-wide roll-up, documentation uses the same fixed stage w
 | Stage | Documentation scope | Project weight | Documentation coverage | Weighted contribution | Main remaining documentation gaps |
 |---|---|---:|---:|---:|---|
 | 0 | Original evidence, archive, executable and provenance | 5% | 95% | 4.75 points | Complete hash/provenance inventory for every investigated input |
-| 1 | Scenario/map formats, parser, metadata and portable schemas | 10% | 95% | 9.50 points | Remaining command-specific value types, dialogue metadata and NIB/scenario asset-reference index |
+| 1 | Scenario/map formats, parser, metadata and portable schemas | 10% | 95% | 9.50 points | Exact Stage38 equipability-marker consumer; unobserved value domains beyond the 57-file corpus; remaining raw-directive runtime semantics |
 | 2 | Headless runtime, game rules, combat, AI, turns and map UI | 40% | 92% | 36.80 points | Remaining NPC weapon/defend policy, unresolved callback branches, broader mission outcomes and complete early-mission integration |
 | 3 | Native Windows/Linux client, build, input, rendering and media | 30% | 65% | 19.50 points | Full gameplay loop, complete input/UI behavior, original art/audio mapping, save/load and release/platform details |
 | 4 | Android platform adapter and device integration | 15% | 0% | 0 points | Android-specific architecture, input/lifecycle/media integration and validation documentation not started |
