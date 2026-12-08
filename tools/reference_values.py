@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 INTEGER_REFERENCE_ARITY = {"pos": 2, "region": 4, "time": 1, "weapon": 1, "hit": 1}
+INTEGER_REFERENCE_KIND = {"pos": "coordinate_pair", "region": "rectangle", "time": "integer", "weapon": "integer", "hit": "integer"}
 NAME_REFERENCE_KINDS = {"unit", "pilot", "item", "flag"}
 
 @dataclass(frozen=True)
@@ -37,12 +38,12 @@ def parse_reference_value(name: str, argument: str) -> ParsedReference:
         expected = INTEGER_REFERENCE_ARITY[normalized]
         parts = argument.split()
         if len(parts) != expected:
-            return ParsedReference(normalized, argument, "integer_tuple", error=f"expected {expected} integer value(s), got {len(parts)}")
+            return ParsedReference(normalized, argument, INTEGER_REFERENCE_KIND[normalized], error=f"expected {expected} integer value(s), got {len(parts)}")
         try:
             values = tuple(int(part, 10) for part in parts)
         except ValueError:
-            return ParsedReference(normalized, argument, "integer_tuple", error="argument contains a non-integer token")
-        return ParsedReference(normalized, argument, "integer_tuple", integer_values=values)
+            return ParsedReference(normalized, argument, INTEGER_REFERENCE_KIND[normalized], error="argument contains a non-integer token")
+        return ParsedReference(normalized, argument, INTEGER_REFERENCE_KIND[normalized], integer_values=values)
 
     if normalized == "attr":
         attr_name, separator, raw_value = argument.partition("=")
