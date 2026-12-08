@@ -3911,3 +3911,46 @@ Thumb evidence: Battle.showBattleAnimation 0x27f08–0x27fee
 0x27fdc); BattleScreen.viewDidDisappear: 0x227c4–0x22802;
 DarkTouch.showBattle selector reference at the showBattleAnimation
 branch. 
+
+
+## 2026-12-08 — correction: type-2 BattleSetup pre-panel PP selector is aiUsePsychicsOnCounter, not aiUsePsychicsAgainst
+
+The earlier type-2 PP section attributed the pre-panel selection to
+Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon:. That was a selector
+misidentification and must not be used for the BattleSetup type-2 path.
+
+The actual false/playerControlled branch in
+GameStage.showAttackPanelForAIAttack (Thumb 0x177d8–0x1788a) does this:
+1. Read the current activeUnit Pilot and call isPlayerControlled.
+2. If true, call FieldMapScreen.showAttackPanel:1 directly.
+3. If false, call **Unit.aiUsePsychicsOnCounterAgainstUnit:opponentWeapon:withWeapon:**
+   (selector reference loaded at 0x17850) before calling
+   FieldMapScreen.showAttackPanel:2 (call at 0x1787e).
+
+Thus the type-2 BattleSetup panel receives the PP state produced by
+aiUsePsychicsOnCounterAgainstUnit:, not the distinct
+aiUsePsychicsAgainst: method.
+
+The latter selector, Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon:,
+has a separate call site in GameStage.runNonPlayerTurn (selector load at
+0x1df34; send at 0x1df44) on a different branch that stores its target into
+GameStage.opponentUnit and writes opponentWeapon = -1 before maybeDoBattle.
+That branch does not flow through showAttackPanelForAIAttack or open a
+BattleSetup type-2 panel. Its Veto → Aim → Strengthen → conditional
+Elude/Fortify order and the -1 Battle counter field remain valid for that
+separate automatic non-panel path only.
+
+Consequently, the previous statement that type-2 BattleSetup uses the
+aiUsePsychicsAgainst: ordering must be withdrawn. For the actual type-2
+panel path, the called aggregate method is the same selector family as
+the type-0 updateAiPsychic path; its internal order is Veto →
+Elude/Fortify → conditional Aim/Strengthen. The caller-specific receiver /
+target / weapon argument values for the type-2 branch still need to be
+decoded before asserting which Pilot's temporary flags are changed.
+
+Evidence: GameStage.showAttackPanelForAIAttack 0x177d8–0x1788a
+(selector load 0x17850; showAttackPanel:2 at 0x1787e);
+GameStage.runNonPlayerTurn selector load 0x1df34 / send 0x1df44;
+Unit.aiUsePsychicsOnCounterAgainstUnit:opponentWeapon:withWeapon:
+0x27864–0x278bc; Unit.aiUsePsychicsAgainst:opponentWeapon:withWeapon:
+0x28024–0x280c4.
