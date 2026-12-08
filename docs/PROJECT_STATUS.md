@@ -1699,3 +1699,32 @@ weapon arguments in the traced ordinary route. Their complete intended
 tactical semantics remain undetermined; this is not yet classified as a
 defect. Detailed method ranges are in docs/OPEN_MAP_UI_ANALYSIS.md.
 No runtime implementation or progress increase.
+
+
+## 2026-12-08 — distinct Evade / Defend effects in panel forecast versus AI heuristic
+
+The status-panel forecast now has a directly traced use of the -2/-3
+sentinels as the actual counterWeapon argument. When the panel's own weapon
+is nonnegative, showExpecatationAgainst:weapon: calls the three-argument
+Unit calculation with its own weapon, the target Unit and the opposing
+panel's weapon value as counterWeapon. A counterWeapon of -3 doubles forecast
+accuracy and halves damage/critical damage; -2 halves accuracy and increases
+damage/critical damage by 5/4 using the native integer rounding; final
+accuracy is clamped to 5–95. A panel whose own weaponIndex is negative hides
+its own ordinary forecast instead.
+
+The AI heuristic is a different parameter path. updateAiPsychic invokes the
+counter-psychic selector on enemyUnit with allyWeapon as opponentWeapon and
+enemyWeapon as withWeapon. Veto and Elude/Fortify run before the withWeapon
+sign test; negative withWeapon skips Aim/Strengthen. Elude/Fortify then calls
+the two-argument calculationWithWeapon:againstUnit: wrapper, which always
+supplies counterWeapon=-1. The incoming -2/-3 is therefore treated as a
+negative weapon index by weaponInfo:, which uses one shared fallback record;
+the two sentinels are identical in this AI heuristic.
+
+Thus: the status forecast distinguishes -2 from -3; the AI Elude/Fortify
+heuristic does not. This still does not prove that the local panel sentinels
+are committed into GameStage fields for Battle construction; the separately
+documented target-change split remains the current boundary. Exact Thumb
+ranges and argument routing are in docs/OPEN_MAP_UI_ANALYSIS.md. No runtime
+implementation or progress increase.
