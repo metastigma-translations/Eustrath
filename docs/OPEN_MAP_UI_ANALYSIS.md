@@ -4404,3 +4404,50 @@ psychic selector send 0x1df44; mayUsePP helper
 Pilot.activatePP: 0xbe04–0xbec0; Pilot.adjustWillPower:
 0xcca4–0xccfc; aiUsePsychicsAgainst:opponentWeapon:withWeapon:
 0x28024–0x280c4.
+
+
+## 2026-12-08 — resume checkpoint: conditional BattleSetup type-1 path vs live NPC PP route
+
+### BattleSetup / type 1 boundary
+The panel implementation is internally clear but its entry selector
+GameStage.showAttackPanelForAIAttack has no proven static caller. The only
+apparent selector reference in runNonPlayerTurn is an LDR whose value is
+never sent; the actual message there is moveAsMovePattern:. If the panel is
+invoked with attackerType 1, selectWeapons / selectWeapon operate on
+GameStage.opponentWeapon (response/counter weapon) and leave the previously
+selected GameStage.activeWeapon (primary attack) unchanged. The buttons
+Evade/Defend commit -2/-3 to opponentWeapon; an ordinary type-1 weapon
+selection writes the selected nonnegative counter slot. These are
+conditional method semantics, not proof of a normal reachable UI path.
+
+### Live runNonPlayerTurn selected-opponent path
+The actual NPC route is separate: after accepted Map expectation and PP
+9/10/12 candidates, it calls Unit.aiUseFullForce on GameStage.activeUnit
+only when an opponent exists. A successful PP5 uses Pilot.activatePP:5,
+which applies its cost immediately via Pilot.adjustWillPower:. Next, after
+the movement/focus portion, it sends aiUsePsychicsAgainst:opponentWeapon:withWeapon:
+to activeUnit with the selected opponent as target, the opponent's
+counter-weapon candidate as opponentWeapon, and the active Unit's own
+weapon as withWeapon. The selected opponent is then stored in
+GameStage.opponentUnit and GameStage.opponentWeapon is explicitly set to
+-1 before maybeDoBattle. The dormant showAttackPanelForAIAttack type-1
+selector is not part of this live route.
+
+### Temporary PP and remaining unknown
+PP9/10/12 trial flags are cancelled after each forecast, then reactivated
+only when the candidate strictly improves; PP9 success short-circuits
+PP10/PP12, otherwise accepted PP10 remains active during PP12 evaluation.
+Successful PP5 immediately reduces Will before the PP0–PP4 tactical
+temporary-PP choices, so their later canUsePP / Will thresholds see the
+post-PP5 current Will. Accepted temporary flags feed battle calculations.
+The internal Battle.finishBattle method contains the separate
+consumeTempActPPsCost loop, but normal showBattleAnimation →
+battleSceneFinished → finishTurn has no identified caller for that method;
+do not claim guaranteed temporary-PP Will settlement after every ordinary
+battle.
+
+This checkpoint consolidates and supersedes prior tentative type-1/type-2
+reachability claims and the earlier PP5 accumulator description. Weighted
+project progress is unchanged; this is static original ARMv7 research, not
+a new runtime implementation. Binary SHA-256:
+495cc253907e93aeb40c58013c7f1dae411d6620139bce5f0ada0f46c2d51148.
