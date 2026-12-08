@@ -1607,3 +1607,28 @@ call site identified and is not needed to explain this calculation path.
 PP7/PP11 are explicitly rejected by tempActPP: and remain dedicated
 activation paths. Full IMP/call-site details are in
 docs/OPEN_MAP_UI_ANALYSIS.md. No runtime/progress change.
+
+
+## 2026-12-08 — manual combat-ability toggles and counter-PP ownership clarified
+
+Correction to the previous Evade/Defend argument-direction note:
+BattleSetupController.updateAiPsychic uses the actual inherited ivar offsets.
+For attackerType 0 it clears enemyUnit.pilot temporary PP selections, then
+calls enemyUnit.aiUsePsychicsOnCounterAgainstUnit(allyUnit, allyWeapon,
+enemyWeapon). Thus enemyUnit is the AI receiver; allyWeapon is the incoming
+opponentWeapon and enemyWeapon is its own withWeapon. The battlePPActive /
+notifyBattleAbilityUsed check is on the enemy Pilot. It does not clear
+manually selected allyUnit Pilot flags. The earlier reversed assignment of
+enemyWeapon/allyWeapon as selector arguments is superseded.
+
+Manual input is implemented by BattleUnitStatusPanel.baButtonPressed: and
+toggleCombatAbility:. The panel only accepts it when its Unit's Pilot reports
+isPlayerControlled. It maps the sender to an index in battleAbilityButtons
+(used directly as PP index 0–4), then toggles the Pilot tempActPP flag:
+active means sound 0x28 and cancelTempActPP:, inactive means sound 0x27 and
+tempActPP:. It finishes with setupController.updateBattleStatus. The five
+buttons' displayed enabled state uses canUseComabatAbility: (WillPower >49
+and learned PP level >0), while actual tempActPP: also uses canUsePP:, which
+adds a ppDisabled: rejection. Thus the panel gate and mutation gate are not
+identical. Full Thumb ranges and the corrected counter-PP direction are in
+docs/OPEN_MAP_UI_ANALYSIS.md. No runtime/progress change.
