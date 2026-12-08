@@ -1916,3 +1916,28 @@ button state. The exact participant/panel orientation for this incoming
 attack path remains under audit. Detailed branches, entry methods and
 Thumb ranges are in docs/OPEN_MAP_UI_ANALYSIS.md. No runtime change or
 progress increase.
+
+
+## 2026-12-08 — attackerType 1 participant orientation clarified
+
+beginWithStage:attacker: binds allyStatus to the Unit for which
+Unit.isAllyUnit is true and enemyStatus to the other Unit; this role mapping
+is faction-based, not simply attackerType-based. For attackerType 1,
+selectWeapons reads GameStage.opponentUnit, calls that Unit's
+weaponForAttackAgainst:hasMoved:isCounter:usability: against the current
+activeUnit, and writes the returned candidate through GameStage.setOpponentWeapon:.
+This is the counter-weapon field affected by the visible Evade/Defend
+commands.
+
+On a type-1 target change, changeOpponentUnit: reruns selectWeapons and
+writes the newly computed ordinary opponentWeapon, rebinds enemyStatus and
+refreshes the panels; it does not clear the Evade/Defend button highlights
+or overwrite the existing allyStatus sentinel. Thus the mode display can
+remain selected while GameStage/Battle uses the new target's ordinary
+counter-weapon. Whether this is intended mode persistence or a visual state
+bug is not established by static code alone. In contrast, type-1
+selectWeapon: for an ordinary slot does write GameStage.setOpponentWeapon:
+and clears both mode button highlights. The stale-write case previously
+described for type0 is not a visible Evade/Defend interaction because
+type0 hides those buttons. Exact ranges are in docs/OPEN_MAP_UI_ANALYSIS.md.
+No runtime implementation or progress increase.
